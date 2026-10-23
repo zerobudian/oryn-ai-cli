@@ -1,0 +1,81 @@
+# 模型定制架构与技术边界
+
+调研日期：2026-10-23。实际模型仓库、LoRA 产物、训练配置和最终合并约定：**待配置**。
+
+## 执行层次
+
+```text
+CLI / JSON 配置
+  ├─ 供应商 SDK 下载 → 分片/索引/哈希检查 → 实际张量清单
+  ├─ 独立 LoRA 审查 → 人工核定的转换产物与来源记录
+  ├─ GPU/容量估算 → 内核和质量证据 → preflight
+  └─ supervisor
+       ├─ loopback vLLM（原生调度、块管理、MoE kernel）
+       └─ OpenAI 网关（认证、请求边界、429、SSE、可选分类 sidecar）
+```
+
+不对 vLLM 大规模重构。已有压缩张量格式能表达实际模型的分层策略时优先使用；不能表达时，应先评估 out-of-tree quantization plugin，而不是修改配置字段冒充格式转换。
+
+## FP8 → LoRA 合并 → MX 转换
+
+1. 固定基础仓库 commit、分片 SHA-256、量化配置、tokenizer/chat template、adapter_config 与所有适配器张量；确认 adapter 对应本次 FP8 基座。区分训练时被反量化的基座、训练时 dtype 与保存 dtype。
+2. 逐模块核对 Q/K/V/O、FFN、router/shared/routed experts、MTP、modules_to_save。检查 fused QKV、gate/up packing、专家轴、张量并行切分、rank/alpha pattern、fan_in_fan_out、DoRA、rsLoRA、bias 和词表变化。名称唯一匹配不能替代形状/数学验证。
+3. 对实际 FP8 格式使用正确的反量化缩放和布局。不能对 FP8 存储字节直接加 LoRA，也不能忽略 FP8 scale。普通 LoRA 的 `ΔW = scaling × B × A` 只适用于配置明确的标准路径；DoRA/特殊 adapter 需对应实现。
+4. 为每个被改动的模块在足够精度下构造合并权重；独立保存合并 manifest、基础/adapter 哈希和转换工具版本。保留基座与 adapter 原件。不存在一套可无条件套用的全模型 BF16 merge 脚本。
+5. 先对比实际“基座 + adapter”参考输出与合并输出，确保 MTP、FFN 和 attention 的更新没有遗漏；再对合并产物做校准与分组 MX 量化。不要先量化后简单叠加未重新缩放的 LoRA。
+6. 每个量化张量必须明确权重格式、scale 格式、块大小/轴、packing、激活 dtype、累加 dtype、运行 kernel。分别记录普通 GEMM 和 MoE fused kernel，确认没有静默 fallback 或热路径反量化导致性能倒退。
+
+目前只提供检查和门禁，没有在未见权重的情况下实现步骤 3–6。
+
+## 精度映射
+
+最终 `evidence.precision_map` 必须以**实际张量名**覆盖整个 inventory，不能仅填写模块族或通配符。FP8/MX scale 张量、MTP、共享权重、embedding/head 也不能遗漏。精度映射是外部验证记录，当前程序检查覆盖与字段，不会自动执行量化配方。
+
+| 模块候选 | 初始评估方向 | 必须确认 |
+|---|---|---|
+| Routed experts | MXFP4 | 实际 routed/shared 区别、expert 布局、内核、路由分布和误差 |
+| Q/K/V/O | MXFP8 或 BF16 | LoRA 更新保真、attention backend、长上下文质量 |
+| 非 routed FFN | MXFP8 或 BF16 | 实际结构、激活分布、shape 对齐 |
+| Router / Norm | BF16 | 是否真的未量化、参数保存/计算 dtype |
+| MTP | 单独确定 | 所有微调张量、草稿/验证路径、接受率及显存 |
+| Embedding / LM head | 单独确定 | tied weights、词表、输出质量 |
+| KV / 其他状态 | FP8 或 BF16 分开选择 | 缩放、混合注意力状态、隔离和 reset 覆盖 |
+
+官方 FP8 不必然是 MXFP8。上游 MXFP8 compressed-tensors 实现使用 E4M3 值、每 32 元素一组的 E8M0 scale，并动态量化激活；这不能替代 FP8 KV 的缩放方式。MXFP4、NVFP4、AWQ/GPTQ INT4 也不能互换。
+
+## GPU 与容量
+
+4080 Super/4090 属于 Ada，5090/RTX Pro 6000 Blackwell 属于 Blackwell；实际型号、计算能力、驱动、显存来自 nvidia-smi，不以名称推断“内核已经可用”。Blackwell SM100 与消费卡 SM120 的内核条件不可混同。上游 class 的最低 compute capability 也不等于所有形状/后端可用。
+
+显存按**全部驻留专家**计算，不以每 token 激活的 A3B 代替总模型参数。磁盘权重大小仅是驻留显存的下界，需额外计入 scale、重排副本、workspace、CUDA graph、视觉、MTP、通信和分配器碎片。`recommend` 只提供单卡普通 full attention 的保守粗估；检测到混合/线性注意力信息时拒绝套用该 KV 公式。多卡 TP 的权重与状态分片需要独立测量。
+
+128K 是服务和模型共同支持的总 token 上限，包括 prompt、chat template、图片 token、输出及 speculative 预算。设置 max_model_len 不会创造容量。32K–128K × 并发 4–64 是测试矩阵，不承诺这些组合在每款单卡上均可运行。无法容纳时返回容量限制/调整建议，不能通过 CPU offload 隐瞒真实性能。
+
+## 缓存实现限制
+
+网关进行全局 prefix cache 周期清理，不能恢复已释放 decode 过程中完整会话 KV，也没有实现每会话 GPU KV 检查点。实际复用范围由 vLLM prefix block 匹配决定。当前在途计数覆盖请求上游响应生命周期；流式取消会关闭上游连接。取消后 GPU 调度器实际释放时机必须在 GPU 验收中确认。
+
+对于含 Mamba/线性注意力状态的模型，reset_prefix_cache 的覆盖范围必须通过安装版本源码和实际请求验证。未验证前禁用保留模式。压力清理依赖 vLLM 块驱逐策略；不宣称它天然满足按会话的 TTL/LRU 要求。
+
+## 前置分类调研
+
+优先考察千万参数级模型。实际读取 Meta 的 Prompt Guard 2 22M 模型卡：这是注入/越狱分类器，512 token 窗口，不是完整有害意图分类器；22M/86M 名称也不能直接作为部署总显存量。模型卡给出的硬件时延不是本项目测试结果，不引用为本服务 SLA。
+
+初步结论：22M 可作为注入检测候选，不能单独承担本需求的上下文安全判断。86M 候选仍需中文、跨轮次及直接有害请求验证；如无法满足，应评估更大的专用分类器并解释成本。当前不擅自部署或命名一个“已选定且满足要求”的模型。
+
+网关通过可关闭的 loopback `safety_url` 调用独立服务，传入完整 messages/prompt，期望 `{"allow":true}`。启用后超时/故障拒绝请求，默认预算 250ms；这是可配置超时，不是已测得的延迟。分类 sidecar 不会收到后端 API key，也必须遵守选定的留存模式。尚未实现分类模型服务、长对话窗口聚合或准确率基准，因此这部分仅为集成接口。
+
+验收需包含中文正常请求/误报、直接有害意图、间接引用、跨轮次语境、越狱、超长窗口。报告 precision/recall/FPR、类别混淆、P50/P95 及主服务吞吐变化；不能只测关键词命中率，也不能对 128K 扫描直接截断后宣称理解完整上下文。
+
+## 已读取的上游依据
+
+vLLM 源码调研快照 commit：`ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。这是文档/实现调研依据，**不是本项目验收的部署版本**。
+
+- [MXFP4 config 和 MoE 实现](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/mxfp4.py)
+- [MXFP8 linear scheme](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_mxfp8.py)
+- [MXFP8 MoE scheme](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w8a8_mxfp8.py)
+- [Speculative decoding](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/docs/features/speculative_decoding/README.md)
+- [量化总览](https://github.com/vllm-project/vllm/blob/main/docs/features/quantization/README.md)、[FP8 KV](https://github.com/vllm-project/vllm/blob/main/docs/features/quantization/quantized_kvcache.md)、[前缀缓存](https://github.com/vllm-project/vllm/blob/main/docs/features/automatic_prefix_caching.md)：读取 main 文档，部署前按锁定版本复核。
+- [Prompt Guard 2 22M 模型卡](https://github.com/meta-llama/PurpleLlama/blob/d934ea285d124d81c10f7e15a06a1e1f74eff2c3/Llama-Prompt-Guard-2/22M/MODEL_CARD.md)
+
+vLLM 文档站本次访问返回 403，HF 模型卡地址返回 401，已改读公开 GitHub 文档和实现；不存在对私有目标模型仓库的访问或验证。

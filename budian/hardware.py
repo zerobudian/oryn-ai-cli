@@ -1,0 +1,59 @@
+import csv
+import importlib.metadata
+import io
+import json
+import os
+import subprocess
+import sys
+
+
+def detect():
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=index,name,uuid,compute_cap,driver_version,memory.total,memory.free", "--format=csv,noheader,nounits"],
+                                capture_output=True, text=True, check=True, timeout=15)
+        rows = []
+        for r in csv.reader(io.StringIO(result.stdout), skipinitialspace=True):
+            rows.append(dict(index=int(r[0]), name=r[1], uuid=r[2], compute_capability=r[3],
+                             driver=r[4], total_mib=float(r[5]), free_mib=float(r[6])))
+        error = None
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+        rows, error = [], str(e)
+    packages = {}
+    for p in ("vllm", "torch"):
+        try:
+            packages[p] = importlib.metadata.version(p)
+        except importlib.metadata.PackageNotFoundError:
+            packages[p] = None
+    cuda = None
+    if packages["torch"]:
+        try:
+            probe = subprocess.run([sys.executable, "-c",
+                "import torch,json;print(json.dumps({'build_cuda':torch.version.cuda,'available':torch.cuda.is_available(),'device_count':torch.cuda.device_count()}))"],
+                capture_output=True, text=True, timeout=20, check=True)
+            cuda = json.loads(probe.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            cuda = {"available": False, "probe_failed": True}
+    return {"gpus": rows, "packages": packages, "detection_error": error,
+            "cuda_runtime": cuda, "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+            "note": "compute capability does not establish native MX kernel availability; probe the installed backend on actual tensors"}
+
+
+def recommend(report, hardware, config):
+    t = report["text_config"]
+    # Only ordinary full attention can use this estimate. Hybrid/state-space needs its own accounting.
+    supported = not any(k in t for k in ("layer_types", "linear_num_key_heads", "ssm_cfg"))
+    layers, heads, dim = t.get("num_hidden_layers"), t.get("num_key_value_heads"), t.get("head_dim")
+    if dim is None and t.get("hidden_size") and t.get("num_attention_heads"):
+        dim = t["hidden_size"] // t["num_attention_heads"]
+    kv_per_token = 2 * layers * heads * dim * (2 if config.kv_cache_dtype == "auto" else 1) if supported and all((layers, heads, dim)) else None
+    result = {"weight_bytes_on_disk": report["weight_bytes"], "kv_bytes_per_token_per_sequence": kv_per_token,
+              "status": "estimate_only", "gpu_recommendations": [],
+              "assumptions": "single GPU; full-attention unsharded KV only; on-disk weights are a lower bound; 20% free memory reserved for runtime; no invented MX savings"}
+    for gpu in hardware["gpus"]:
+        budget = min(gpu["free_mib"] * 2**20, gpu["total_mib"] * 2**20 * config.gpu_memory_utilization) * 0.8
+        remaining = budget - report["weight_bytes"]
+        cap = max(0, min(config.max_model_len, int(remaining / (kv_per_token * config.max_num_seqs)))) if kv_per_token else None
+        result["gpu_recommendations"].append({"gpu": gpu["name"], "estimated_context_at_requested_concurrency": cap,
+            "requested_concurrency": config.max_num_seqs, "weights_fit_lower_bound": remaining > 0,
+            "precision": "preserve checkpoint format until kernels and quality are verified"})
+    return result

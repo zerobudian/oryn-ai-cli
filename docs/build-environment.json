@@ -1,0 +1,18 @@
+{
+  "python": "3.12.14",
+  "platform": "Linux-6.18.55-x86_64-with-glibc2.41",
+  "packages": {
+    "fastapi": "0.141.1",
+    "httpx": "0.28.1",
+    "uvicorn": "0.52.1",
+    "setuptools": "84.0.0",
+    "wheel": "0.48.0"
+  },
+  "test_count": 20,
+  "tests": "passed; includes synthetic-backend process integration, no GPU inference",
+  "wheel": "budian_ai-0.1.1-py3-none-any.whl",
+  "source_distribution": "budian_ai-0.1.1.tar.gz",
+  "cuda_compilation": "not performed; no CUDA/GPU/model available",
+  "model_repository": "待配置",
+  "model_gpu_acceptance": "pending"
+}

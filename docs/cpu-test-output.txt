@@ -1,0 +1,25 @@
+test_sse_usage_required_and_prompt_count_verified (test_benchmark.BenchmarkTests.test_sse_usage_required_and_prompt_count_verified) ... ok
+test_configuration_works_without_model_and_reports_type_errors (test_cli.CliTests.test_configuration_works_without_model_and_reports_type_errors) ... ok
+test_invalid_config_change_preserves_saved_file (test_cli.CliTests.test_invalid_config_change_preserves_saved_file) ... ok
+test_config_bounds_and_paths (test_core.CoreTests.test_config_bounds_and_paths) ... ok
+test_corrupt_shards_fail (test_core.CoreTests.test_corrupt_shards_fail) ... ok
+test_model_inventory_fingerprint_detects_weight_changes (test_core.CoreTests.test_model_inventory_fingerprint_detects_weight_changes) ... ok
+test_preflight_requires_real_evidence_and_full_mapping (test_core.CoreTests.test_preflight_requires_real_evidence_and_full_mapping) ... ok
+test_repo_urls_are_not_arbitrary_downloads (test_core.CoreTests.test_repo_urls_are_not_arbitrary_downloads) ... ok
+test_unknown_structure_never_gets_kv_estimate (test_core.CoreTests.test_unknown_structure_never_gets_kv_estimate) ... ok
+test_auth_and_engine_field_rejection (test_gateway.GatewayTests.test_auth_and_engine_field_rejection) ... ok
+test_cache_namespaces_and_idle_reset (test_gateway.GatewayTests.test_cache_namespaces_and_idle_reset) ... ok
+test_content_logging_is_only_in_explicit_log_mode (test_gateway.GatewayTests.test_content_logging_is_only_in_explicit_log_mode) ... ok
+test_failed_reset_keeps_expired_cache_closed (test_gateway.GatewayTests.test_failed_reset_keeps_expired_cache_closed) ... ok
+test_image_input_requires_checkpoint_validation (test_gateway.GatewayTests.test_image_input_requires_checkpoint_validation) ... ok
+test_invalid_base64_is_rejected_when_vision_enabled (test_gateway.GatewayTests.test_invalid_base64_is_rejected_when_vision_enabled) ... ok
+test_malformed_requests_are_rejected_before_backend (test_gateway.GatewayTests.test_malformed_requests_are_rejected_before_backend) ... ok
+test_overload_returns_429_and_releases_slot (test_gateway.GatewayTests.test_overload_returns_429_and_releases_slot) ... ok
+test_safety_fails_closed_without_leaking_backend_key (test_gateway.GatewayTests.test_safety_fails_closed_without_leaking_backend_key) ... ok
+test_zdr_does_not_write_content_or_prefix_namespace (test_gateway.GatewayTests.test_zdr_does_not_write_content_or_prefix_namespace) ... ok
+test_service_lifecycle_stream_cancel_and_zdr (test_service.ProcessTests.test_service_lifecycle_stream_cancel_and_zdr) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 1.989s
+
+OK

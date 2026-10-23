@@ -1,0 +1,26 @@
+{
+  "notice": "Template only. Replace with actual preflight expected_environment and attach measured evidence. Never mark untested checks passed.",
+  "environment": {},
+  "checks": {
+    "lora_merge_provenance": "pending",
+    "architecture_supported": "pending",
+    "kernel_execution": "pending",
+    "quality": "pending",
+    "context_stability": "pending",
+    "kv_scale_quality": "pending",
+    "mtp_weights_loaded": "pending",
+    "mtp_quality": "pending",
+    "mtp_decode_benchmark": "pending",
+    "cache_salt_isolation": "pending",
+    "idle_prefix_reset": "pending",
+    "state_cache_coverage": "pending",
+    "vision_weights_and_input": "pending"
+  },
+  "precision_map": {},
+  "precision_entry_example_do_not_copy_as_tensor_name": {
+    "storage": "actual dtype, packing, block layout and scale format",
+    "compute": "actual weight/activation/accumulator dtype",
+    "kernel": "actual backend and kernel identifier",
+    "evidence": "path and checksum of actual execution/quality report"
+  }
+}
