@@ -1,0 +1,31 @@
+{
+  "device": "cpu",
+  "real_decision_weights": true,
+  "downstream": "synthetic ASGI; no main vLLM model inference",
+  "model": "Mapika/decider-0.8b",
+  "rows": [
+    {
+      "case": "completed_allow",
+      "budget_s": 60,
+      "status": 200,
+      "safety_header": "allow",
+      "elapsed_s": 1.3133513730001596
+    },
+    {
+      "case": "completed_deny",
+      "budget_s": 60,
+      "status": 403,
+      "safety_header": null,
+      "elapsed_s": 1.3040938189999451
+    },
+    {
+      "case": "deadline_allow",
+      "budget_s": 0.01,
+      "status": 200,
+      "safety_header": "incomplete-allow",
+      "elapsed_s": 0.01117454700010967
+    }
+  ],
+  "downstream_calls": 2,
+  "deadline_behavior_passed": true
+}

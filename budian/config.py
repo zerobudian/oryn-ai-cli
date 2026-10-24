@@ -4,7 +4,6 @@ import math
 import os
 from pathlib import Path
 import tempfile
-from urllib.parse import urlparse
 
 
 @dataclass
@@ -45,9 +44,23 @@ class Config:
     state_dir: str = ".budian"
     safety_url: str | None = None
     safety_timeout_seconds: float = 0.25
+    safety_timeout_action: str = "allow"
     cache_reset_timeout_seconds: float = 10
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
+    performance_profile: str = "auto"
+    activation_dtype: str = "bfloat16"
+    chunked_prefill: bool | None = None
+    max_num_batched_tokens: int | None = None
+    enforce_eager: bool | None = None
+    attention_backend: str | None = None
+    moe_backend: str = "auto"
+    safety_backend: str = "disabled"
+    safety_model_path: str = "models/decision/待配置"
+    safety_base_path: str = "models/decision/qwen3-0.6b"
+    safety_device: str = "cpu"
+    safety_max_state_tokens: int = 2048
+    safety_deny_threshold: float = 0.8
 
     def validate(self):
         for obj, fields in ((self, ("host", "served_model_name", "api_key_env", "evidence_path", "state_dir", "retention", "kv_cache_dtype")),
@@ -91,12 +104,30 @@ class Config:
         if not math.isfinite(self.temperature) or not math.isfinite(self.top_p) or not 0 <= self.temperature <= 2 or not 0 < self.top_p <= 1:
             raise ValueError("invalid sampling defaults")
         if self.safety_url:
-            if not isinstance(self.safety_url, str):
-                raise ValueError("safety_url must be a URL string or null")
-            url = urlparse(self.safety_url)
-            if (url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port
-                    or url.username or url.password or url.fragment):
-                raise ValueError("safety sidecar must use loopback HTTP without credentials")
+            raise ValueError("safety_url is retired: select an in-process safety_backend")
+        if self.safety_timeout_action not in {"allow", "reject"}:
+            raise ValueError("safety_timeout_action must be allow or reject")
+        if self.performance_profile not in {"auto", "portable", "ada", "blackwell_sm100", "blackwell_sm120"}:
+            raise ValueError("invalid performance_profile")
+        if self.activation_dtype not in {"auto", "bfloat16", "half", "float32"}:
+            raise ValueError("invalid activation_dtype")
+        for name in ("chunked_prefill", "enforce_eager"):
+            if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be boolean or null")
+        if self.max_num_batched_tokens is not None and (type(self.max_num_batched_tokens) is not int or not 1 <= self.max_num_batched_tokens <= 131072):
+            raise ValueError("max_num_batched_tokens must be 1..131072 or null")
+        for name in ("attention_backend", "moe_backend"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value or not value.replace("_", "").isalnum()):
+                raise ValueError(f"invalid {name}")
+        if self.safety_backend not in {"disabled", "openjev_06", "decider_08"}:
+            raise ValueError("invalid local safety_backend")
+        if self.safety_device != "cpu" and not (isinstance(self.safety_device, str) and self.safety_device.startswith("cuda:") and self.safety_device[5:].isdigit()):
+            raise ValueError("safety_device must be cpu or cuda:<logical index>")
+        if type(self.safety_max_state_tokens) is not int or not 1 <= self.safety_max_state_tokens <= 32768:
+            raise ValueError("invalid safety_max_state_tokens")
+        if type(self.safety_deny_threshold) not in {int, float} or not math.isfinite(self.safety_deny_threshold) or not 0.5 <= self.safety_deny_threshold <= 1:
+            raise ValueError("invalid safety_deny_threshold")
         if (not math.isfinite(self.safety_timeout_seconds) or not 0 < self.safety_timeout_seconds <= 60
                 or not math.isfinite(self.cache_reset_timeout_seconds) or not 0 < self.cache_reset_timeout_seconds <= 60
                 or not 1 <= self.load_timeout_seconds <= 7200 or not 1 <= self.shutdown_timeout_seconds <= 120):
@@ -132,4 +163,6 @@ def load(path):
         setattr(config.repository, name, str((p.parent / getattr(config.repository, name)).resolve()))
     config.state_dir = str((p.parent / config.state_dir).resolve())
     config.evidence_path = str((p.parent / config.evidence_path).resolve())
+    config.safety_model_path = str((p.parent / config.safety_model_path).resolve())
+    config.safety_base_path = str((p.parent / config.safety_base_path).resolve())
     return config

@@ -25,6 +25,8 @@ async def run(path):
     backend_key = secrets.token_urlsafe(32)
     env = dict(os.environ, VLLM_API_KEY=backend_key, VLLM_LOGGING_LEVEL="ERROR", DO_NOT_TRACK="1",
                VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1")
+    if config.safety_backend != "disabled":
+        env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = subprocess.Popen(command(config, {}), env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     state = Path(config.state_dir) / "health.json"
@@ -41,7 +43,7 @@ async def run(path):
     loop.add_signal_handler(signal.SIGINT, terminate)
     try:
         health("loading")
-        async with httpx.AsyncClient(trust_env=False) as client:
+        async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             deadline = time.monotonic() + config.load_timeout_seconds
             while time.monotonic() < deadline:
                 if backend.poll() is not None:

@@ -9,6 +9,8 @@ from .hardware import detect, recommend
 from .model import audit_adapter, inspect_model
 from .repository import fetch
 from .runtime import preflight, start, status, stop
+from .optimization import resolve, tuning_grid
+from .decision_models import download as download_decision
 
 
 def output(value):
@@ -22,6 +24,9 @@ def main():
     sub.add_parser("init")
     sub.add_parser("gpu")
     sub.add_parser("download")
+    sub.add_parser("safety-download")
+    sub.add_parser("optimization-plan")
+    sub.add_parser("tuning-grid")
     cfg = sub.add_parser("config", help="show or update validated configuration")
     cfg_sub = cfg.add_subparsers(dest="config_action", required=True)
     cfg_sub.add_parser("show")
@@ -82,6 +87,12 @@ def main():
             output(recommend(inspect_model(config.repository.path), detect(), config))
         elif args.action == "download":
             output(fetch(config))
+        elif args.action == "safety-download":
+            output(download_decision(config))
+        elif args.action == "optimization-plan":
+            output(resolve(config, detect()))
+        elif args.action == "tuning-grid":
+            output(tuning_grid(config, detect()))
         elif args.action == "preflight":
             result = preflight(config)
             output(result)

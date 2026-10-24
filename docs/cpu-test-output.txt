@@ -12,14 +12,27 @@ test_cache_namespaces_and_idle_reset (test_gateway.GatewayTests.test_cache_names
 test_content_logging_is_only_in_explicit_log_mode (test_gateway.GatewayTests.test_content_logging_is_only_in_explicit_log_mode) ... ok
 test_failed_reset_keeps_expired_cache_closed (test_gateway.GatewayTests.test_failed_reset_keeps_expired_cache_closed) ... ok
 test_image_input_requires_checkpoint_validation (test_gateway.GatewayTests.test_image_input_requires_checkpoint_validation) ... ok
+test_inference_timeout_still_returns_error (test_gateway.GatewayTests.test_inference_timeout_still_returns_error) ... ok
 test_invalid_base64_is_rejected_when_vision_enabled (test_gateway.GatewayTests.test_invalid_base64_is_rejected_when_vision_enabled) ... ok
 test_malformed_requests_are_rejected_before_backend (test_gateway.GatewayTests.test_malformed_requests_are_rejected_before_backend) ... ok
 test_overload_returns_429_and_releases_slot (test_gateway.GatewayTests.test_overload_returns_429_and_releases_slot) ... ok
-test_safety_fails_closed_without_leaking_backend_key (test_gateway.GatewayTests.test_safety_fails_closed_without_leaking_backend_key) ... ok
 test_zdr_does_not_write_content_or_prefix_namespace (test_gateway.GatewayTests.test_zdr_does_not_write_content_or_prefix_namespace) ... ok
+test_bounded_worker_keeps_slot_until_native_call_finishes (test_local_safety.LocalSafetyTests.test_bounded_worker_keeps_slot_until_native_call_finishes) ... ok
+test_explicit_deny_is_enforced (test_local_safety.LocalSafetyTests.test_explicit_deny_is_enforced) ... ok
+test_local_allow_replays_body_intact (test_local_safety.LocalSafetyTests.test_local_allow_replays_body_intact) ... ok
+test_reject_timeout_is_optional_and_errors_do_not_pass (test_local_safety.LocalSafetyTests.test_reject_timeout_is_optional_and_errors_do_not_pass) ... ok
+test_text_state_keeps_roles_and_refuses_unseen_images (test_local_safety.LocalSafetyTests.test_text_state_keeps_roles_and_refuses_unseen_images) ... ok
+test_timeout_and_incomplete_pass_by_default (test_local_safety.LocalSafetyTests.test_timeout_and_incomplete_pass_by_default) ... ok
+test_40_series_and_blackwell_families_are_distinct (test_optimization.OptimizationTests.test_40_series_and_blackwell_families_are_distinct) ... ok
+test_explicit_wrong_architecture_never_forces_kernel (test_optimization.OptimizationTests.test_explicit_wrong_architecture_never_forces_kernel) ... ok
+test_invalid_prefill_and_old_bf16_are_reported (test_optimization.OptimizationTests.test_invalid_prefill_and_old_bf16_are_reported) ... ok
+test_manual_overrides_and_baseline_are_reviewable (test_optimization.OptimizationTests.test_manual_overrides_and_baseline_are_reviewable) ... ok
+test_native_safety_uses_middleware_no_classifier_url (test_optimization.OptimizationTests.test_native_safety_uses_middleware_no_classifier_url) ... ok
+test_other_cards_keep_upstream_policy (test_optimization.OptimizationTests.test_other_cards_keep_upstream_policy) ... ok
+test_visible_device_order_prevents_wrong_card_target (test_optimization.OptimizationTests.test_visible_device_order_prevents_wrong_card_target) ... ok
 test_service_lifecycle_stream_cancel_and_zdr (test_service.ProcessTests.test_service_lifecycle_stream_cancel_and_zdr) ... ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 1.989s
+Ran 33 tests in 1.953s
 
 OK

@@ -4,15 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "budian-ai"
-version = "0.1.1"
+version = "0.2.0"
 description = "Evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "httpx>=0.27,<1", "uvicorn>=0.30,<1"]
 
 [project.optional-dependencies]
-huggingface = ["huggingface-hub>=0.27,<2"]
+huggingface = ["huggingface-hub>=0.34,<3"]
 modelscope = ["modelscope>=1.22,<2"]
+safety-openjev = ["torch>=2.6,<3", "transformers>=4.57,<6", "peft>=0.17,<1", "safetensors>=0.5,<1", "numpy>=1.26,<3"]
+safety-decider = ["decider-ai @ git+https://github.com/Mapika/decider.git@91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc"]
 
 [project.scripts]
 budian = "budian.cli:main"
@@ -20,3 +22,6 @@ budian-bench = "budian.benchmark:main"
 
 [tool.setuptools.packages.find]
 include = ["budian*"]
+
+[tool.setuptools.package-data]
+budian = ["licenses/*.txt"]

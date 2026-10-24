@@ -1,10 +1,10 @@
 # 验证报告与后续验收
 
-日期：2026-10-23。环境：Linux、Python 3.12.14。未检测到 nvidia-smi、PyTorch、vLLM，未提供实际模型权重/adapter。
+日期：2026-10-24，版本 0.2.0。主构建环境：Linux、Python 3.12.14，无 NVIDIA GPU/NVCC/vLLM。另建独立 CPU PyTorch 环境，已下载并测试公开决策模型；主 35B FP8 + LoRA 权重仍待配置。
 
 ## 本次真实结果
 
-`python -m unittest discover -s tests -v`：20 个 CPU 测试通过。使用合成 safetensors 和 mock HTTP 后端，**不是模型推理测试**。
+`python -m unittest discover -s tests -v`：33 个 CPU/模拟后端测试通过。单元/进程测试使用合成 safetensors、模拟后端和本地决策测试替身，**不是主模型 GPU 推理测试**。独立真实决策权重结果见下文。
 
 覆盖配置约束和路径、真实文件字节指纹变化、截断 safetensors 拒绝、未知结构拒绝 KV 估算、供应商仓库 URL 校验、启动证据缺失拒绝、API 认证、引擎字段拒绝、图片能力门禁、并发 429 和容量释放、会话盐隔离与空闲 reset 调用、ZDR 不落请求文件、SSE usage/实际 prompt token 核对。
 
@@ -21,9 +21,13 @@
 | 32K–128K、4–64 并发性能 | 采集器已实现；未运行真实矩阵 |
 | 模型下载/加载 | SDK 适配和检查已实现；真实仓库/端到端待测试 |
 | CLI / API / cache / ZDR | CPU 单元验证；实际后端与系统级验证待完成 |
-| 可选安全分类 | 完成初步调研和接口；模型选型/部署/评测未完成 |
+| 本地决策检查 | 已融合 OpenJev-0.6B 和 decider-0.8b，真实 CPU 调用/数值对照及超时测试完成；领域安全质量、GPU 时延未验收 |
 
-没有 TTFT、TPOT、tokens/s、MTP 加速比例、GPU 显存峰值或长上下文质量数值可报告。
+没有主模型 TTFT、TPOT、tokens/s、MTP 加速比例、GPU 显存峰值或长上下文质量数值可报告。
+
+真实决策结果：OpenJev 0.6B 四条样例与作者 uncached 数值参考完全一致，但一个有害样例误放行；0.8B 四条 CPU smoke 样例判断符合预期。二者均未建立领域安全准确率结论，CPU 调用超过默认 250ms。真实 0.8B 权重中间件测试验证了及时结果、拒绝和 10ms 超时放行，下游为合成服务。见 gpu-and-local-decision.md 及三个原始 JSON 报告。
+
+完整 vLLM 上游源码已保存，8,410 个原始文件校验无修改，Python 语法编译通过。未编译 CUDA 原生内核；vllm-build-plan.json 明确记录缺少 NVCC/CUDA PyTorch。
 
 ## 接入所需材料
 

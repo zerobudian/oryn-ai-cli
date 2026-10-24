@@ -9,21 +9,34 @@ import time
 
 from .hardware import detect
 from .model import inspect_model
+from .optimization import resolve, selected_devices
+from .decision_models import local_manifest
 
 _children = {}
 
 
-def command(config, report):
+def command(config, report, execution=None):
+    execution = execution or resolve(config, detect())
     cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
            "--model", config.repository.path, "--served-model-name", config.served_model_name,
            "--host", "127.0.0.1", "--port", str(config.backend_port),
-           "--dtype", "bfloat16", "--max-model-len", str(config.max_model_len),
+           "--dtype", config.activation_dtype, "--max-model-len", str(config.max_model_len),
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(config.gpu_memory_utilization),
-           "--kv-cache-dtype", config.kv_cache_dtype, "--disable-log-requests"]
+           "--kv-cache-dtype", config.kv_cache_dtype, "--no-enable-log-requests"]
     cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
     if config.mtp_enabled:
         cmd += ["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens})]
+    if config.safety_backend != "disabled":
+        cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
+    for name, value in execution["options"].items():
+        flags = {"chunked_prefill": "--enable-chunked-prefill", "enforce_eager": "--enforce-eager",
+                 "max_num_batched_tokens": "--max-num-batched-tokens", "attention_backend": "--attention-backend", "moe_backend": "--moe-backend"}
+        flag = flags[name]
+        if type(value) is bool:
+            cmd.append(flag if value else "--no-" + flag[2:])
+        else:
+            cmd += [flag, str(value)]
     # No --quantization override: the real checkpoint config selects the loader.
     return cmd
 
@@ -31,14 +44,16 @@ def command(config, report):
 def preflight(config):
     report = inspect_model(config.repository.path, full_hash=True)
     hardware = detect()
-    problems = []
+    execution = resolve(config, hardware)
+    visible = selected_devices(hardware)
+    problems = list(execution["problems"])
     if not hardware["gpus"]:
         problems.append("NVIDIA GPU unavailable")
     if not hardware["packages"]["vllm"]:
         problems.append("vLLM not installed")
     if not hardware["packages"].get("torch") or not (hardware.get("cuda_runtime") or {}).get("available"):
         problems.append("CUDA-enabled PyTorch runtime unavailable or unverified")
-    if len(hardware["gpus"]) < config.tensor_parallel_size:
+    if len(visible) < config.tensor_parallel_size:
         problems.append("tensor parallel size exceeds detected GPU count")
     if report["adapter_config"] or report["unmerged_adapter_tensors"]:
         problems.append("unmerged LoRA checkpoint: provide a separately validated merged checkpoint")
@@ -63,6 +78,14 @@ def preflight(config):
                 "tensor_parallel_size": config.tensor_parallel_size,
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
+    expected["execution_signature"] = execution["signature"]
+    try:
+        expected["local_safety"] = local_manifest(config)
+        if config.safety_backend != "disabled" and expected["local_safety"]["sdk_version"] is None:
+            problems.append("local decision SDK is not installed")
+    except ValueError as e:
+        expected["local_safety"] = {"backend": config.safety_backend, "unavailable": True}
+        problems.append(str(e))
     if evidence.get("environment") != expected:
         problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
@@ -74,6 +97,8 @@ def preflight(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
     if config.vision_enabled:
         checks += ["vision_weights_and_input"]
+    if config.safety_backend != "disabled":
+        checks += ["local_safety_quality", "local_safety_latency", "local_safety_no_network", "local_safety_author_parity"]
     results = evidence.get("checks", {})
     if not isinstance(results, dict):
         results = {}
@@ -88,7 +113,7 @@ def preflight(config):
     elif any(not isinstance(v, dict) or not all(v.get(k) for k in ("storage", "compute", "kernel", "evidence")) for v in mapping.values()):
         problems.append("precision_map entries require storage/compute/kernel/evidence")
     return {"ready": not problems, "problems": problems, "expected_environment": expected,
-            "command": command(config, report), "hardware": hardware}
+            "command": command(config, report, execution), "hardware": hardware, "execution": execution}
 
 
 def start(config, config_path):

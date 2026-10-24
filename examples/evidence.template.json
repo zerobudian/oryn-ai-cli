@@ -14,7 +14,11 @@
     "cache_salt_isolation": "pending",
     "idle_prefix_reset": "pending",
     "state_cache_coverage": "pending",
-    "vision_weights_and_input": "pending"
+    "vision_weights_and_input": "pending",
+    "local_safety_quality": "pending",
+    "local_safety_latency": "pending",
+    "local_safety_no_network": "pending",
+    "local_safety_author_parity": "pending"
   },
   "precision_map": {},
   "precision_entry_example_do_not_copy_as_tensor_name": {

@@ -216,13 +216,6 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             finally:
                 await release()
         try:
-            if config.safety_url:
-                # Sidecar receives full conversation; it must implement its own no-retention policy.
-                verdict = await client.post(config.safety_url, json={"messages": body.get("messages"), "prompt": body.get("prompt")},
-                                            headers={"Authorization": ""}, timeout=config.safety_timeout_seconds)
-                verdict_body = verdict.json() if verdict.status_code == 200 else {}
-                if not isinstance(verdict_body, dict) or verdict_body.get("allow") is not True:
-                    return error("request rejected by safety classifier", 403)
             if config.retention == "logs_and_kv":
                 path = Path(config.state_dir) / "requests.jsonl"
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -231,8 +224,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
             upstream = await client.send(client.build_request("POST", request.url.path, json=body), stream=True)
             if upstream.status_code >= 400:
-                code = upstream.status_code if upstream.status_code in {400, 404, 413, 429, 503} else 502
+                code = upstream.status_code if upstream.status_code in {400, 403, 404, 413, 429, 503, 504} else 502
                 return error("backend rejected request", code, "server_error" if code >= 500 else "invalid_request_error")
+            response_headers = {"Cache-Control": "no-store"}
+            if upstream.headers.get("x-budian-safety") in {"allow", "incomplete-allow"}:
+                response_headers["X-Budian-Safety"] = upstream.headers["x-budian-safety"]
             if body.get("stream"):
                 async def chunks():
                     try:
@@ -241,9 +237,9 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     except httpx.HTTPError:
                         yield b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                 handed_off = True
-                return ManagedStreamingResponse(chunks(), cleanup=finalize, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+                return ManagedStreamingResponse(chunks(), cleanup=finalize, media_type="text/event-stream", headers=response_headers)
             content = await upstream.aread()
-            return Response(content, media_type="application/json", headers={"Cache-Control": "no-store"})
+            return Response(content, media_type="application/json", headers=response_headers)
         except httpx.TimeoutException:
             return error("backend or classifier timed out", 504, "server_error")
         except (httpx.HTTPError, ValueError, OSError):
