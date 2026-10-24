@@ -1,0 +1,32 @@
+{
+  "third_party_license_sources": [
+    {
+      "project": "OpenJev",
+      "repository": "https://github.com/IamBusy/OpenJev-Vision",
+      "commit": "c3daafec4319a23a2c5a5e9b3c7d7da25cb283a3",
+      "source_path": "LICENSE",
+      "preserved_file": "licenses/OpenJev-Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license": "Apache-2.0"
+    },
+    {
+      "project": "vLLM",
+      "repository": "https://github.com/vllm-project/vllm",
+      "commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+      "source_path": "LICENSE",
+      "preserved_file": "licenses/vLLM-Apache-2.0.txt",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license": "Apache-2.0"
+    },
+    {
+      "project": "decider",
+      "repository": "https://github.com/Mapika/decider",
+      "commit": "91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc",
+      "source_path": "LICENSE",
+      "preserved_file": "licenses/decider-Apache-2.0.txt",
+      "sha256": "8489ebe7c8abe903fcdaace4080ef1660bba98ea44c8007923bfb91777945e37",
+      "license": "Apache-2.0"
+    }
+  ],
+  "translation": "Apache-2.0.zh-CN.md is an unofficial reference translation; preserved original English terms govern."
+}

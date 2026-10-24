@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "budian-ai"
-version = "0.3.2"
+version = "0.3.3"
 description = "Evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "httpx>=0.27,<1", "uvicorn>=0.30,<1"]
 
@@ -25,6 +26,9 @@ budian-eval = "budian.evaluation:main"
 
 [project.entry-points."vllm.general_plugins"]
 budian_mx = "budian.vllm_plugin:register"
+
+[tool.setuptools]
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"]
 
 [tool.setuptools.packages.find]
 include = ["budian*"]

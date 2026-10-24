@@ -1,0 +1,8 @@
+{
+  "version": "0.3.3",
+  "original_license_hashes_verified": true,
+  "wheel_includes_project_and_third_party_licenses": true,
+  "sdist_includes_translation_and_guides": true,
+  "runtime_changes": "none; version metadata only",
+  "gpu_compilation": "not_performed"
+}

@@ -1,6 +1,9 @@
 include README.md
+include LICENSE
+include NOTICE
 include THIRD_PARTY_NOTICES.md
 recursive-include licenses *.txt
+recursive-include licenses *.md *.json
 recursive-include docs *.md *.txt *.json
 recursive-include examples *.json
 recursive-include tests *.py

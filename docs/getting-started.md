@@ -1,0 +1,101 @@
+# 安装、配置与运行
+
+本项目是 vLLM 的控制层和量化插件，不是包含全部 CUDA 库的独立二进制。Python 3.11+、Linux；目标机器先安装相互匹配的 NVIDIA 驱动、CUDA PyTorch、vLLM 及所需 kernel 依赖。固定上游适配依据为 ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77；跨版本须复核内部 API。源码备份保留所有上游架构，不代表同一个 wheel 可以运行在所有卡上。
+
+## 最短启动路径
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+# 在此环境先安装适合目标 GPU 的 PyTorch/vLLM，再安装本项目。
+python -m pip install .
+budian gpu
+budian serve /absolute/path/to/merged-model --served-model-name budian \
+  --dtype bfloat16 --max-model-len 32768 --max-num-seqs 4
+```
+
+路径必须是已正确合并且结构受框架支持的检查点。首次运行自动保存配置并生成 .budian/api-key（0600），只打印密钥文件路径。不要将该文件提交到仓库。默认监听 127.0.0.1:8000；局域网可设置 --host 0.0.0.0，客户端仍需密钥。Ctrl-C 结束前台服务。主模型仓库目前待配置，没有预设私有权重或替代模型。
+
+OpenAI SDK 示例（需另外安装 openai）：
+
+```python
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1",
+                api_key=Path(".budian/api-key").read_text().strip())
+response = client.chat.completions.create(
+    model="budian", messages=[{"role": "user", "content": "你好"}])
+print(response.choices[0].message.content)
+```
+
+## 仓库与持久配置
+
+```bash
+budian init
+budian config set repository.provider huggingface
+budian config set repository.repo_id owner/model
+budian config set repository.revision COMMIT
+python -m pip install '.[huggingface]'
+budian download
+budian config show
+budian preflight
+```
+
+上面 init 用于尚无 budian.json 的新目录；serve 已创建配置时不要重复 init。HF serve 的 Repo ID 和 revision 也可直接传入，解析固定 commit 并保存。ModelScope 使用 provider=modelscope、相应 SDK 以及必要的 SHA256 清单；本地目录使用 provider=local 和 repository.path。配置中的相对路径以配置文件目录为基准。通过 repository.download_dir/min_free_gib 配置下载位置和磁盘预留。
+
+后台 start/status/stop 使用同一配置。start 前需在终端设置 BUDIAN_API_KEY，或使用前台 serve 自动密钥流程。配置与基础检查可以离线执行；下载需要对应服务网络权限。
+
+## 精度、GPU 与转换
+
+```bash
+budian inspect --full-hash --output inventory.json
+budian recommend
+budian optimization-plan
+budian tuning-grid
+```
+
+recommend 仅提供受限的单卡 full-attention KV 估算。Ada 8.9/RTX Blackwell 12.0 的显存和 kernel 策略按实际设备探测，不假设改装双倍显存会增加算力。参数是未测量候选，没有吞吐保证。`--no-rtx-architecture-optimization` 关闭专项路径；其他架构沿用原策略。专项路径当前拒绝未验证的 IPC 预处理权重缓存，避免 backend 布局混用；请求 KV Cache 不受这项禁用影响。
+
+自定义 FP8+LoRA 转换须按真实 tensor/scale、模块和合并方式填写显式 recipe，不能靠名称猜测：
+
+```bash
+python -m pip install '.[conversion]'
+budian conversion-template --adapter /path/to/adapter --output recipe.json
+# 填写并核对实际 recipe 后：
+budian convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/new-model
+```
+
+详见 conversion.md。MXFP4 用于受支持的 MoE 方法；MXFP4 linear 不支持。权重 MXFP8、基础 FP8 与 FP8 KV 是不同概念。显式 BF16 KV 要求 BF16 activation；FP8 KV 需要实际 backend 和缩放质量验证。128K 可配置为131072，但必须由真实模型配置和显存支撑，不自动扩展 RoPE。
+
+## 兼容 API、缓存与本地决策
+
+默认 compatible 模式处理常见 SDK 非关键字段、工具表示和参数别名；严格模式可配置。协议损坏、歧义工具关联和非法资源限制仍报错，过载返回429。Responses 是无状态子集，不支持 previous_response_id、后台会话或内置 web_search。工具/思考 parser 必须符合实际 chat template。
+
+默认 ZDR；可切换为 kv 或 logs_and_kv。TTL 默认900秒、最多3600秒，按全局周期排空和压力清理；在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
+
+```bash
+budian config set retention kv
+budian config set cache_ttl_seconds 900
+# 本地 OpenJev，可关闭；不调用分类 HTTP API：
+python -m pip install '.[safety-openjev,huggingface]'
+budian config set safety_backend openjev_06
+budian safety-download
+budian config set safety_timeout_action allow
+budian config set safety_timeout_seconds 0.25
+```
+
+决策未完成/超时默认放行并丢弃迟到结果；明确拒绝403，模型故障503，主推理超时504。CPU 公开小模型的历史时延超过默认250ms，且有已知误判；请查看 gpu-and-local-decision.md，不把开关启用等同于准确分类保证。MTP/视觉需要真实模型支持并独立验证，当前没有私有模型验收结论。
+
+## 审查、构建与问题定位
+
+```bash
+python -m pip install '.[audit,conversion]'
+python -m unittest discover -s tests -v
+python tools/audit.py --output docs/audit-local --upstream /path/to/pinned/vllm
+python tools/build.py
+```
+
+Python 包构建不等于 CUDA 编译。kernel 测试使用合成契约，真实性能须另行测量。preflight 的 standard 模式对缺少质量凭证发出警告，verified 模式要求匹配证据；二者都不是 GPU 测量报告。
+
+下载失败先检查仓库/commit、鉴权、网络和磁盘；未合并 LoRA 先完成 recipe；kernel 不可用先核对实际 dtype、依赖、CUDA 和目标架构。服务内容日志默认关闭，状态可用 budian status 查看。完整限制、修复和原始检查记录见 review-0.3.2.md；0.3.3 仅补授权/文档与打包。

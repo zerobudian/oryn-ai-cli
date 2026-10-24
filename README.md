@@ -1,5 +1,7 @@
 # Budian AI — AI CLI by vLLM
 
+0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](docs/getting-started.md)、[授权与私有仓库公开说明](docs/licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
+
 0.3.2：审查并修复 Ada SM89 / RTX Blackwell SM120 专项策略的输入量化标记和预处理权重缓存兼容性问题。其他架构策略保留。这里交付的是架构适配与未验证的调优策略，没有已证明的性能提升。见 [本轮审查](docs/review-0.3.2.md) 和 [官方文档依据与实现](docs/rtx-architecture-optimization.md)。
 
 0.3.0 基础功能：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
@@ -92,3 +94,7 @@ budian-eval --cases /path/to/quality.jsonl --output quality-report.json
 ```
 
 见 [代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。
+
+## 许可证
+
+自有代码采用 [Apache License 2.0](LICENSE)。[中文参考译文](licenses/Apache-2.0.zh-CN.md) 不替代英文原文。第三方归属、修改说明与原始许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[NOTICE](NOTICE) 和 licenses/；模型权重授权独立核对。
