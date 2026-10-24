@@ -1,0 +1,28 @@
+{
+  "sources": [
+    {
+      "repository": "https://github.com/vllm-project/vllm",
+      "commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+      "archive": "archives/vllm-upstream.tar.gz",
+      "bytes": 46479884,
+      "sha256": "3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435",
+      "modified": false
+    },
+    {
+      "repository": "https://github.com/IamBusy/OpenJev-Vision",
+      "commit": "c3daafec4319a23a2c5a5e9b3c7d7da25cb283a3",
+      "archive": "archives/openjev-upstream.tar.gz",
+      "bytes": 5049659,
+      "sha256": "d6287b0311c290b5e90db18b9e0621e60551dd087944228f6769fd7f3a23e7af",
+      "modified": false
+    },
+    {
+      "repository": "https://github.com/Mapika/decider",
+      "commit": "91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc",
+      "archive": "archives/decider-upstream.tar.gz",
+      "bytes": 18996157,
+      "sha256": "2e35b1566396c89e60b53bee4de734390a85ced4e85495f924062fcfa0d7a0d3",
+      "modified": false
+    }
+  ]
+}
