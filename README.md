@@ -1,18 +1,24 @@
 # Oryn AI CLI
 
-A Budian project, powered by vLLM. 仓库名称：`oryn-ai-cli`。
+A Budian project, powered by vLLM.
 
-0.3.4：项目正式命名为 Oryn AI CLI，Python 分发包为 `oryn-ai-cli`；新增 `oryn`、`oryn-bench`、`oryn-eval` 命令。旧 `budian` 命令、`budian` Python 命名空间、配置路径和 `budian_mx` 量化标识保留，已有模型与配置无需因更名转换。升级和历史说明见 [更名记录](docs/oryn-name.md)。
+**用更少的资源，理解真实的人，做好真实的事。**
 
-0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](docs/getting-started.md)、[授权与私有仓库公开说明](docs/licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
+## 项目宗旨
 
-0.3.2：审查并修复 Ada SM89 / RTX Blackwell SM120 专项策略的输入量化标记和预处理权重缓存兼容性问题。其他架构策略保留。这里交付的是架构适配与未验证的调优策略，没有已证明的性能提升。见 [本轮审查](docs/review-0.3.2.md) 和 [官方文档依据与实现](docs/rtx-architecture-optimization.md)。
+Oryn AI CLI 希望让本地 AI 更容易运行、更方便接入，也更值得信任。我们以 vLLM 为基础，围绕实际模型、已有微调结果和手里的显卡，把模型加载、精度配置、接口与服务管理整理成一套容易使用的命令行工具。
 
-0.3.0 基础功能：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
+有限的资源应当用在有价值的能力上。我们重视真实任务中的可用性、可靠性和成本；每一项优化都需要说明依据，每一个结果都应当能够核验。
 
-主模型仓库仍为“待配置”。不自动替换基座、推断未知 FP8 scales，或照搬其他模型的量化排除表。完整上游 vLLM 源码保持未修改，其他显卡/平台代码保留。
+## 我们为什么做
 
-## 安装和启动
+本地运行一个模型，常常还要处理下载、权重格式、显存、客户端字段和服务配置。即使模型已经训练好，这些工程细节也会挡住真正的使用。
+
+我们希望把这些重复工作做好：让已有客户端更容易接入，让自己的微调权重得到正确处理，让不同显卡保有合适的运行路径，让用户能够决定数据如何留存。这样，有限的设备和预算才能服务于实际需求。
+
+我们从前人的研究与工程中取经验，结合自己的真实条件作判断；依据新的证据修正方向。项目的长期精神见 [不点 AI 宪法与项目精神总纲](docs/constitution.md)，当前阶段的能力与边界在下文说明。
+
+## 30 秒快速启动
 
 先在目标机器安装匹配的 CUDA/PyTorch/vLLM，再安装本项目；不由 Budian 自动替换用户 GPU 工具链。
 
@@ -47,6 +53,29 @@ oryn stop
 配置也支持 ModelScope（需文件 SHA256 清单）、本地路径、revision、下载目录、磁盘预留量和续传。相对路径以配置文件目录为基准；`budian --config custom.json ...` 和 `budian serve --config custom.json ...` 均可。
 
 默认 `verification_mode=standard`：检查真实依赖、GPU、模型/adapter/context 和参数兼容性；缺少人工质量/性能凭证只报告未验证，不阻止启动。`verified` 模式保留严格的指纹、逐张量精度与验收证据门禁。standard 可启动不代表模型质量或 kernel 已经验证。
+
+## 主要特性
+
+| 你想做的事 | Oryn 提供什么 |
+|---|---|
+| 像使用 vLLM 一样启动模型 | `oryn serve` 启动服务，命令行配置监听地址、上下文、并发和显存；也支持后台启动、停止与查看状态 |
+| 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
+| 使用自己的模型与微调结果 | 支持本地、Hugging Face、ModelScope 来源；按真实权重和 LoRA 映射合并、转换，不套用其他模型的排除表 |
+| 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
+| 适配手里的显卡 | 检测实际 GPU 和显存，为 Ada、RTX Blackwell 提供可关闭的专项策略，同时保留其他架构的上游兼容路径 |
+| 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
+| 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
+| 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
+
+这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
+
+## 我们参考什么
+
+长期方向遵循 [不点 AI 宪法与项目精神总纲](docs/constitution.md)：理解人的真实目标，用证据修正判断，把能做的事完成。
+
+工程上参考 [vLLM](https://github.com/vllm-project/vllm)、[NVIDIA 架构文档](docs/rtx-architecture-optimization.md)、[OpenJev](https://github.com/IamBusy/OpenJev-Vision) 和 [decider](https://github.com/Mapika/decider)。我们保留来源、许可证与修改说明，依据实际模型决定采用方式。完整上游源码及精确版本见 [upstream/](upstream/README.md)。
+
+本仓库负责推理架构、权重转换与混合精度、CLI/API、缓存、本地决策和验证工具。总纲中的训练与 Agent 精神是共同参考；SFT 数据生产、LoRA 训练执行和 Agent 工作流不属于本仓库的实现范围。
 
 ## 默认 API 兼容行为
 
@@ -102,3 +131,17 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 ## 许可证
 
 自有代码采用 [Apache License 2.0](LICENSE)。[中文参考译文](licenses/Apache-2.0.zh-CN.md) 不替代英文原文。第三方归属、修改说明与原始许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[NOTICE](NOTICE) 和 licenses/；模型权重授权独立核对。
+
+## 版本与修复记录
+
+以下是开发历史，当前版本为 0.3.4；详细记录也可查看仓库提交历史。
+
+0.3.4：项目正式命名为 Oryn AI CLI，Python 分发包为 `oryn-ai-cli`；新增 `oryn`、`oryn-bench`、`oryn-eval` 命令。旧 `budian` 命令、`budian` Python 命名空间、配置路径和 `budian_mx` 量化标识保留，已有模型与配置无需因更名转换。升级和历史说明见 [更名记录](docs/oryn-name.md)。
+
+0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](docs/getting-started.md)、[授权与私有仓库公开说明](docs/licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
+
+0.3.2：审查并修复 Ada SM89 / RTX Blackwell SM120 专项策略的输入量化标记和预处理权重缓存兼容性问题。其他架构策略保留。这里交付的是架构适配与未验证的调优策略，没有已证明的性能提升。见 [本轮审查](docs/review-0.3.2.md) 和 [官方文档依据与实现](docs/rtx-architecture-optimization.md)。
+
+0.3.0 基础功能：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
+
+主模型仓库仍为“待配置”。不自动替换基座、推断未知 FP8 scales，或照搬其他模型的量化排除表。完整上游 vLLM 源码保持未修改，其他显卡/平台代码保留。
