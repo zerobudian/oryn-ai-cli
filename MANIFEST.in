@@ -4,4 +4,5 @@ recursive-include licenses *.txt
 recursive-include docs *.md *.txt *.json
 recursive-include examples *.json
 recursive-include tests *.py
+recursive-include tests *.json
 recursive-include tools *.py

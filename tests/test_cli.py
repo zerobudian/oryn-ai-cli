@@ -19,7 +19,8 @@ class CliTests(unittest.TestCase):
             model.mkdir()
             path = root / "custom.json"
             fake = {"ready": True, "verification_status": "unverified", "warnings": ["quality not evaluated"]}
-            argv = ["budian", "serve", str(model), "--config", str(path), "--max-model-len", "8192", "-tp", "1", "--tool-call-parser", "qwen3_coder"]
+            argv = ["budian", "serve", str(model), "--config", str(path), "--max-model-len", "8192", "-tp", "1", "--tool-call-parser", "qwen3_coder",
+                    "--max-num-batched-tokens", "1024", "--cudagraph-capture-sizes", "1", "2", "--enforce-eager"]
             with patch("sys.argv", argv), patch.dict(os.environ, {}, clear=True), patch("budian.cli.preflight", return_value=fake), patch("budian.worker.run", new_callable=AsyncMock) as worker, patch("builtins.print"):
                 main()
                 worker.assert_awaited_once()
@@ -30,6 +31,9 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(saved["served_model_name"], str(model))
                 self.assertEqual(saved["max_model_len"], 8192)
                 self.assertEqual(saved["tool_call_parser"], "qwen3_coder")
+                self.assertEqual(saved["max_num_batched_tokens"], 1024)
+                self.assertEqual(saved["cudagraph_capture_sizes"], [1, 2])
+                self.assertTrue(saved["enforce_eager"])
 
     def test_invalid_config_change_preserves_saved_file(self):
         with tempfile.TemporaryDirectory() as d:

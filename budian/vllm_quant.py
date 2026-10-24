@@ -51,6 +51,10 @@ class BudianMixedConfig(QuantizationConfig):
             if group is None:
                 return UnquantizedFusedMoEMethod(layer.moe_config)
             if group["format"] == "MXFP4":
+                from .rtx_kernels import make_mxfp4_method
+                targeted = make_mxfp4_method(layer.moe_config)
+                if targeted is not None:
+                    return targeted
                 return Mxfp4MoEMethod(layer.moe_config)
             return ModelOptMxFp8FusedMoE(self.mx8, layer.moe_config)
         if isinstance(layer, (LinearBase, ParallelLMHead)):
@@ -58,7 +62,9 @@ class BudianMixedConfig(QuantizationConfig):
                 return UnquantizedLinearMethod()
             if group["format"] != "MXFP8":
                 raise ValueError("MXFP4 linear is unsupported; select BF16 or MXFP8")
-            return build_linear_method(self.mx8, "MXFP8", prefix)
+            from .rtx_kernels import make_mxfp8_method
+            targeted = make_mxfp8_method(self.mx8, prefix)
+            return targeted if targeted is not None else build_linear_method(self.mx8, "MXFP8", prefix)
         if group:
             raise ValueError(f"unsupported module type for explicit MX route: {prefix}")
         return None

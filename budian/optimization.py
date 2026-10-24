@@ -1,6 +1,7 @@
 """Opt-in scheduler policies; vLLM retains authority over actual kernel dispatch."""
 import hashlib
 import json
+from .rtx_policy import defaults as rtx_defaults, eligible
 
 
 def selected_devices(hardware):
@@ -50,9 +51,13 @@ def resolve(config, hardware):
         if total >= 64 * 1024 and profile.startswith("blackwell"):
             budget = 8192
         options = {"chunked_prefill": True, "max_num_batched_tokens": max(budget, config.max_num_seqs)}
-    for name in ("chunked_prefill", "max_num_batched_tokens", "enforce_eager"):
+        if config.rtx_architecture_optimization and eligible(devices):
+            options.update(rtx_defaults(config, devices))
+    for name in ("chunked_prefill", "max_num_batched_tokens", "enforce_eager", "cudagraph_capture_sizes"):
         if getattr(config, name) is not None:
             options[name] = getattr(config, name)
+    if options.get("enforce_eager") is True:
+        options.pop("cudagraph_capture_sizes", None)
     if config.attention_backend:
         options["attention_backend"] = config.attention_backend
     if config.moe_backend != "auto":
@@ -65,10 +70,12 @@ def resolve(config, hardware):
     if config.activation_dtype == "bfloat16" and any(str(g["compute_capability"]).split(".")[0].isdigit() and int(str(g["compute_capability"]).split(".")[0]) < 8 for g in devices):
         problems.append("BF16 activation requires a compatible GPU; select half/auto with a compatible checkpoint")
     signature = {"profile": profile, "options": options, "activation_dtype": config.activation_dtype}
+    if profile != "portable" and config.rtx_architecture_optimization and eligible(devices):
+        signature["rtx_kernel_policy"] = "sm89_marlin_sm120_native_v1"
     return {**signature, "signature": hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest(),
             "problems": problems, "selected_gpus": devices,
             "status": "unmeasured_candidate" if profile != "portable" else "upstream_defaults",
-            "kernel_dispatch": "upstream_auto" if config.moe_backend == "auto" else "explicit_override_requires_validation",
+            "kernel_dispatch": ("rtx_gated_upstream_kernels" if "rtx_kernel_policy" in signature else "upstream_auto") if config.moe_backend == "auto" else "explicit_override_requires_validation",
             "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"}
 
 
@@ -77,6 +84,8 @@ def tuning_grid(config, hardware):
     base = {"performance_profile": "portable", "activation_dtype": config.activation_dtype,
             "chunked_prefill": None, "max_num_batched_tokens": None, "enforce_eager": None,
             "attention_backend": None, "moe_backend": "auto"}
+    if "rtx_kernel_policy" in plan:
+        base["cudagraph_capture_sizes"] = None
     variants = [{"id": "upstream-baseline", "settings": base}]
     if plan["profile"] != "portable" and not plan["problems"]:
         variants += [{"id": f"{plan['profile']}-batch-{n}", "settings": {**base, "performance_profile": plan["profile"],

@@ -1,4 +1,4 @@
-# 0.3.0 代码审计
+# 代码审计：0.3.0 基础与 0.3.1 架构专项补充
 
 审计对象：本次编码交付的请求兼容、转换/加载适配、服务生命周期、缓存/留存与决策边界。方法：人工逐文件审查、Ruff F/E9、Bandit、CPU 数值/合成服务回归，以及固定 vLLM 源码接口 AST 对照。原始结果见 audit-0.3.0；不将本报告称为第三方独立审计或 GPU 验收。
 
@@ -45,3 +45,11 @@ CPU 测试覆盖真实 MX 数值编码/解码和 FP8 scale、LoRA/DoRA/rsLoRA、
 - 本次未进行私有模型 forward、CUDA 编译、四卡性能、128K/MTP 质量或系统级 ZDR 验收；按用户最新范围，这些不阻塞本轮编码交付。
 
 没有以假权重、模拟服务或 AST 检查伪造主模型性能证据。报告与源码、测试、构建包一并持久化。
+
+## 0.3.1 专项补充
+
+本轮只新增 SM89/SM120 的 kernel 候选优先级、按实际显存的 batch 候选及 decode/MTP CUDA Graph 大小；没有修改上游源码、量化数学、API/ZDR/决策默认行为或其他架构的选择顺序。官方 NVIDIA 文档来源与哈希见 nvidia-architecture-sources.json，设计对应关系见 rtx-architecture-optimization.md。
+
+审查重点：专用分支的硬件 gate、手动 backend/batch-invariant/实时 LoRA 保护、权重加载前的 kernel 生命周期、独立配置副本、可选依赖/shape fallback 和 OOM 不吞错。18 组 v0.3.0 非目标基线覆盖完整策略、调优矩阵和启动 argv。源代码接口审计涵盖 ModelOpt 构造器、MXFP4 选择属性、loader-v2 注册和 CUDA Graph CLI。
+
+原始扫描和 CPU 回归输出保存在 audit-0.3.1；尚无真实 GPU kernel/吞吐测量。SM120 MXFP4 MoE 默认保持 BF16 activation，不能把 W4A16 直接等同于 FP4×FP4 原生 MMA；实际执行取决于候选 kernel。B12x 等可选包缺失时回退原路径。

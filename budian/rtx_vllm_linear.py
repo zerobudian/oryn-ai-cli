@@ -1,0 +1,50 @@
+"""Importable, loader-v2-compatible targeted MXFP8 method; no global reordering."""
+from vllm import envs
+from vllm.model_executor.layers.quantization.modelopt import ModelOptLinearMethod
+from vllm.model_executor.layers.linear import register_weight_loader_v2_supported_method
+from vllm.model_executor.layers.fusion.quant_activation import expose_input_quant_key
+from vllm.model_executor.kernels.linear.mxfp8 import Mxfp8LinearLayerConfig
+
+from .rtx_policy import kernel_candidates
+from .rtx_kernels import active_capability
+
+
+def choose_kernel(capability, config):
+    from vllm.model_executor.kernels.linear.mxfp8.marlin import MarlinMxfp8LinearKernel
+    from vllm.model_executor.kernels.linear.mxfp8.b12x import B12xMxfp8LinearKernel
+    from vllm.model_executor.kernels.linear.mxfp8.flashinfer import FlashInferCutlassMxfp8LinearKernel
+    classes = {"marlin": MarlinMxfp8LinearKernel, "b12x": B12xMxfp8LinearKernel,
+               "flashinfer_cutlass": FlashInferCutlassMxfp8LinearKernel}
+    attempts = []
+    for name in kernel_candidates(capability, "mxfp8_linear"):
+        cls = classes[name]
+        if cls.__name__ in envs.VLLM_DISABLED_KERNELS:
+            attempts.append({"candidate": name, "reason": "disabled by operator"})
+            continue
+        try:
+            supported, reason = cls.is_supported()
+            if supported:
+                supported, reason = cls.can_implement(config)
+            if supported:
+                return cls(config), {"capability": capability, "candidate": name, "fallback_attempts": attempts}
+            attempts.append({"candidate": name, "reason": str(reason)})
+        except (ImportError, NotImplementedError, ValueError) as exc:
+            attempts.append({"candidate": name, "reason": type(exc).__name__})
+    return None, {"capability": capability, "candidate": "original_upstream", "fallback_attempts": attempts}
+
+
+@register_weight_loader_v2_supported_method
+class ModelOptRtxMxfp8LinearMethod(ModelOptLinearMethod):
+    def create_weights(self, layer, *args, **kwargs):
+        super().create_weights(layer, *args, **kwargs)
+        cap = active_capability()
+        if cap is None or getattr(layer, "is_bmm", False):
+            return
+        config = Mxfp8LinearLayerConfig(weight_shape=tuple(layer.weight.shape))
+        kernel, report = choose_kernel(cap, config)
+        if kernel is not None:
+            # Weight parameters are allocated but not loaded/packed at this
+            # stage. The chosen kernel performs its own upstream swizzle once.
+            self.kernel = kernel
+            expose_input_quant_key(layer, kernel)
+        self.budian_architecture_selection = report

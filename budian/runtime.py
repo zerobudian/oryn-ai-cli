@@ -41,10 +41,13 @@ def command(config, report, execution=None):
         cmd += ["--reasoning-parser", protocol["reasoning_parser"]]
     for name, value in execution["options"].items():
         flags = {"chunked_prefill": "--enable-chunked-prefill", "enforce_eager": "--enforce-eager",
-                 "max_num_batched_tokens": "--max-num-batched-tokens", "attention_backend": "--attention-backend", "moe_backend": "--moe-backend"}
+                 "max_num_batched_tokens": "--max-num-batched-tokens", "attention_backend": "--attention-backend", "moe_backend": "--moe-backend",
+                 "cudagraph_capture_sizes": "--cudagraph-capture-sizes"}
         flag = flags[name]
         if type(value) is bool:
             cmd.append(flag if value else "--no-" + flag[2:])
+        elif isinstance(value, list):
+            cmd += [flag, *map(str, value)]
         else:
             cmd += [flag, str(value)]
     # No --quantization override: the real checkpoint config selects the loader.

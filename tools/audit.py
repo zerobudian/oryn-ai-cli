@@ -15,6 +15,7 @@ def source_contract(root):
             "ModelOptMxFp8Config": ["is_checkpoint_mxfp8_serialized", "kv_cache_quant_algo", "exclude_modules"],
             "ModelOptMxFp8FusedMoE": ["quant_config", "moe_config"],
             "build_linear_method": ["config", "algo", "prefix"],
+            "ModelOptLinearMethod": ["spec", "ctx", "format_scheme"],
         },
         "vllm/model_executor/layers/quantization/mxfp4.py": {"Mxfp4MoEMethod": ["moe", "activation_key"]},
     }
@@ -28,6 +29,13 @@ def source_contract(root):
             results.append({"symbol": name, "expected": expected, "actual": actual, "matched": actual == expected})
     cache = (root / "vllm/entrypoints/serve/dev/cache/api_router.py").read_text()
     results.append({"symbol": "prefix reset response success boolean", "matched": '"success": bool(success)' in cache})
+    mxfp4 = (root / "vllm/model_executor/layers/quantization/mxfp4.py").read_text()
+    results.append({"symbol": "MXFP4 selection attributes before weight allocation",
+                    "matched": all(s in mxfp4 for s in ("self.mxfp4_backend, self.experts_cls", "self.is_k3_situ_aiter", "self.is_k3_situ_int4_gfx942"))})
+    args = (root / "vllm/engine/arg_utils.py").read_text()
+    results.append({"symbol": "cudagraph capture size CLI", "matched": '"--cudagraph-capture-sizes"' in args})
+    linear = (root / "vllm/model_executor/layers/linear.py").read_text()
+    results.append({"symbol": "linear loader-v2 registration", "matched": "def register_weight_loader_v2_supported_method" in linear})
     return results
 
 

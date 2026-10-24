@@ -15,6 +15,9 @@ import uvicorn
 from .config import load
 from .gateway import create_app
 from .runtime import command
+from .hardware import detect
+from .optimization import resolve
+from .rtx_policy import runtime_environment
 
 
 async def run(path):
@@ -25,9 +28,12 @@ async def run(path):
     backend_key = secrets.token_urlsafe(32)
     env = dict(os.environ, VLLM_API_KEY=backend_key, VLLM_LOGGING_LEVEL="ERROR", DO_NOT_TRACK="1",
                VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1")
+    # Respect an inherited explicit opt-out; never modify the parent environment.
+    execution = resolve(config, detect())
+    env.update(runtime_environment(config, execution))
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    backend = subprocess.Popen(command(config, {}), env=env, stdin=subprocess.DEVNULL,
+    backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     state = Path(config.state_dir) / "health.json"
     def health(phase):

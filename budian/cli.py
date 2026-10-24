@@ -36,7 +36,7 @@ def serve(args):
         value = getattr(args, argument)
         if value is not None:
             setattr(config, field, value)
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -159,6 +159,11 @@ def main():
     server.add_argument("--tool-call-parser")
     server.add_argument("--reasoning-parser")
     server.add_argument("--enable-auto-tool-choice", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument("--rtx-architecture-optimization", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument("--cudagraph-capture-sizes", nargs="+", type=int)
+    server.add_argument("--enforce-eager", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument("--max-num-batched-tokens", type=int)
+    server.add_argument("--enable-chunked-prefill", dest="chunked_prefill", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
     try:
         if args.action == "init":

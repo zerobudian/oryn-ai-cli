@@ -1,0 +1,1964 @@
+[
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "7.5",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "7.5",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "7.5",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "7.5",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.6",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.6",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.6",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "8.6",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "9.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "9.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "9.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "9.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 4096
+      },
+      "activation_dtype": "auto",
+      "signature": "915e973ca60703853a533d9dfd08a68f6e08b786fa56ae8214a94ca75f20aa3d",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "4096"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 8192
+      },
+      "activation_dtype": "auto",
+      "signature": "b0a05761d4a89c38f4c73459a5e9506fea0961533275eb03c2668bf02828fcde",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "8192"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.1",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 4096
+      },
+      "activation_dtype": "auto",
+      "signature": "915e973ca60703853a533d9dfd08a68f6e08b786fa56ae8214a94ca75f20aa3d",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.1",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "4096"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.1",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 8192
+      },
+      "activation_dtype": "auto",
+      "signature": "b0a05761d4a89c38f4c73459a5e9506fea0961533275eb03c2668bf02828fcde",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.1",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "8192"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.3",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 4096
+      },
+      "activation_dtype": "auto",
+      "signature": "915e973ca60703853a533d9dfd08a68f6e08b786fa56ae8214a94ca75f20aa3d",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.3",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "4096"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.3",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm100",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 8192
+      },
+      "activation_dtype": "auto",
+      "signature": "b0a05761d4a89c38f4c73459a5e9506fea0961533275eb03c2668bf02828fcde",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "10.3",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm100",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm100-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm100",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "8192"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "12.1",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm120",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 4096
+      },
+      "activation_dtype": "auto",
+      "signature": "601a3dd3876fc98e423aba4533854eb6584f36d0f380f54d0b74c4c40804cc64",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "12.1",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm120",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "4096"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "12.1",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "blackwell_sm120",
+      "options": {
+        "chunked_prefill": true,
+        "max_num_batched_tokens": 8192
+      },
+      "activation_dtype": "auto",
+      "signature": "eb3b734d04fe433d3022d4c9472323c69fd900b0be97e44a34b73fccf332cff9",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "12.1",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "unmeasured_candidate",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "blackwell_sm120",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-2048",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 2048,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-4096",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 4096,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "blackwell_sm120-batch-8192",
+          "settings": {
+            "performance_profile": "blackwell_sm120",
+            "activation_dtype": "auto",
+            "chunked_prefill": true,
+            "max_num_batched_tokens": 8192,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        },
+        {
+          "id": "eager-control",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": true,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching",
+      "--enable-chunked-prefill",
+      "--max-num-batched-tokens",
+      "8192"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "13.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "13.0",
+          "total_mib": 16384,
+          "free_mib": 16384,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  },
+  {
+    "config": {
+      "activation_dtype": "auto"
+    },
+    "hardware": {
+      "gpus": [
+        {
+          "index": 0,
+          "compute_capability": "13.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ]
+    },
+    "result": {
+      "profile": "portable",
+      "options": {},
+      "activation_dtype": "auto",
+      "signature": "32f76b129442b6d25ae6d184816867291b6ef27a78e9aa23a3c3f2014afa256f",
+      "problems": [],
+      "selected_gpus": [
+        {
+          "index": 0,
+          "compute_capability": "13.0",
+          "total_mib": 98304,
+          "free_mib": 98304,
+          "uuid": "GPU-baseline",
+          "name": "baseline GPU",
+          "driver": "synthetic"
+        }
+      ],
+      "status": "upstream_defaults",
+      "kernel_dispatch": "upstream_auto",
+      "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"
+    },
+    "tuning_grid": {
+      "status": "requires_real_runs",
+      "profile": "portable",
+      "candidates": [
+        {
+          "id": "upstream-baseline",
+          "settings": {
+            "performance_profile": "portable",
+            "activation_dtype": "auto",
+            "chunked_prefill": null,
+            "max_num_batched_tokens": null,
+            "enforce_eager": null,
+            "attention_backend": null,
+            "moe_backend": "auto"
+          }
+        }
+      ],
+      "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"
+    },
+    "command": [
+      "<python>",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "models/\u5f85\u914d\u7f6e",
+      "--served-model-name",
+      "budian",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8001",
+      "--dtype",
+      "auto",
+      "--max-model-len",
+      "32768",
+      "--max-num-seqs",
+      "4",
+      "--tensor-parallel-size",
+      "1",
+      "--gpu-memory-utilization",
+      "0.85",
+      "--kv-cache-dtype",
+      "auto",
+      "--no-enable-log-requests",
+      "--no-enable-prefix-caching"
+    ]
+  }
+]

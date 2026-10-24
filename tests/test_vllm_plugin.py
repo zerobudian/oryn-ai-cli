@@ -21,7 +21,7 @@ class PluginDispatchTests(unittest.TestCase):
             moe_config = "synthetic-moe-config"
         def factory(label):
             return lambda *args, **kwargs: (label, args, kwargs)
-        namespace = {"QuantizationConfig": Base, "validate_groups": validate_groups,
+        namespace = {"__name__": "budian.vllm_quant", "__package__": "budian", "QuantizationConfig": Base, "validate_groups": validate_groups,
                      "ModelOptMxFp8Config": factory("mx8-config"), "Fp8Config": factory("kv-config"),
                      "LinearBase": Linear, "ParallelLMHead": Head, "Attention": Attention, "RoutedExperts": Expert,
                      "Mxfp4MoEMethod": factory("mx4-experts"), "ModelOptMxFp8FusedMoE": factory("mx8-experts"),

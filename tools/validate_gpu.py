@@ -11,6 +11,7 @@ from budian.config import load
 from budian.hardware import detect
 from budian.model import inspect_model
 from budian.optimization import resolve
+from budian.rtx_policy import runtime_environment
 
 
 def audit_model(model):
@@ -27,6 +28,9 @@ def audit_model(model):
                 kernels[key] = value.__module__ + "." + value.__name__ if isinstance(value, type) else type(value).__module__ + "." + type(value).__name__
         result.append({"module": name, "quant_method": cls.__module__ + "." + cls.__name__, "exposed_implementations": kernels,
                        "local_parameters": {n: {"shape": list(p.shape), "dtype": str(p.dtype)} for n, p in module.named_parameters(recurse=False)}})
+        selection = getattr(method, "budian_architecture_selection", None)
+        if selection is not None:
+            result[-1]["architecture_selection"] = selection
     return result
 
 
@@ -57,6 +61,7 @@ def main():
         raise SystemExit(2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ.update(VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1", VLLM_LOGGING_LEVEL="ERROR")
+    os.environ.update(runtime_environment(config, plan))
     try:
         inventory = inspect_model(config.repository.path, full_hash=True)
         if inventory["adapter_config"] or inventory["unmerged_adapter_tensors"]:
@@ -66,7 +71,8 @@ def main():
                   "max_model_len": config.max_model_len, "max_num_seqs": config.max_num_seqs,
                   "tensor_parallel_size": config.tensor_parallel_size,
                   "gpu_memory_utilization": config.gpu_memory_utilization,
-                  "kv_cache_dtype": config.kv_cache_dtype, "enable_prefix_caching": config.retention != "zdr"}
+                  "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
+                  "enable_prefix_caching": config.retention != "zdr"}
         rename = {"chunked_prefill": "enable_chunked_prefill"}
         kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
         if config.mtp_enabled:

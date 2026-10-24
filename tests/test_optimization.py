@@ -14,7 +14,7 @@ class OptimizationTests(unittest.TestCase):
         for cap, expected in [("8.9", "ada"), ("10.0", "blackwell_sm100"), ("12.0", "blackwell_sm120"), ("12.1", "blackwell_sm120")]:
             plan = resolve(Config(), {"gpus": [gpu(0, cap)]})
             self.assertEqual(plan["profile"], expected)
-            self.assertEqual(plan["kernel_dispatch"], "upstream_auto")
+            self.assertEqual(plan["kernel_dispatch"], "rtx_gated_upstream_kernels" if cap in {"8.9", "12.0"} else "upstream_auto")
             self.assertEqual(plan["status"], "unmeasured_candidate")
 
     def test_other_cards_keep_upstream_policy(self):

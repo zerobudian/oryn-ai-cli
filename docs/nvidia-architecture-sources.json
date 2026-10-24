@@ -1,0 +1,64 @@
+{
+  "retrieved_at": "2026-10-24T08:22:09.885350+00:00",
+  "scope": [
+    "SM89 Ada",
+    "SM120 RTX Blackwell"
+  ],
+  "sources": [
+    {
+      "name": "ada-tuning",
+      "url": "https://docs.nvidia.com/cuda/ada-tuning-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/ada-tuning-guide/index.html",
+      "bytes": 22758,
+      "sha256": "e86ba37e8db39f8863bc555572632d02280215f2e6f5cbbf3acd4685b70f1fcc",
+      "ok": true
+    },
+    {
+      "name": "blackwell-tuning",
+      "url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "bytes": 26365,
+      "sha256": "320829e71146ccdbaf8c6c39b84c1b568aa90b19441c0e3905d7cb4251d9a401",
+      "ok": true
+    },
+    {
+      "name": "blackwell-compatibility",
+      "url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "bytes": 31791,
+      "sha256": "afd34cde1e0b9e8d35bb61bb6fd0b415b5b5996b9024238ee84f8ecd3b1a872f",
+      "ok": true
+    },
+    {
+      "name": "cuda-gpus",
+      "url": "https://developer.nvidia.com/cuda-gpus",
+      "resolved_url": "https://developer.nvidia.com/cuda/gpus",
+      "bytes": 25538,
+      "sha256": "910e86413f485147d5b934033c9a42e8e3d5f366883358818836d3528640d7dd",
+      "ok": true
+    },
+    {
+      "name": "cutlass-blackwell-latest",
+      "url": "https://docs.nvidia.com/cutlass/latest/media/docs/cpp/blackwell_functionality.html",
+      "resolved_url": "https://docs.nvidia.com/cutlass/latest/media/docs/cpp/blackwell_functionality.html",
+      "bytes": 203420,
+      "sha256": "f863943f3d796cab2d6a6d56080521a6a3f4900860aa37f944cd96174315b3d3",
+      "ok": true
+    }
+  ],
+  "failed_urls": [
+    {
+      "name": "cutlass-blackwell",
+      "url": "https://docs.nvidia.com/cutlass/media/docs/cpp/blackwell_functionality.html",
+      "ok": false,
+      "error": "HTTPError: HTTP Error 404: Not Found"
+    },
+    {
+      "name": "blackwell-geforce-whitepaper",
+      "url": "https://images.nvidia.com/aem-dam/Solutions/geforce/blackwell/nvidia-blackwell-geforce-rtx-50-series-gpu-architecture-whitepaper.pdf",
+      "ok": false,
+      "error": "HTTP Error 404: Not Found"
+    }
+  ],
+  "note": "Official NVIDIA documents were read for architecture facts. Full copyrighted pages are not redistributed in the source package."
+}

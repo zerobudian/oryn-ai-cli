@@ -1,0 +1,109 @@
+{
+  "version": "0.3.1",
+  "scope": "SM89/SM120 additive architecture optimization; code and CPU audit",
+  "cpu_tests": {
+    "count": 82,
+    "passed": true,
+    "skipped": 0,
+    "log": "audit-0.3.1/tests.txt"
+  },
+  "non_target_v030_regression": {
+    "cases": 18,
+    "compared": [
+      "full strategy result",
+      "tuning grid",
+      "startup argv"
+    ],
+    "unchanged": true
+  },
+  "source_contract_checks": [
+    {
+      "symbol": "ModelOptMxFp8Config",
+      "expected": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "actual": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptMxFp8FusedMoE",
+      "expected": [
+        "quant_config",
+        "moe_config"
+      ],
+      "actual": [
+        "quant_config",
+        "moe_config"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "build_linear_method",
+      "expected": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "actual": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptLinearMethod",
+      "expected": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "actual": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "Mxfp4MoEMethod",
+      "expected": [
+        "moe",
+        "activation_key"
+      ],
+      "actual": [
+        "moe",
+        "activation_key"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "prefix reset response success boolean",
+      "matched": true
+    },
+    {
+      "symbol": "MXFP4 selection attributes before weight allocation",
+      "matched": true
+    },
+    {
+      "symbol": "cudagraph capture size CLI",
+      "matched": true
+    },
+    {
+      "symbol": "linear loader-v2 registration",
+      "matched": true
+    }
+  ],
+  "nvidia_sources": "nvidia-architecture-sources.json",
+  "design": "rtx-architecture-optimization.md",
+  "vllm_source_files_checked": 8410,
+  "vllm_source_modifications": 0,
+  "cuda_native_build": false,
+  "real_gpu_performance_measurement": false
+}

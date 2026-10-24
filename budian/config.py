@@ -56,10 +56,12 @@ class Config:
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
     performance_profile: str = "auto"
+    rtx_architecture_optimization: bool = True
     activation_dtype: str = "bfloat16"
     chunked_prefill: bool | None = None
     max_num_batched_tokens: int | None = None
     enforce_eager: bool | None = None
+    cudagraph_capture_sizes: list[int] | None = None
     attention_backend: str | None = None
     moe_backend: str = "auto"
     safety_backend: str = "disabled"
@@ -85,7 +87,7 @@ class Config:
                      "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
-        for name in ("vision_enabled", "mtp_enabled", "enable_auto_tool_choice"):
+        for name in ("vision_enabled", "mtp_enabled", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if not math.isfinite(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
@@ -133,6 +135,9 @@ class Config:
         for name in ("chunked_prefill", "enforce_eager"):
             if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean or null")
+        sizes = self.cudagraph_capture_sizes
+        if sizes is not None and (not isinstance(sizes, list) or not sizes or any(type(n) is not int or not 1 <= n <= 131072 for n in sizes) or sizes != sorted(set(sizes))):
+            raise ValueError("cudagraph_capture_sizes must be sorted unique positive sizes or null")
         if self.max_num_batched_tokens is not None and (type(self.max_num_batched_tokens) is not int or not 1 <= self.max_num_batched_tokens <= 131072):
             raise ValueError("max_num_batched_tokens must be 1..131072 or null")
         for name in ("attention_backend", "moe_backend"):
