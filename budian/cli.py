@@ -101,7 +101,9 @@ def output(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="budian", description="Budian AI — AI CLI by vLLM")
+    invoked = Path(sys.argv[0]).name
+    parser = argparse.ArgumentParser(prog=invoked if invoked in {"oryn", "budian"} else "oryn",
+                                     description="Oryn AI CLI — a Budian project, powered by vLLM")
     parser.add_argument("--config", default="budian.json")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init")

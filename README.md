@@ -1,4 +1,8 @@
-# Budian AI — AI CLI by vLLM
+# Oryn AI CLI
+
+A Budian project, powered by vLLM. 仓库名称：`oryn-ai-cli`。
+
+0.3.4：项目正式命名为 Oryn AI CLI，Python 分发包为 `oryn-ai-cli`；新增 `oryn`、`oryn-bench`、`oryn-eval` 命令。旧 `budian` 命令、`budian` Python 命名空间、配置路径和 `budian_mx` 量化标识保留，已有模型与配置无需因更名转换。升级和历史说明见 [更名记录](docs/oryn-name.md)。
 
 0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](docs/getting-started.md)、[授权与私有仓库公开说明](docs/licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
 
@@ -15,9 +19,9 @@
 ```bash
 python -m pip install .
 # 前台运行，使用已合并、带正确量化配置的本地模型
-budian serve /path/to/model --served-model-name budian --max-model-len 32768
+oryn serve /path/to/model --served-model-name budian --max-model-len 32768
 # 常用参数沿用 vLLM 习惯
-budian serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
+oryn serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
   --dtype bfloat16 --gpu-memory-utilization 0.85 \
   --tool-call-parser qwen3_coder --reasoning-parser qwen3
 ```
@@ -29,15 +33,15 @@ budian serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
 python -m pip install '.[huggingface]'
-budian serve owner/model --revision COMMIT_OR_TAG --served-model-name budian
+oryn serve owner/model --revision COMMIT_OR_TAG --served-model-name budian
 # 日常配置无需编辑源码
-budian config show
-budian config set max_model_len 131072
-budian config set api_compatibility strict
-budian config set retention kv
-budian start
-budian status
-budian stop
+oryn config show
+oryn config set max_model_len 131072
+oryn config set api_compatibility strict
+oryn config set retention kv
+oryn start
+oryn status
+oryn stop
 ```
 
 配置也支持 ModelScope（需文件 SHA256 清单）、本地路径、revision、下载目录、磁盘预留量和续传。相对路径以配置文件目录为基准；`budian --config custom.json ...` 和 `budian serve --config custom.json ...` 均可。
@@ -60,9 +64,9 @@ Responses 使用完整 input 转为同一受控 Chat 路径，因此本地决策
 
 ```bash
 python -m pip install '.[conversion]'
-budian conversion-template --adapter /path/to/adapter --output recipe.json
+oryn conversion-template --adapter /path/to/adapter --output recipe.json
 # 按实际权重填写 recipe，查看 docs/conversion.md
-budian convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/new-checkpoint
+oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/new-checkpoint
 ```
 
 模板覆盖全部实际张量并绑定基础/adapter 哈希。转换执行显式 FP8 scale 反量化、LoRA/rsLoRA/DoRA、modules_to_save 替换、fused 切片与布局变换；每个 adapter 张量必须被消费。输出支持 BF16/F32、MXFP4（E2M1 + E8M0/32）、MXFP8（E4M3 + E8M0/32）；目标目录原子发布且不覆盖已有文件。
@@ -89,8 +93,8 @@ python tools/build.py
 python -m pip install '.[audit,conversion]'
 python tools/audit.py --output docs/audit-local --upstream /path/to/pinned/vllm
 # 性能与配对质量采集，执行时需实际服务和自备语料
-budian-bench --cases /path/to/tokenizer-verified.jsonl
-budian-eval --cases /path/to/quality.jsonl --output quality-report.json
+oryn-bench --cases /path/to/tokenizer-verified.jsonl
+oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 ```
 
 见 [代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。

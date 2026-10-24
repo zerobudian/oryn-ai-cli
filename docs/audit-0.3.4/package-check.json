@@ -1,0 +1,10 @@
+{
+  "version": "0.3.4",
+  "distribution": "oryn-ai-cli",
+  "new_and_legacy_entry_points_verified": true,
+  "one_unchanged_quant_plugin": true,
+  "license_inclusion_verified": true,
+  "installed_cli_help_verified": true,
+  "tests_passed": 84,
+  "gpu_execution": "not_performed"
+}

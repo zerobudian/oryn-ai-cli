@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "budian-ai"
-version = "0.3.3"
-description = "Evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
+name = "oryn-ai-cli"
+version = "0.3.4"
+description = "Oryn AI CLI: evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"
@@ -20,6 +20,9 @@ safety-openjev = ["torch>=2.6,<3", "transformers>=4.57,<6", "peft>=0.17,<1", "sa
 safety-decider = ["decider-ai @ git+https://github.com/Mapika/decider.git@91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc"]
 
 [project.scripts]
+oryn = "budian.cli:main"
+oryn-bench = "budian.benchmark:main"
+oryn-eval = "budian.evaluation:main"
 budian = "budian.cli:main"
 budian-bench = "budian.benchmark:main"
 budian-eval = "budian.evaluation:main"

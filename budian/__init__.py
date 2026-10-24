@@ -1,2 +1,2 @@
-"""Budian AI: no implicit model aliases or quantization conversions."""
-__version__ = "0.3.3"
+"""Oryn AI CLI: compatible internal namespace, explicit model conversions."""
+__version__ = "0.3.4"

@@ -1,5 +1,7 @@
 # 授权、仓库与后续公开
 
+当前项目名称为 Oryn AI CLI；已通过连接器确认用户创建的专用私有仓库为 zerobudian/oryn-ai-cli。下方“新建权限失败”保留为历史记录；无需再创建 budian-ai 仓库。名称及旧命令兼容说明见 [更名记录](oryn-name.md)。
+
 用户已选择 Apache-2.0。自有代码的规范授权全文位于仓库根目录 LICENSE；NOTICE 标识项目和第三方改编来源。版权归属使用 GitHub 账号 zerobudian 与 Budian AI contributors，不把上游作品声明成自有版权。
 
 ## 第三方原始许可证
