@@ -1,0 +1,17 @@
+{
+  "operation": "public site headers only; no model download",
+  "probe": {
+    "huggingface": {
+      "reachable": true,
+      "status_code": 200,
+      "elapsed_ms": 173.0
+    },
+    "modelscope": {
+      "reachable": true,
+      "status_code": 200,
+      "elapsed_ms": 2945.5
+    }
+  },
+  "geolocation": "not_inferred",
+  "private_model_download": "not_performed"
+}

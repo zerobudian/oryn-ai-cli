@@ -31,6 +31,8 @@ print(response.choices[0].message.content)
 
 ## 仓库与持久配置
 
+主模型训练尚未完成，默认 HF／MC URL、Repo ID、版本和权重路径为空。远程下载默认 provider=auto，先检测两站连通性，优先 HF，网络不可用时才尝试明确配置的 MC（魔搭社区）镜像。详细字段、校验要求与手动覆盖见 [模型下载](model-download.md)。下面显式设置 huggingface 是只使用 HF 的示例；希望自动回退时设为 auto 并填写独立的 MC 仓库、版本与校验清单。
+
 ```bash
 oryn init
 oryn config set repository.provider huggingface

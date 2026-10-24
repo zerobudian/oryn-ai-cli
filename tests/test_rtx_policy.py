@@ -80,6 +80,9 @@ class RtxPolicyTests(unittest.TestCase):
         cases = json.loads((Path(__file__).with_name("rtx_non_target_baseline.json")).read_text())
         for case in cases:
             c = Config(**case["config"])
+            # Compare identical inputs: the new empty repository placeholder
+            # is unrelated to the preserved GPU scheduling/argv baseline.
+            c.repository.path = case["command"][case["command"].index("--model") + 1]
             self.assertEqual(resolve(c, case["hardware"]), case["result"])
             self.assertEqual(tuning_grid(c, case["hardware"]), case["tuning_grid"])
             cmd = command(c, {}, case["result"])

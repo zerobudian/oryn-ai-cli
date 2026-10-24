@@ -56,7 +56,8 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "config.json"
             Config().save(p)
-            self.assertTrue(load(p).repository.path.startswith(d))
+            self.assertEqual(load(p).repository.path, "")
+            self.assertTrue(load(p).repository.download_dir.startswith(d))
 
     def test_repo_urls_are_not_arbitrary_downloads(self):
         self.assertEqual(repo_id("https://huggingface.co/org/model", "huggingface"), "org/model")

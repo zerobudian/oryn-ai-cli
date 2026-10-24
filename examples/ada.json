@@ -1,12 +1,16 @@
 {
   "repository": {
-    "provider": "local",
-    "repo_id": "待配置",
-    "revision": "待配置",
-    "path": "models/待配置",
+    "provider": "auto",
+    "repo_id": "",
+    "revision": "",
+    "path": "",
     "download_dir": "models",
     "min_free_gib": 40,
-    "checksums": {}
+    "checksums": {},
+    "modelscope_repo_id": "",
+    "modelscope_revision": "",
+    "modelscope_checksums": {},
+    "connectivity_timeout_seconds": 3.0
   },
   "host": "127.0.0.1",
   "port": 8000,

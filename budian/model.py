@@ -79,6 +79,8 @@ def role(name):
 
 
 def inspect_model(directory, full_hash=False):
+    if not str(directory).strip():
+        raise ValueError("model URL/path is not configured; training is not complete and no default model is substituted")
     root = Path(directory).resolve()
     config_file = root / "config.json"
     if not config_file.is_file():

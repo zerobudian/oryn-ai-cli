@@ -9,13 +9,17 @@ import tempfile
 
 @dataclass
 class Repository:
-    provider: str = "local"
-    repo_id: str = "待配置"
-    revision: str = "待配置"
-    path: str = "models/待配置"
+    provider: str = "auto"
+    repo_id: str = ""
+    revision: str = ""
+    path: str = ""
     download_dir: str = "models"
     min_free_gib: float = 40
     checksums: dict[str, str] = field(default_factory=dict)
+    modelscope_repo_id: str = ""
+    modelscope_revision: str = ""
+    modelscope_checksums: dict[str, str] = field(default_factory=dict)
+    connectivity_timeout_seconds: float = 3.0
 
 
 @dataclass
@@ -73,7 +77,7 @@ class Config:
 
     def validate(self):
         for obj, fields in ((self, ("host", "served_model_name", "api_key_env", "evidence_path", "state_dir", "retention", "kv_cache_dtype")),
-                            (self.repository, ("provider", "repo_id", "revision", "path", "download_dir"))):
+                            (self.repository, ("provider", "download_dir"))):
             for name in fields:
                 if not isinstance(getattr(obj, name), str) or not getattr(obj, name):
                     raise ValueError(f"{name} must be a nonempty string")
@@ -92,16 +96,24 @@ class Config:
                 raise ValueError(f"{name} must be boolean")
         if not math.isfinite(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
             raise ValueError("invalid disk reserve")
-        if self.repository.provider not in {"local", "huggingface", "modelscope"}:
-            raise ValueError("repository.provider: local / huggingface / modelscope")
+        if self.repository.provider not in {"auto", "local", "huggingface", "modelscope"}:
+            raise ValueError("repository.provider: auto / local / huggingface / modelscope")
+        for name in ("repo_id", "revision", "path", "modelscope_repo_id", "modelscope_revision"):
+            if not isinstance(getattr(self.repository, name), str):
+                raise ValueError(f"repository.{name} must be a string; empty means not configured")
+        timeout = self.repository.connectivity_timeout_seconds
+        if type(timeout) not in {int, float} or not math.isfinite(timeout) or not 0 < timeout <= 30:
+            raise ValueError("repository.connectivity_timeout_seconds must be (0, 30]")
         if self.api_compatibility not in {"compatible", "strict"} or self.verification_mode not in {"standard", "verified"}:
             raise ValueError("api_compatibility: compatible/strict; verification_mode: standard/verified")
         for name in ("tool_call_parser", "reasoning_parser"):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_]+", value)):
                 raise ValueError(f"{name} must be a parser name or null")
-        if not isinstance(self.repository.checksums, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for k, v in self.repository.checksums.items()):
-            raise ValueError("repository.checksums must map file names to lowercase SHA256 values")
+        for name in ("checksums", "modelscope_checksums"):
+            values = getattr(self.repository, name)
+            if not isinstance(values, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for k, v in values.items()):
+                raise ValueError(f"repository.{name} must map file names to lowercase SHA256 values")
         if not 1 <= self.max_model_len <= 131072:
             raise ValueError("max_model_len must be 1..131072")
         if not 1 <= self.max_num_seqs <= 64 or self.tensor_parallel_size < 1:
@@ -184,7 +196,9 @@ def load(path):
     config = Config(**raw).validate()
     # Every path is relative to the config, independent of shell working directory.
     for name in ("path", "download_dir"):
-        setattr(config.repository, name, str((p.parent / getattr(config.repository, name)).resolve()))
+        value = getattr(config.repository, name)
+        if value:
+            setattr(config.repository, name, str((p.parent / value).resolve()))
     config.state_dir = str((p.parent / config.state_dir).resolve())
     config.evidence_path = str((p.parent / config.evidence_path).resolve())
     config.safety_model_path = str((p.parent / config.safety_model_path).resolve())

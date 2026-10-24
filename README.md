@@ -4,6 +4,12 @@ A Budian project, powered by vLLM.
 
 **用更少的资源，理解真实的人，做好真实的事。**
 
+> **面向消费级与低成本云 GPU：Ada Lovelace × Blackwell 专项适配。**
+>
+> 针对 Ada Lovelace（SM89）与 Blackwell（SM120）提供 kernel 选择、批次与 CUDA Graph 调优策略，覆盖 RTX 4080／4080 SUPER、4090、5090、对应架构的扩容卡及云端实例，也包括 RTX Pro 5000／6000 Blackwell。其他架构兼容路径保留，具体性能收益待实测。见 [架构依据与实现](docs/rtx-architecture-optimization.md)。
+>
+> **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
+
 ## 项目宗旨
 
 Oryn AI CLI 希望让本地 AI 更容易运行、更方便接入，也更值得信任。我们以 vLLM 为基础，围绕实际模型、已有微调结果和手里的显卡，把模型加载、精度配置、接口与服务管理整理成一套容易使用的命令行工具。
@@ -60,16 +66,22 @@ oryn stop
 |---|---|
 | 像使用 vLLM 一样启动模型 | `oryn serve` 启动服务，命令行配置监听地址、上下文、并发和显存；也支持后台启动、停止与查看状态 |
 | 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
-| 使用自己的模型与微调结果 | 支持本地、Hugging Face、ModelScope 来源；按真实权重和 LoRA 映射合并、转换，不套用其他模型的排除表 |
+| 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
 | 面向消费级与低成本云 GPU | 针对 Ada Lovelace 与 Blackwell（SM120）提供架构专项适配与调优策略，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
 | 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
 | 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
 
-**让手里的显卡和低成本云 GPU 更容易用于本地推理。** 针对 **Ada Lovelace（SM89）** 与 **Blackwell（SM120）**，Oryn 提供专项 kernel 选择、批次和 CUDA Graph 配置策略，面向 RTX 4080／4080 SUPER、RTX 4090、RTX 5090，以及对应架构的扩容显卡和云端实例；RTX Pro 5000／6000 Blackwell 也在专项适配范围内。配置依据实际架构与可见显存，不把型号名称或双倍显存当作算力提升的证明。设计依据见 [NVIDIA 架构文档与专项实现](docs/rtx-architecture-optimization.md)。
-
 这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
+
+## 模型下载：HF 优先，MC 备用
+
+默认 `repository.provider=auto`。开始远程下载前分别探测 Hugging Face（HF）与魔搭社区（MC／ModelScope）的连通性，优先使用 HF；HF 不可达或下载途中发生网络/临时服务故障时，尝试已配置的 MC 镜像。本地模型目录不联网。检测的是当前网络是否可用，不据此断言用户所在国家或地区。
+
+**对应模型尚未完成训练，所以现在没有可用的官方模型 URL。** 默认 `repo_id`、`revision`、`path`、`modelscope_repo_id`、`modelscope_revision` 均为空字符串。程序会提示先配置，不会猜测仓库，也不会下载其他模型顶替。
+
+HF 和 MC 的仓库命名、版本可能不同，MC 地址必须单独填写，并提供版本和文件 SHA256 清单。仓库不存在、鉴权失败或完整性校验失败会明确报错，不静默换模型。可以手动指定 `huggingface`、`modelscope` 或 `local`。完整配置和切换规则见 [下载说明](docs/model-download.md)。
 
 ## 我们参考什么
 
@@ -136,7 +148,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.4；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.5；详细记录也可查看仓库提交历史。
+
+0.3.5：下载前检测 HF／MC 连通性，默认优先 HF、网络不可用时尝试已配置的 MC 镜像；成功后保存下载路径和 HF 固定 commit。主模型仓库和权重路径的默认值改为空字符串，训练完成、真实地址确定后再填写。
 
 0.3.4：项目正式命名为 Oryn AI CLI，Python 分发包为 `oryn-ai-cli`；新增 `oryn`、`oryn-bench`、`oryn-eval` 命令。旧 `budian` 命令、`budian` Python 命名空间、配置路径和 `budian_mx` 量化标识保留，已有模型与配置无需因更名转换。升级和历史说明见 [更名记录](docs/oryn-name.md)。
 
@@ -146,4 +160,4 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 0.3.0 基础功能：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
 
-主模型仓库仍为“待配置”。不自动替换基座、推断未知 FP8 scales，或照搬其他模型的量化排除表。完整上游 vLLM 源码保持未修改，其他显卡/平台代码保留。
+主模型尚未完成训练，仓库 URL／Repo ID 及权重路径预留为空。不自动替换基座、推断未知 FP8 scales，或照搬其他模型的量化排除表。完整上游 vLLM 源码保持未修改，其他显卡/平台代码保留。

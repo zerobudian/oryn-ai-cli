@@ -40,26 +40,39 @@ def serve(args):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
+    for argument, field in (("modelscope_repo", "modelscope_repo_id"), ("modelscope_revision", "modelscope_revision")):
+        if getattr(args, argument) is not None:
+            setattr(config.repository, field, getattr(args, argument))
     model = args.model_option or args.model
     if model:
         local = Path(model).expanduser()
-        provider = args.provider or ("local" if local.is_dir() or model.startswith(("/", ".", "~")) else "huggingface")
+        provider = args.provider or ("local" if local.is_dir() or model.startswith(("/", ".", "~")) else
+                                     ("modelscope" if model.startswith("https://modelscope.cn/") else "auto"))
         config.repository.provider = provider
         if provider == "local":
             config.repository.path = str(local.resolve())
         else:
             from .repository import repo_id
-            config.repository.repo_id = repo_id(model, provider)
-            revision = args.revision
-            if provider == "huggingface":
-                from huggingface_hub import HfApi
-                revision = HfApi().model_info(config.repository.repo_id, revision=revision).sha
-            config.repository.revision = revision or config.repository.revision
+            identifier = repo_id(model, "huggingface" if provider == "auto" else provider)
+            # A different primary source must not inherit another model's pin,
+            # checksums or mirror. Explicitly supplied mirror flags remain valid.
+            if config.repository.repo_id != identifier:
+                config.repository.revision = ""
+                config.repository.checksums = {}
+                if args.modelscope_repo is None:
+                    config.repository.modelscope_repo_id = ""
+                    config.repository.modelscope_revision = ""
+                    config.repository.modelscope_checksums = {}
+            config.repository.repo_id = identifier
+            if args.revision is not None:
+                config.repository.revision = args.revision
             config.repository.path = fetch(config)["path"]
         if args.served_model_name is None:
             config.served_model_name = model
     elif args.revision:
         raise ValueError("--revision requires a model argument")
+    elif not config.repository.path and config.repository.provider != "local":
+        config.repository.path = fetch(config)["path"]
     if fresh and args.max_model_len is None:
         limit = inspect_model(config.repository.path)["text_config"].get("max_position_embeddings")
         if type(limit) is int and limit > 0:
@@ -140,8 +153,10 @@ def main():
     server.add_argument("model", nargs="?")
     server.add_argument("--config", default=argparse.SUPPRESS)
     server.add_argument("--model", dest="model_option")
-    server.add_argument("--provider", choices=["local", "huggingface", "modelscope"])
+    server.add_argument("--provider", choices=["auto", "local", "huggingface", "modelscope"])
     server.add_argument("--revision")
+    server.add_argument("--modelscope-repo", help="explicit MC mirror for automatic HF fallback")
+    server.add_argument("--modelscope-revision", help="MC revision; its checksum manifest must also be configured")
     server.add_argument("--host")
     server.add_argument("--port", type=int)
     server.add_argument("--backend-port", type=int)
@@ -172,7 +187,7 @@ def main():
             if Path(args.config).exists():
                 raise ValueError("config already exists")
             Config().save(args.config)
-            output({"config": args.config, "repository": "待配置"})
+            output({"config": args.config, "repository": "", "note": "model training is not complete; URL/Repo ID not configured"})
             return
         if args.action == "gpu":
             output(detect())
@@ -220,7 +235,10 @@ def main():
         elif args.action == "recommend":
             output(recommend(inspect_model(config.repository.path), detect(), config))
         elif args.action == "download":
-            output(fetch(config))
+            result = fetch(config)
+            config.repository.path = result["path"]
+            config.save(args.config)
+            output(result)
         elif args.action == "safety-download":
             output(download_decision(config))
         elif args.action == "optimization-plan":
