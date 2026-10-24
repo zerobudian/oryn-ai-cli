@@ -1,0 +1,29 @@
+{
+  "version": "0.3.0",
+  "scope": "software implementation, CPU validation and code audit; no main-model/GPU acceptance",
+  "cpu_tests": {
+    "count": 68,
+    "passed": true,
+    "skipped": 0,
+    "log": "audit-0.3.0/tests.txt"
+  },
+  "static_audit": "audit-0.3.0/summary.json",
+  "manual_audit": "audit.md",
+  "bytecode_compiled": true,
+  "wheel_and_sdist_built": true,
+  "wheel_install_smoke": {
+    "version": "0.3.0",
+    "isolated_venv": true,
+    "general_plugin_entrypoint": "budian_mx = budian.vllm_plugin:register"
+  },
+  "vllm_source_original_files": 8410,
+  "vllm_source_modifications": 0,
+  "cuda_native_build": {
+    "executed": false,
+    "reason": "not in this software-only acceptance scope"
+  },
+  "real_primary_model_quality_or_performance": {
+    "executed": false
+  },
+  "gpu_optimization_status": "architecture-specific candidate configuration; no measured speedup claimed"
+}

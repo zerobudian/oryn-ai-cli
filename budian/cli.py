@@ -1,7 +1,12 @@
 import argparse
+import asyncio
+import fcntl
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
+import secrets
+import stat
 import sys
 
 from .config import Config, load
@@ -11,6 +16,84 @@ from .repository import fetch
 from .runtime import preflight, start, status, stop
 from .optimization import resolve, tuning_grid
 from .decision_models import download as download_decision
+from .conversion import template, convert, adapter_fingerprint
+
+
+def serve(args):
+    path = Path(args.config).resolve()
+    fresh = not path.exists()
+    if fresh:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Config().save(path)
+    config = load(path)
+    for argument, field in (("host", "host"), ("port", "port"), ("backend_port", "backend_port"),
+                            ("served_model_name", "served_model_name"), ("dtype", "activation_dtype"),
+                            ("max_model_len", "max_model_len"), ("max_num_seqs", "max_num_seqs"),
+                            ("tensor_parallel_size", "tensor_parallel_size"), ("kv_cache_dtype", "kv_cache_dtype"),
+                            ("gpu_memory_utilization", "gpu_memory_utilization"), ("retention", "retention"),
+                            ("api_compatibility", "api_compatibility"), ("verification_mode", "verification_mode"),
+                            ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend")):
+        value = getattr(args, argument)
+        if value is not None:
+            setattr(config, field, value)
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice"):
+        value = getattr(args, name)
+        if value is not None:
+            setattr(config, name, value)
+    model = args.model_option or args.model
+    if model:
+        local = Path(model).expanduser()
+        provider = args.provider or ("local" if local.is_dir() or model.startswith(("/", ".", "~")) else "huggingface")
+        config.repository.provider = provider
+        if provider == "local":
+            config.repository.path = str(local.resolve())
+        else:
+            from .repository import repo_id
+            config.repository.repo_id = repo_id(model, provider)
+            revision = args.revision
+            if provider == "huggingface":
+                from huggingface_hub import HfApi
+                revision = HfApi().model_info(config.repository.repo_id, revision=revision).sha
+            config.repository.revision = revision or config.repository.revision
+            config.repository.path = fetch(config)["path"]
+        if args.served_model_name is None:
+            config.served_model_name = model
+    elif args.revision:
+        raise ValueError("--revision requires a model argument")
+    if fresh and args.max_model_len is None:
+        limit = inspect_model(config.repository.path)["text_config"].get("max_position_embeddings")
+        if type(limit) is int and limit > 0:
+            config.max_model_len = min(config.max_model_len, limit)
+    if args.api_key:
+        os.environ[config.api_key_env] = args.api_key
+    config.validate()
+    result = preflight(config)
+    if not result["ready"]:
+        output(result)
+        raise ValueError("preflight failed; resolve the reported dependency/model/hardware problems")
+    state = Path(config.state_dir)
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not os.environ.get(config.api_key_env):
+        key_path = state / "api-key"
+        # Create once with owner-only permissions; never follow a symlink.
+        fd = os.open(key_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise ValueError("API key path must be a regular file")
+        with os.fdopen(fd, "r+") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            os.fchmod(f.fileno(), 0o600)
+            key = f.read().strip()
+            if not key:
+                key = secrets.token_urlsafe(32)
+                f.write(key + "\n")
+            os.environ[config.api_key_env] = key
+        output({"api_key_file": str(key_path), "note": "Use this local key as the OpenAI client api_key; it is not printed or stored in the config."})
+    config.save(path)
+    output({"config": str(path), "listen": f"{config.host}:{config.port}", "verification": result["verification_status"],
+            "warnings": result["warnings"], "api_compatibility": config.api_compatibility})
+    from .worker import run
+    asyncio.run(run(str(path)))
 
 
 def output(value):
@@ -39,11 +122,43 @@ def main():
     adapter = sub.add_parser("inspect-adapter")
     adapter.add_argument("--path", required=True)
     adapter.add_argument("--output", required=True)
+    recipe = sub.add_parser("conversion-template", help="write a complete tensor recipe bound to actual input hashes")
+    recipe.add_argument("--adapter", action="append", default=[])
+    recipe.add_argument("--output", required=True)
+    conversion = sub.add_parser("convert", help="merge explicit LoRA mappings and write BF16/MX checkpoint atomically")
+    conversion.add_argument("--recipe", required=True)
+    conversion.add_argument("--adapter", action="append", default=[])
+    conversion.add_argument("--output", required=True)
     sub.add_parser("recommend")
     sub.add_parser("preflight")
     sub.add_parser("start")
     sub.add_parser("stop")
     sub.add_parser("status")
+    server = sub.add_parser("serve", help="vLLM-style foreground serving; config is created automatically")
+    server.add_argument("model", nargs="?")
+    server.add_argument("--config", default=argparse.SUPPRESS)
+    server.add_argument("--model", dest="model_option")
+    server.add_argument("--provider", choices=["local", "huggingface", "modelscope"])
+    server.add_argument("--revision")
+    server.add_argument("--host")
+    server.add_argument("--port", type=int)
+    server.add_argument("--backend-port", type=int)
+    server.add_argument("--served-model-name")
+    server.add_argument("--dtype", choices=["auto", "bfloat16", "half", "float32"])
+    server.add_argument("--max-model-len", type=int)
+    server.add_argument("--max-num-seqs", type=int)
+    server.add_argument("--tensor-parallel-size", "-tp", type=int)
+    server.add_argument("--gpu-memory-utilization", type=float)
+    server.add_argument("--kv-cache-dtype")
+    server.add_argument("--api-key")
+    server.add_argument("--retention", choices=["zdr", "kv", "logs_and_kv"])
+    server.add_argument("--api-compatibility", choices=["compatible", "strict"])
+    server.add_argument("--verification-mode", choices=["standard", "verified"])
+    server.add_argument("--performance-profile", choices=["auto", "portable", "ada", "blackwell_sm100", "blackwell_sm120"])
+    server.add_argument("--safety-backend", choices=["disabled", "openjev_06", "decider_08"])
+    server.add_argument("--tool-call-parser")
+    server.add_argument("--reasoning-parser")
+    server.add_argument("--enable-auto-tool-choice", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
     try:
         if args.action == "init":
@@ -54,6 +169,9 @@ def main():
             return
         if args.action == "gpu":
             output(detect())
+            return
+        if args.action == "serve":
+            serve(args)
             return
         config = load(args.config)
         if args.action == "config":
@@ -83,6 +201,15 @@ def main():
             report = audit_adapter(config.repository.path, args.path)
             Path(args.output).write_text(json.dumps(report, indent=2, ensure_ascii=False))
             output({"report": args.output})
+        elif args.action == "conversion-template":
+            report = template(config.repository.path)
+            report["adapter_fingerprints"] = [adapter_fingerprint(p) for p in args.adapter]
+            with Path(args.output).open("x") as f:
+                json.dump(report, f, indent=2, ensure_ascii=False)
+            output({"recipe": args.output})
+        elif args.action == "convert":
+            recipe = json.loads(Path(args.recipe).read_text())
+            output(convert(config.repository.path, recipe, args.output, args.adapter))
         elif args.action == "recommend":
             output(recommend(inspect_model(config.repository.path), detect(), config))
         elif args.action == "download":

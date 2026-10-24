@@ -8,14 +8,18 @@ import hmac
 import json
 import math
 import os
+import re
 from pathlib import Path
 import secrets
+import stat
 import time
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
+from .compatibility import normalize, FIELDS
+from .responses import to_chat, from_chat, stream_from_chat
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -36,9 +40,29 @@ def error(message, status, kind="invalid_request_error"):
                         status_code=status, headers={"Retry-After": "1"} if status == 429 else None)
 
 
+def invalid_constant(value):
+    raise ValueError("nonfinite JSON constant")
+
+
+def cache_pressure(metrics, threshold):
+    """Read upstream pool utilization, not nvidia-smi allocator reservations."""
+    values = []
+    for line in metrics.splitlines():
+        if re.match(r"^vllm:(?:kv_cache_usage_perc|gpu_cache_usage_perc)(?:\{|\s)", line):
+            try:
+                value = float(line.split()[-1])
+                if math.isfinite(value) and 0 <= value <= 1:
+                    values.append(value)
+            except ValueError:
+                pass
+    return any(v >= threshold for v in values)
+
+
 def create_app(config, backend_key, transport=None, clock=time.monotonic):
     active = 0
     epoch = clock()
+    pressure_pending = False
+    mm_dirty = False
     lock = asyncio.Lock()
     salt_secret = secrets.token_bytes(32)
     public_key = os.environ.get(config.api_key_env)
@@ -49,17 +73,49 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
     caching = config.retention != "zdr"
 
+    async def clear_multimodal():
+        nonlocal mm_dirty
+        if config.vision_enabled:
+            for route in ("/reset_mm_cache", "/reset_encoder_cache"):
+                response = await client.post(route, timeout=config.cache_reset_timeout_seconds)
+                response.raise_for_status()
+        mm_dirty = False
+
     async def reset():
-        nonlocal epoch
+        nonlocal epoch, salt_secret, pressure_pending
         response = await client.post("/reset_prefix_cache", timeout=config.cache_reset_timeout_seconds)
         response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise httpx.HTTPError("invalid prefix reset response") from exc
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise httpx.HTTPError("prefix reset did not release all blocks")
+        await clear_multimodal()
+        # New salts make expired state unreachable even if an upstream cache
+        # family is not covered by reset_prefix_cache.
+        salt_secret = secrets.token_bytes(32)
+        pressure_pending = False
         epoch = clock()
 
     async def sweep():
+        nonlocal pressure_pending
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
+            if caching:
+                try:
+                    metrics = await client.get("/metrics", timeout=2)
+                    if metrics.status_code == 200 and cache_pressure(metrics.text, config.cache_pressure_threshold):
+                        pressure_pending = True
+                except httpx.HTTPError:
+                    pass  # Native vLLM eviction remains authoritative when metrics are unavailable.
             async with lock:
-                if caching and active == 0 and clock() - epoch >= config.cache_ttl_seconds:
+                if active == 0 and mm_dirty:
+                    try:
+                        await clear_multimodal()
+                    except httpx.HTTPError:
+                        pass
+                if caching and active == 0 and (pressure_pending or clock() - epoch >= config.cache_ttl_seconds):
                     try:
                         await reset()
                     except httpx.HTTPError:
@@ -98,10 +154,16 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error("invalid API key", 401, "authentication_error")
         return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian"}]}
 
-    async def release():
-        nonlocal active
+    async def release(cost=1):
+        nonlocal active, mm_dirty
         async with lock:
-            active -= 1
+            active -= cost
+            if active == 0 and config.vision_enabled and not caching:
+                mm_dirty = True
+                try:
+                    await clear_multimodal()
+                except httpx.HTTPError:
+                    pass  # Next admission retries; no further work proceeds on a failed clear.
 
     @app.post("/v1/chat/completions")
     @app.post("/v1/completions")
@@ -118,17 +180,24 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         except ClientDisconnect:
             return error("client disconnected", 400)
         try:
-            body = json.loads(data)
+            body = json.loads(data, parse_constant=invalid_constant)
             if not isinstance(body, dict):
                 raise ValueError()
         except (ValueError, UnicodeError):
             return error("invalid JSON object", 400)
+        try:
+            body, normalized = normalize(body, request.url.path, config.api_compatibility)
+        except (ValueError, TypeError, KeyError):
+            return error("invalid request or ambiguous tool-call format", 400)
         if body.get("model", config.served_model_name) != config.served_model_name:
             return error("unknown model", 404)
         if type(body.get("stream", False)) is not bool:
             return error("stream must be boolean", 400)
-        if any(type(body.get(k, 1)) is not int or body.get(k, 1) != 1 for k in ("n", "best_of")):
-            return error("only n=1 and best_of=1 are supported by admission accounting", 400)
+        cost = body.get("n", 1)
+        if type(cost) is not int or not 1 <= cost <= config.max_num_seqs:
+            return error("n exceeds configured sequence capacity", 400)
+        if "best_of" in body and (type(body["best_of"]) is not int or body["best_of"] != cost):
+            return error("best_of must equal n in strict mode", 400)
         for name, low, high in (("temperature", 0, 2), ("top_p", 0, 1), ("presence_penalty", -2, 2), ("frequency_penalty", -2, 2)):
             if name in body:
                 value = body[name]
@@ -140,11 +209,13 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if "max_tokens" in body and "max_completion_tokens" in body:
             return error("supply only one output token limit", 400)
         if request.url.path.endswith("/chat/completions"):
+            if "prompt" in body:
+                return error("chat requests use messages, not prompt", 400)
             messages = body.get("messages")
             if not isinstance(messages, list) or not messages or any(not isinstance(m, dict) for m in messages):
                 return error("messages must be a nonempty array of objects", 400)
             for message in messages:
-                if message.get("role") not in {"system", "developer", "user", "assistant", "tool", "function"}:
+                if not isinstance(message.get("role"), str) or message["role"] not in {"system", "developer", "user", "assistant", "tool", "function"}:
                     return error("invalid message role", 400)
                 content = message.get("content")
                 if content is not None and not isinstance(content, (str, list)):
@@ -153,7 +224,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     for part in content:
                         if not isinstance(part, dict):
                             return error("invalid content part", 400)
-                        if part.get("type") not in {"text", "image_url"}:
+                        if not isinstance(part.get("type"), str) or part["type"] not in {"text", "image_url"}:
                             return error("unsupported content part", 400)
                         if part.get("type") == "text" and not isinstance(part.get("text"), str):
                             return error("invalid text content", 400)
@@ -169,39 +240,50 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                     raise ValueError()
                             except (ValueError, binascii.Error):
                                 return error("invalid image Base64", 400)
-        elif not isinstance(body.get("prompt"), str):
-            return error("completion prompt must be a single string", 400)
+        elif not isinstance(body.get("prompt"), str) or "messages" in body:
+            return error("completion requires a single prompt and no messages", 400)
         # No client control over cache namespace, routing or engine-only extensions.
-        allowed = {"model", "messages", "prompt", "stream", "stream_options", "temperature", "top_p", "max_tokens",
-                   "max_completion_tokens", "stop", "seed", "presence_penalty", "frequency_penalty", "tools", "tool_choice",
-                   "parallel_tool_calls", "response_format", "logprobs", "top_logprobs", "n", "best_of"}
-        if set(body) - allowed:
+        if set(body) - FIELDS:
             return error("unsupported request fields", 400)
         body.setdefault("model", config.served_model_name)
         body.setdefault("temperature", config.temperature)
         body.setdefault("top_p", config.top_p)
         if not {"max_tokens", "max_completion_tokens"} & body.keys():
             body["max_tokens"] = config.max_output_tokens
+        session = None
         if caching:
             # Session IDs are namespaces within the authenticated deployment, not identities.
             # Without a session header, each request is isolated and cannot reuse another request's cache.
             session = request.headers.get("x-budian-session", secrets.token_hex(32))
             if len(session) > 256:
                 return error("session header too long", 400)
-            body["cache_salt"] = hmac.new(salt_secret, session.encode(), hashlib.sha256).hexdigest()
         if lock.locked():
             return error("cache maintenance in progress", 429, "rate_limit_error")
         async with lock:
-            if active >= config.max_num_seqs:
+            if active + cost > config.max_num_seqs:
                 return error("concurrency limit reached", 429, "rate_limit_error")
-            if caching and clock() - epoch >= config.cache_ttl_seconds:
+            if mm_dirty:
+                try:
+                    await clear_multimodal()
+                except httpx.HTTPError:
+                    return error("multimodal cache reset unavailable", 503, "server_error")
+            if caching and (pressure_pending or clock() - epoch >= config.cache_ttl_seconds):
                 if active:
                     return error("cache expiry is draining active requests", 429, "rate_limit_error")
                 try:
                     await reset()
                 except httpx.HTTPError:
                     return error("cache reset unavailable", 503, "server_error")
-            active += 1
+            if caching:
+                body["cache_salt"] = hmac.new(salt_secret, session.encode(), hashlib.sha256).hexdigest()
+            # Never trust client-supplied multimodal cache UUIDs. Namespaces
+            # include the session epoch, or are random for each ZDR request.
+            for message in body.get("messages", []):
+                if isinstance(message.get("content"), list):
+                    for part in message["content"]:
+                        if part["type"] == "image_url":
+                            part["uuid"] = hmac.new(body["cache_salt"].encode(), part["image_url"]["url"].encode(), hashlib.sha256).hexdigest() if caching else secrets.token_hex(32)
+            active += cost
         upstream = None
         handed_off = False
         finalized = False
@@ -214,12 +296,16 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 if upstream is not None:
                     await upstream.aclose()
             finally:
-                await release()
+                await release(cost)
         try:
             if config.retention == "logs_and_kv":
                 path = Path(config.state_dir) / "requests.jsonl"
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os.close(fd)
+                    raise ValueError("request log must be a regular file")
+                os.fchmod(fd, 0o600)
                 with os.fdopen(fd, "a") as f:
                     f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
             upstream = await client.send(client.build_request("POST", request.url.path, json=body), stream=True)
@@ -227,6 +313,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 code = upstream.status_code if upstream.status_code in {400, 403, 404, 413, 429, 503, 504} else 502
                 return error("backend rejected request", code, "server_error" if code >= 500 else "invalid_request_error")
             response_headers = {"Cache-Control": "no-store"}
+            if normalized:
+                response_headers["X-Budian-Compatibility"] = "normalized"
             if upstream.headers.get("x-budian-safety") in {"allow", "incomplete-allow"}:
                 response_headers["X-Budian-Safety"] = upstream.headers["x-budian-safety"]
             if body.get("stream"):
@@ -241,11 +329,48 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             content = await upstream.aread()
             return Response(content, media_type="application/json", headers=response_headers)
         except httpx.TimeoutException:
-            return error("backend or classifier timed out", 504, "server_error")
+            return error("backend timed out", 504, "server_error")
         except (httpx.HTTPError, ValueError, OSError):
-            return error("backend or classifier unavailable", 503, "server_error")
+            return error("backend unavailable", 503, "server_error")
         finally:
             if not handed_off:
                 await asyncio.shield(finalize())
+
+    @app.post("/v1/responses")
+    async def responses(request: Request):
+        if not authorized(request):
+            return error("invalid API key", 401, "authentication_error")
+        data = bytearray()
+        try:
+            async for chunk in request.stream():
+                data.extend(chunk)
+                if len(data) > config.max_body_bytes:
+                    return error("request too large", 413)
+            body = to_chat(json.loads(data, parse_constant=invalid_constant))
+            if body.get("n", 1) != 1:
+                raise ValueError("Responses supports one output sequence")
+            serialized = json.dumps(body).encode()
+        except (ValueError, TypeError, KeyError, ClientDisconnect):
+            return error("invalid stateless Responses input; supply full input without previous_response_id/background", 400)
+        consumed = False
+        async def receive():
+            nonlocal consumed
+            if not consumed:
+                consumed = True
+                return {"type": "http.request", "body": serialized, "more_body": False}
+            return await request.receive()
+        scope = {**request.scope, "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions"}
+        result = await completion(Request(scope, receive))
+        if result.status_code >= 400:
+            return result
+        headers = {k: v for k, v in result.headers.items() if k.lower() not in {"content-type", "content-length"}}
+        headers["X-Budian-Compatibility"] = "responses-bridge"
+        if isinstance(result, ManagedStreamingResponse):
+            return ManagedStreamingResponse(stream_from_chat(result.body_iterator, config.served_model_name), cleanup=result.cleanup,
+                                            media_type="text/event-stream", headers=headers)
+        try:
+            return JSONResponse(from_chat(json.loads(result.body), config.served_model_name), headers=headers)
+        except (ValueError, TypeError, KeyError, IndexError):
+            return error("invalid upstream response", 502, "server_error")
 
     return app

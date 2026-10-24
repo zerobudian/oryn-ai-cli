@@ -68,7 +68,7 @@ class CoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             fixture(root)
-            c = Config(evidence_path=str(root / 'missing.json'))
+            c = Config(evidence_path=str(root / 'missing.json'), verification_mode="verified")
             c.repository.path = d
             h = {"gpus": [], "packages": {"vllm": None, "torch": None}}
             with patch("budian.runtime.detect", return_value=h):

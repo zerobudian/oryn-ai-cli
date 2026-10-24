@@ -1,5 +1,4 @@
 """Real process/socket test with a clearly synthetic vLLM stand-in; never GPU validation."""
-import json
 import os
 from pathlib import Path
 import signal

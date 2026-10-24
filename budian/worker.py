@@ -28,17 +28,24 @@ async def run(path):
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = subprocess.Popen(command(config, {}), env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     state = Path(config.state_dir) / "health.json"
     def health(phase):
         state.write_text(json.dumps({"phase": phase}))
     server = None
+    stopping = False
     loop = asyncio.get_running_loop()
+    def signal_backend(sig):
+        try:
+            os.killpg(backend.pid, sig)
+        except ProcessLookupError:
+            pass
     def terminate():
+        nonlocal stopping
+        stopping = True
         if server:
             server.should_exit = True
-        if backend.poll() is None:
-            backend.terminate()
+        signal_backend(signal.SIGTERM)
     loop.add_signal_handler(signal.SIGTERM, terminate)
     loop.add_signal_handler(signal.SIGINT, terminate)
     try:
@@ -46,6 +53,9 @@ async def run(path):
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             deadline = time.monotonic() + config.load_timeout_seconds
             while time.monotonic() < deadline:
+                if stopping:
+                    health("stopping")
+                    return
                 if backend.poll() is not None:
                     health("backend_failed")
                     return
@@ -75,13 +85,15 @@ async def run(path):
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
     finally:
+        signal_backend(signal.SIGTERM)
         if backend.poll() is None:
-            backend.terminate()
             try:
-                await asyncio.to_thread(backend.wait, timeout=20)
+                await asyncio.to_thread(backend.wait, timeout=config.shutdown_timeout_seconds)
             except subprocess.TimeoutExpired:
-                backend.kill()
+                signal_backend(signal.SIGKILL)
                 await asyncio.to_thread(backend.wait)
+        # The leader may have exited before its model worker descendants.
+        signal_backend(signal.SIGKILL)
 
 
 if __name__ == "__main__":

@@ -4,11 +4,33 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, AsyncMock
+import os
 
 from budian.config import Config
+from budian.cli import main
 
 
 class CliTests(unittest.TestCase):
+    def test_vllm_style_serve_saves_config_and_creates_private_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            model = root / "model"
+            model.mkdir()
+            path = root / "custom.json"
+            fake = {"ready": True, "verification_status": "unverified", "warnings": ["quality not evaluated"]}
+            argv = ["budian", "serve", str(model), "--config", str(path), "--max-model-len", "8192", "-tp", "1", "--tool-call-parser", "qwen3_coder"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {}, clear=True), patch("budian.cli.preflight", return_value=fake), patch("budian.worker.run", new_callable=AsyncMock) as worker, patch("builtins.print"):
+                main()
+                worker.assert_awaited_once()
+                saved = json.loads(path.read_text())
+                key_path = Path(saved["state_dir"]) / "api-key"
+                self.assertEqual(key_path.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(key_path.read_text().strip(), path.read_text())
+                self.assertEqual(saved["served_model_name"], str(model))
+                self.assertEqual(saved["max_model_len"], 8192)
+                self.assertEqual(saved["tool_call_parser"], "qwen3_coder")
+
     def test_invalid_config_change_preserves_saved_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "budian.json"

@@ -1,0 +1,69 @@
+"""Repeatable CPU/code audit. Scanners do not certify GPU kernels or model quality."""
+import argparse
+import ast
+import compileall
+import importlib.metadata
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def source_contract(root):
+    contracts = {
+        "vllm/model_executor/layers/quantization/modelopt.py": {
+            "ModelOptMxFp8Config": ["is_checkpoint_mxfp8_serialized", "kv_cache_quant_algo", "exclude_modules"],
+            "ModelOptMxFp8FusedMoE": ["quant_config", "moe_config"],
+            "build_linear_method": ["config", "algo", "prefix"],
+        },
+        "vllm/model_executor/layers/quantization/mxfp4.py": {"Mxfp4MoEMethod": ["moe", "activation_key"]},
+    }
+    results = []
+    for filename, names in contracts.items():
+        tree = ast.parse((root / filename).read_text())
+        for name, expected in names.items():
+            node = next(n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name == name)
+            method = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "__init__") if isinstance(node, ast.ClassDef) else node
+            actual = [a.arg for a in method.args.args if a.arg != "self"]
+            results.append({"symbol": name, "expected": expected, "actual": actual, "matched": actual == expected})
+    cache = (root / "vllm/entrypoints/serve/dev/cache/api_router.py").read_text()
+    results.append({"symbol": "prefix reset response success boolean", "matched": '"success": bool(success)' in cache})
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--test-python", default=sys.executable)
+    parser.add_argument("--upstream")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    checks = {"bytecode_compile": compileall.compile_dir(root / "budian", quiet=1)}
+    commands = {"ruff": [sys.executable, "-m", "ruff", "check", "budian", "tools", "tests", "--select", "F,E9", "--output-format", "json"],
+                "bandit": [sys.executable, "-m", "bandit", "-r", "budian", "-f", "json", "-q"],
+                "tests": [args.test_python, "-m", "unittest", "discover", "-s", "tests", "-v"]}
+    for label, command in commands.items():
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300)
+        (output / (label + (".json" if label != "tests" else ".txt"))).write_text(result.stdout if label != "tests" else result.stdout + result.stderr)
+        if label != "bandit":
+            checks[label] = result.returncode == 0
+        else:
+            raw = json.loads(result.stdout)
+            checks["bandit_executed"] = "results" in raw and not raw.get("errors")
+            checks["bandit_high_findings"] = sum(x["issue_severity"] == "HIGH" for x in raw["results"])
+    contracts = source_contract(Path(args.upstream)) if args.upstream else []
+    if contracts:
+        checks["source_contract"] = all(r["matched"] for r in contracts)
+    versions = {p: importlib.metadata.version(p) for p in ("ruff", "bandit")}
+    report = {"schema": 1, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
+              "security_review": "Read audit.md alongside raw bandit.json; scanner findings require manual disposition",
+              "gpu_execution": "not_performed", "model_quality": "not_evaluated"}
+    (output / "summary.json").write_text(json.dumps(report, indent=2))
+    if any(value is False for value in checks.values()) or checks.get("bandit_high_findings"):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -2,6 +2,7 @@ from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -24,6 +25,11 @@ class Config:
     port: int = 8000
     backend_port: int = 8001
     served_model_name: str = "budian"
+    api_compatibility: str = "compatible"
+    verification_mode: str = "standard"
+    enable_auto_tool_choice: bool = True
+    tool_call_parser: str | None = "auto"
+    reasoning_parser: str | None = "auto"
     max_model_len: int = 32768
     max_num_seqs: int = 4
     tensor_parallel_size: int = 1
@@ -31,6 +37,7 @@ class Config:
     kv_cache_dtype: str = "auto"
     retention: str = "zdr"
     cache_ttl_seconds: int = 900
+    cache_pressure_threshold: float = 0.95
     api_key_env: str = "BUDIAN_API_KEY"
     request_timeout_seconds: int = 3600
     max_body_bytes: int = 32 * 1024 * 1024
@@ -68,7 +75,7 @@ class Config:
             for name in fields:
                 if not isinstance(getattr(obj, name), str) or not getattr(obj, name):
                     raise ValueError(f"{name} must be a nonempty string")
-        for obj, fields in ((self, ("gpu_memory_utilization", "temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds")),
+        for obj, fields in ((self, ("gpu_memory_utilization", "temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds", "cache_pressure_threshold")),
                             (self.repository, ("min_free_gib",))):
             for name in fields:
                 if type(getattr(obj, name)) not in {int, float}:
@@ -78,25 +85,37 @@ class Config:
                      "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
-        for name in ("vision_enabled", "mtp_enabled"):
+        for name in ("vision_enabled", "mtp_enabled", "enable_auto_tool_choice"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if not math.isfinite(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
             raise ValueError("invalid disk reserve")
         if self.repository.provider not in {"local", "huggingface", "modelscope"}:
             raise ValueError("repository.provider: local / huggingface / modelscope")
+        if self.api_compatibility not in {"compatible", "strict"} or self.verification_mode not in {"standard", "verified"}:
+            raise ValueError("api_compatibility: compatible/strict; verification_mode: standard/verified")
+        for name in ("tool_call_parser", "reasoning_parser"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_]+", value)):
+                raise ValueError(f"{name} must be a parser name or null")
+        if not isinstance(self.repository.checksums, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for k, v in self.repository.checksums.items()):
+            raise ValueError("repository.checksums must map file names to lowercase SHA256 values")
         if not 1 <= self.max_model_len <= 131072:
             raise ValueError("max_model_len must be 1..131072")
         if not 1 <= self.max_num_seqs <= 64 or self.tensor_parallel_size < 1:
             raise ValueError("invalid concurrency / tensor parallel size")
         if not math.isfinite(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
-        if self.kv_cache_dtype not in {"auto", "fp8", "fp8_e4m3", "fp8_e5m2"}:
+        if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}:
             raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")
+        if self.kv_cache_dtype == "bfloat16" and self.activation_dtype != "bfloat16":
+            raise ValueError("explicit BF16 KV requires bfloat16 activation in this vLLM backend")
         if self.retention not in {"zdr", "kv", "logs_and_kv"}:
             raise ValueError("retention: zdr / kv / logs_and_kv")
         if not 1 <= self.cache_ttl_seconds <= 3600:
             raise ValueError("cache TTL must be 1..3600 seconds")
+        if not math.isfinite(self.cache_pressure_threshold) or not 0 < self.cache_pressure_threshold <= 1:
+            raise ValueError("cache_pressure_threshold must be (0, 1]")
         if not all(1 <= x <= 65535 for x in (self.port, self.backend_port)) or self.port == self.backend_port:
             raise ValueError("invalid or conflicting ports")
         if self.request_timeout_seconds < 1 or self.max_body_bytes < 1024 or self.max_output_tokens < 1:

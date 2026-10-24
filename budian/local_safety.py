@@ -56,7 +56,7 @@ class LocalAdapter:
         elif config.safety_backend == "decider_08":
             import torch
             from decider.infer import Decider
-            dtype = torch.float32 if config.safety_device == "cpu" else torch.bfloat16
+            dtype = torch.float32 if config.safety_device == "cpu" else (torch.bfloat16 if torch.cuda.get_device_capability(config.safety_device)[0] >= 8 else torch.float16)
             # Disable private graph/schema caches; the main vLLM engine keeps its own graph policy.
             self.model = Decider(str(path), device=config.safety_device, dtype=dtype, use_graphs=False)
             self.tokenizer = self.model.m.tok

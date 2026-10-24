@@ -45,7 +45,7 @@ def recommend(report, hardware, config):
     layers, heads, dim = t.get("num_hidden_layers"), t.get("num_key_value_heads"), t.get("head_dim")
     if dim is None and t.get("hidden_size") and t.get("num_attention_heads"):
         dim = t["hidden_size"] // t["num_attention_heads"]
-    kv_element_bytes = (4 if config.activation_dtype == "float32" else 2) if config.kv_cache_dtype == "auto" else 1
+    kv_element_bytes = (4 if config.activation_dtype == "float32" else 2) if config.kv_cache_dtype in {"auto", "bfloat16"} else 1
     kv_per_token = 2 * layers * heads * dim * kv_element_bytes if supported and all((layers, heads, dim)) else None
     result = {"weight_bytes_on_disk": report["weight_bytes"], "kv_bytes_per_token_per_sequence": kv_per_token,
               "status": "estimate_only", "gpu_recommendations": [],

@@ -1,106 +1,92 @@
 # Budian AI — AI CLI by vLLM
 
-面向真实 FP8 基础权重与 Q/K/V/O、FFN、MTP LoRA 的 vLLM 控制层。当前交付包含本地决策中间件、架构调度候选策略和经过 CPU 测试的控制层，**不是已经完成 GPU 验收的混合量化推理系统**。没有硬编码模型仓库，没有改动 vLLM 源码。
+0.3.0：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
 
-仓库地址、版本、实际模型结构均为 **待配置**。不把 Qwen3.6 自动映射到其他 Qwen 实现，不生成虚构的吞吐、MTP 加速或显存结果。
+主模型仓库仍为“待配置”。不自动替换基座、推断未知 FP8 scales，或照搬其他模型的量化排除表。完整上游 vLLM 源码保持未修改，其他显卡/平台代码保留。
 
-## 安装与检查
+## 安装和启动
+
+先在目标机器安装匹配的 CUDA/PyTorch/vLLM，再安装本项目；不由 Budian 自动替换用户 GPU 工具链。
 
 ```bash
-python -m pip install -e .
-budian --config budian.json init
-budian gpu
+python -m pip install .
+# 前台运行，使用已合并、带正确量化配置的本地模型
+budian serve /path/to/model --served-model-name budian --max-model-len 32768
+# 常用参数沿用 vLLM 习惯
+budian serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
+  --dtype bfloat16 --gpu-memory-utilization 0.85 \
+  --tool-call-parser qwen3_coder --reasoning-parser qwen3
 ```
 
-按 [配置示例](examples/budian.json) 填写本地路径，或配置 `huggingface` / `modelscope` 的仓库 ID、不可变 revision、下载目录与磁盘预留量。相对路径以配置文件所在目录为基准。
+`--tool-call-parser` 必须与实际模板和输出格式相符；未指定时从本地模板识别明确的 tool/think 标记，不按模型商品名猜测。可用 `--no-enable-auto-tool-choice` 关闭自动工具调用。
 
-也可直接通过 CLI 修改配置，修改前校验，原子保存；不会因无效值破坏原配置：
+首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:8000/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
 
 ```bash
-budian --config budian.json config show
-budian --config budian.json config set repository.provider huggingface
-budian --config budian.json config set repository.repo_id owner/model
-budian --config budian.json config set max_model_len 131072
-budian --config budian.json config set retention zdr
+# HF 可选依赖；启动时解析并保存不可变 commit，再下载
+python -m pip install '.[huggingface]'
+budian serve owner/model --revision COMMIT_OR_TAG --served-model-name budian
+# 日常配置无需编辑源码
+budian config show
+budian config set max_model_len 131072
+budian config set api_compatibility strict
+budian config set retention kv
+budian start
+budian status
+budian stop
 ```
 
+配置也支持 ModelScope（需文件 SHA256 清单）、本地路径、revision、下载目录、磁盘预留量和续传。相对路径以配置文件目录为基准；`budian --config custom.json ...` 和 `budian serve --config custom.json ...` 均可。
+
+默认 `verification_mode=standard`：检查真实依赖、GPU、模型/adapter/context 和参数兼容性；缺少人工质量/性能凭证只报告未验证，不阻止启动。`verified` 模式保留严格的指纹、逐张量精度与验收证据门禁。standard 可启动不代表模型质量或 kernel 已经验证。
+
+## 默认 API 兼容行为
+
+支持 `/v1/models`、Chat Completions、Completions、无状态 Responses（含文本和工具调用 SSE），以及 `/health`。
+
+- 默认 `api_compatibility=compatible`：忽略未知非关键 SDK 字段、处理 null 默认值、token 字段别名及 legacy guided 输出配置。
+- 兼容旧 `functions/function_call`、扁平 function 工具定义、对象形式 arguments 和无关厂商签名；缺失工具 ID 仅在可唯一匹配时补齐。
+- `extra_body` 中支持的 vLLM 参数会提取；`n` 按输出序列数占用并发容量。legacy best_of 在兼容模式忽略，不冒充执行候选重排。
+- 规范化成功的响应带 `X-Budian-Compatibility`；严格模式保留字段检查。实质损坏的数据、歧义工具关联和超出资源限制仍会报错。
+- 网关管理 cache_salt、路由/transfer、priority、模板等引擎边界，客户端不能覆盖。
+
+Responses 使用完整 input 转为同一受控 Chat 路径，因此本地决策、429、缓存和 ZDR 规则不会绕过；`store` 始终 false。不提供响应数据库、previous_response_id、后台任务、服务器会话、内置 web_search 或完整 OpenAI 服务能力。不是无条件接受所有第三方扩展。
+
+## 真实输入驱动的转换
+
 ```bash
-python -m pip install -e '.[huggingface]'
-budian --config budian.json download
-# 将 download 返回的实际路径填入 repository.path
-budian --config budian.json inspect --full-hash --output inventory.json
-budian --config budian.json inspect-adapter --path /path/to/lora --output adapter-audit.json
-budian --config budian.json recommend
-budian --config budian.json preflight
+python -m pip install '.[conversion]'
+budian conversion-template --adapter /path/to/adapter --output recipe.json
+# 按实际权重填写 recipe，查看 docs/conversion.md
+budian convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/new-checkpoint
 ```
 
-ModelScope 可安装 `.[modelscope]`，要求提供预期 SHA-256 清单。使用供应商 SDK 的下载缓存/续传能力；检查 safetensors 完整布局、分片索引及配置，可选/按供应商要求校验文件 SHA-256。HF 使用解析后的完整 commit。下载 SDK 流程尚未在真实仓库执行；磁盘预留是下限检查，并非完整容量证明。下载不执行仓库 Python 代码。
+模板覆盖全部实际张量并绑定基础/adapter 哈希。转换执行显式 FP8 scale 反量化、LoRA/rsLoRA/DoRA、modules_to_save 替换、fused 切片与布局变换；每个 adapter 张量必须被消费。输出支持 BF16/F32、MXFP4（E2M1 + E8M0/32）、MXFP8（E4M3 + E8M0/32）；目标目录原子发布且不覆盖已有文件。
 
-`inspect` 无须 PyTorch；输出每个真实张量的存储 dtype、形状、模块角色候选、精度候选和未验证内核状态。角色候选只用于人工审查，不能直接用于量化。`inspect-adapter` 读取实际 LoRA target_modules、r/alpha、DoRA/rsLoRA 和 modules_to_save，报告张量名称匹配；不宣称这些匹配已证明可正确合并。
+`budian_mx` vLLM 插件按显式 runtime prefix 分配上游 MXFP4 MoE、MXFP8 linear/MoE 和高精度方法；不修改上游源码。未知 layout、未声明 scale、不整除 32、冲突映射直接拒绝。MXFP4 linear 不支持，必须保留高精度或选择 MXFP8；其他卡可重新转换高精度检查点走上游兼容路径。CPU 数值/分发和上游源码接口检查不等于 GPU kernel 已执行。
 
-## 加载与服务
+## 缓存、决策和硬件
 
-安装经过目标 GPU 验证的 PyTorch/CUDA/vLLM 组合。完整、未经改动的 vLLM 固定 commit 源码随本次备份提供；项目没有声称 GPU 验收过某个 vLLM 发行版；上游源码调研快照见 [架构说明](docs/architecture.md)。不要将所有包直接升级到最新后视为验收通过。
+默认 ZDR，另有仅 KV、日志+KV；TTL 默认 900 秒、上限 3600 秒，按全局缓存周期排空后清理。压力监测读取 vLLM KV pool gauge，原生驱逐继续负责在途负载。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
 
-`preflight` 会生成待核对的 `expected_environment` 和实际启动命令。按照 [验收流程](docs/validation.md) 在隔离环境验证，再填写 [证据格式](examples/evidence.template.json)。占位值必须来自真实结果；不得批量改成 passed。
+这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 
-```bash
-export BUDIAN_API_KEY='replace-with-a-long-random-secret'
-budian --config budian.json preflight
-budian --config budian.json start
-budian --config budian.json status
-budian --config budian.json stop
-```
+OpenJev-0.6B / decider-0.8b 是可关闭的本地进程内决策模块，不调用分类 HTTP API。及时结果按判定执行；未完成/超时默认放行，丢弃迟到结果，限制后台执行槽位。模型故障单独报错；主推理超时仍返回 504。CPU 实测、已知误判和时延见 [决策报告](docs/gpu-and-local-decision.md)。
 
-`start` 必须通过模型指纹、版本/驱动/GPU、配置、逐张量精度表和质量验证门禁。实际加载沿用检查点的量化元数据，`--dtype` 只指定配置的运行 dtype，**不会把 FP8 权重转换成 MXFP8，也不会执行 LoRA 合并**。当前没有通用自动合并/转换命令：缺少真实 FP8 缩放、专家布局和 LoRA 结构时，实施这种转换会违反模型定制要求。
+Ada、Blackwell SM100/SM120 和 portable 配置族分别保留；调度值是可调候选，不宣称未经实测的收益。FP8 KV 与权重 MXFP8 独立配置，显式 BF16 KV 使用 bfloat16。视觉/MTP 可配置启用，仍需实际权重支持。
 
-前端默认 `127.0.0.1:8000`；后端限 loopback 且使用每次启动生成的内部密钥。设置 host 可用于局域网；跨不可信网络应由部署方提供 TLS。OpenAI 客户端使用 `/v1` 和环境变量中的 API key。当前支持 `/v1/models`、`/v1/chat/completions`、`/v1/completions` 和 `/health`，含 SSE 流式、采样默认值、错误格式及 429。不是 OpenAI 全量 API 的实现。限制 n=1、单 prompt，以保证并发计数准确。
+## 审计、构建和恢复
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions \
-  -H "Authorization: Bearer $BUDIAN_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"budian","messages":[{"role":"user","content":"你好"}],"stream":true}'
-```
-
-图片输入仅接受 Base64 data URL 的 PNG/JPEG/WebP；默认关闭。必须先验证实际视觉权重及后端能力才能启用。MTP 默认关闭，也必须独立验收后启用。本地决策模型的安装、超时放行和硬件策略见 [0.2.0 适配说明](docs/gpu-and-local-decision.md)。
-
-## 缓存和隐私
-
-| 模式 | 请求日志 | 跨请求前缀缓存 |
-|---|---|---|
-| `logs_and_kv` | 写入受限权限的 requests.jsonl | 启用，需隔离/清理验收 |
-| `kv` | 不写入 | 启用，需隔离/清理验收 |
-| `zdr`（默认） | 不写入 | 禁用 |
-
-缓存为 GPU 优先，压力回收使用 vLLM 原生块管理；没有增加 CPU/磁盘 KV offload。TTL 默认 900 秒，最大 3600 秒，以**全局缓存周期**计时，并非每条会话滑动 TTL。到期后停止新接单，等待在途请求排空，调用后端 reset。空闲时约每 5 秒检查一次。长请求可能使实际清理晚于 TTL；不能声称最长一小时内物理擦除。
-
-保留模式可使用 `X-Budian-Session` 显式复用同一缓存命名空间；未提供时每次请求独立。网关生成 HMAC cache_salt，拒绝客户端直接传入 cache_salt。当前认证模型为单一 API key、单一信任主体；会话头不是多租户身份认证。不同租户必须分开部署或扩展身份映射并重新验证。
-
-模型若含线性注意力、递归/状态空间状态，prefix reset 不一定覆盖所有缓存。保留模式启动要求实际验证 `state_cache_coverage`，不能仅用 Transformer KV 推算显存。ZDR 禁止请求/访问日志、关闭前缀缓存及遥测、禁用 core dump；后端输出丢弃。进程仍需 RAM/GPU 中的临时请求状态。OS swap、外部代理日志、APM、GPU 内存物理清零不在本实现保证内。切换 ZDR 不会自动删除以前已明确开启的日志。
-
-## 测量与交付状态
-
-```bash
+# 有 conversion CPU 依赖时运行完整数值测试
 python -m unittest discover -s tests -v
-python -m budian.benchmark --cases /path/to/tokenizer-verified-cases.jsonl
-```
-
-性能语料每行 `{"messages":[...],"input_tokens":32768}`，计数必须使用实际 tokenizer 和 chat template。默认覆盖输入 32K/64K/96K/127K 与并发 4/8/16/32/64，最后一档为总上下文 128K 留出 1024 输出 token。需要逐档设置并验证服务容量。报告记录请求失败、HTTP TTFT、近似 TPOT、实际 usage 吞吐、预热结果、采样显存峰值；不保存提示词或输出文本。
-
-当前 CPU 验证和未完成项详见 [验证报告](docs/validation.md)。要继续完成模型特定路径，需要 FP8 基础仓库及 commit、LoRA 权重/训练配置、合并约定、目标 GPU 和隔离评测语料。**真实模块精度定案、转换产物、CUDA 内核、MTP 收益、128K 质量和 4–64 并发性能仍待实际验收。已执行真实 OpenJev-0.6B CPU 数值对照、decider-0.8b CPU smoke 和真实决策权重的超时中间件测试；这些结果不替代 GPU 和领域安全验收。**
-
-## 编译、构建与备份恢复
-
-交付包含 Python wheel、源码 tar.gz/zip、完整本地 Git bundle、SHA-256 清单、测试输出及构建记录。安装 wheel 使用 `python -m pip install budian_ai-0.2.0-py3-none-any.whl`；依赖需事先安装或允许 pip 下载。模型权重、CUDA/vLLM 和可选下载 SDK 不包含在安装包内。
-
-```bash
-# 从完整 Git 备份恢复源码与历史
-git clone budian-ai.bundle budian-ai
-cd budian-ai
-python -m pip install -e .
-# 使用本机已安装的 setuptools/pip 构建；运行测试、编译 Python 字节码、生成 wheel/sdist
 python tools/build.py
+# 可重跑的源码审计；报告包含原始扫描结果
+python -m pip install '.[audit,conversion]'
+python tools/audit.py --output docs/audit-local --upstream /path/to/pinned/vllm
+# 性能与配对质量采集，执行时需实际服务和自备语料
+budian-bench --cases /path/to/tokenizer-verified.jsonl
+budian-eval --cases /path/to/quality.jsonl --output quality-report.json
 ```
 
-此构建编译 Python 字节码并生成 Python 发行包，不包含 CUDA 原生内核编译。离线恢复 Git 源码不需要访问模型仓库。GPU 验收和正式环境依赖锁定完成后，才能制作对应硬件的 CUDA 运行镜像。
+见 [代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。

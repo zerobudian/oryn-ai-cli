@@ -1,4 +1,5 @@
 import fcntl
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from .hardware import detect
 from .model import inspect_model
 from .optimization import resolve, selected_devices
 from .decision_models import local_manifest
+from .protocol import resolve_protocol
 
 _children = {}
 
@@ -23,12 +25,20 @@ def command(config, report, execution=None):
            "--dtype", config.activation_dtype, "--max-model-len", str(config.max_model_len),
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(config.gpu_memory_utilization),
-           "--kv-cache-dtype", config.kv_cache_dtype, "--no-enable-log-requests"]
+           "--kv-cache-dtype", "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
+           "--no-enable-log-requests"]
+    if config.vision_enabled:
+        cmd += ["--mm-processor-cache-gb", "0"]
     cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
     if config.mtp_enabled:
         cmd += ["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens})]
     if config.safety_backend != "disabled":
         cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
+    protocol = resolve_protocol(config)
+    if protocol["enable_auto_tool_choice"]:
+        cmd += ["--enable-auto-tool-choice", "--tool-call-parser", protocol["tool_call_parser"]]
+    if protocol["reasoning_parser"]:
+        cmd += ["--reasoning-parser", protocol["reasoning_parser"]]
     for name, value in execution["options"].items():
         flags = {"chunked_prefill": "--enable-chunked-prefill", "enforce_eager": "--enforce-eager",
                  "max_num_batched_tokens": "--max-num-batched-tokens", "attention_backend": "--attention-backend", "moe_backend": "--moe-backend"}
@@ -57,6 +67,17 @@ def preflight(config):
         problems.append("tensor parallel size exceeds detected GPU count")
     if report["adapter_config"] or report["unmerged_adapter_tensors"]:
         problems.append("unmerged LoRA checkpoint: provide a separately validated merged checkpoint")
+    if (report.get("quantization_config") or {}).get("quant_method") == "budian_mx":
+        from .vllm_plugin import validate_groups
+        validate_groups(report["quantization_config"])
+        plugins = importlib.metadata.entry_points(group="vllm.general_plugins")
+        if not any(p.name == "budian_mx" for p in plugins):
+            problems.append("install Budian wheel to register the budian_mx vLLM plugin")
+        allowed = os.environ.get("VLLM_PLUGINS")
+        if allowed is not None and "budian_mx" not in allowed.split(","):
+            problems.append("VLLM_PLUGINS excludes the required budian_mx plugin")
+        if config.activation_dtype != "bfloat16":
+            problems.append("budian_mx kernels require bfloat16 activation; convert a high precision checkpoint for other paths")
     text_limit = report["text_config"].get("max_position_embeddings")
     if not isinstance(text_limit, int) or text_limit < config.max_model_len:
         problems.append("model configuration does not establish requested context length; no automatic RoPE override")
@@ -79,6 +100,7 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    expected["protocol"] = resolve_protocol(config)
     try:
         expected["local_safety"] = local_manifest(config)
         if config.safety_backend != "disabled" and expected["local_safety"]["sdk_version"] is None:
@@ -86,8 +108,9 @@ def preflight(config):
     except ValueError as e:
         expected["local_safety"] = {"backend": config.safety_backend, "unavailable": True}
         problems.append(str(e))
+    evidence_problems = []
     if evidence.get("environment") != expected:
-        problems.append("evidence environment/model/config mismatch or missing evidence")
+        evidence_problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
     if config.mtp_enabled:
         checks += ["mtp_weights_loaded", "mtp_quality", "mtp_decode_benchmark"]
@@ -104,15 +127,19 @@ def preflight(config):
         results = {}
     for check in checks:
         if results.get(check) != "passed":
-            problems.append(f"verification missing: {check}")
+            evidence_problems.append(f"verification missing: {check}")
     mapping = evidence.get("precision_map", {})
     if not isinstance(mapping, dict):
         mapping = {}
     if set(mapping) != set(report["tensors"]):
-        problems.append("precision_map must cover every actual tensor exactly")
+        evidence_problems.append("precision_map must cover every actual tensor exactly")
     elif any(not isinstance(v, dict) or not all(v.get(k) for k in ("storage", "compute", "kernel", "evidence")) for v in mapping.values()):
-        problems.append("precision_map entries require storage/compute/kernel/evidence")
-    return {"ready": not problems, "problems": problems, "expected_environment": expected,
+        evidence_problems.append("precision_map entries require storage/compute/kernel/evidence")
+    if config.verification_mode == "verified":
+        problems.extend(evidence_problems)
+    return {"ready": not problems, "problems": problems, "warnings": evidence_problems if config.verification_mode == "standard" else [],
+            "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
+            "expected_environment": expected,
             "command": command(config, report, execution), "hardware": hardware, "execution": execution}
 
 

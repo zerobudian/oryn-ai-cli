@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 
 from budian.config import Config
-from budian.gateway import create_app
+from budian.gateway import create_app, cache_pressure
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -22,7 +22,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         async def handler(request):
             self.seen.append(request)
             if request.url.path == "/reset_prefix_cache":
-                return httpx.Response(200, json={})
+                return httpx.Response(200, json={"success": True})
             return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
         self.app = create_app(self.config, "private", httpx.MockTransport(handler))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test",
@@ -46,7 +46,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post("/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json={})
         self.assertEqual(r.status_code, 401)
         self.assertEqual((await self.post(cache_salt="steal")).status_code, 400)
-        self.assertEqual((await self.post(n=2)).status_code, 400)
+        self.assertEqual((await self.post(n=5)).status_code, 400)
         self.assertEqual((await self.post(max_tokens=999999)).status_code, 400)
         self.assertEqual(self.seen, [])
 
@@ -78,7 +78,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         captured = []
         async def handler(request):
             captured.append(request)
-            return httpx.Response(200, json={})
+            return httpx.Response(200, json={"success": True})
         now = [0.0]
         app = create_app(self.config, "private", httpx.MockTransport(handler), clock=lambda: now[0])
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key"}) as client:
@@ -139,6 +139,80 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         p = Path(self.temp.name) / "requests.jsonl"
         self.assertIn("explicit log fixture", p.read_text())
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+
+    async def test_unhashable_roles_and_parts_return_400(self):
+        for message in ({"role": [], "content": "test"}, {"role": "user", "content": [{"type": {}}]}):
+            response = await self.client.post("/v1/chat/completions", json={"messages": [message]})
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.seen)
+
+    async def test_log_symlink_is_rejected_without_modifying_target(self):
+        self.config.retention = "logs_and_kv"
+        target = Path(self.temp.name) / "target"
+        target.write_text("unchanged")
+        (Path(self.temp.name) / "requests.jsonl").symlink_to(target)
+        response = await self.post()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(target.read_text(), "unchanged")
+
+    def test_engine_pressure_uses_pool_gauge_not_reserved_vram(self):
+        self.assertTrue(cache_pressure('vllm:kv_cache_usage_perc{engine="0"} 0.96\n', .95))
+        self.assertFalse(cache_pressure('vllm:kv_cache_usage_perc 0.5\nvllm:kv_cache_usage_perc NaN\n', .95))
+
+    async def test_cache_epoch_rotates_session_salt_after_reset(self):
+        self.config.retention = "kv"
+        now = [0]
+        captured = []
+        async def handler(request):
+            if request.url.path.endswith("completions"):
+                captured.append(json.loads(request.content)["cache_salt"])
+            return httpx.Response(200, json={"success": True})
+        app = create_app(self.config, "private", httpx.MockTransport(handler), clock=lambda: now[0])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key", "x-budian-session": "same"}) as client:
+            for moment in (0, 901):
+                now[0] = moment
+                await client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "test"}]})
+        self.assertNotEqual(*captured)
+
+    async def test_http_200_false_reset_is_not_success(self):
+        self.config.retention = "kv"
+        now = [0]
+        seen = []
+        async def handler(request):
+            seen.append(request.url.path)
+            return httpx.Response(200, json={"success": False})
+        app = create_app(self.config, "private", httpx.MockTransport(handler), clock=lambda: now[0])
+        now[0] = 901
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key"}) as client:
+            for _ in range(2):
+                self.assertEqual((await client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "test"}]})).status_code, 503)
+        self.assertEqual(seen, ["/reset_prefix_cache", "/reset_prefix_cache"])
+
+    async def test_zdr_vision_uses_unique_uuids_and_clears_encoder_states(self):
+        self.config.vision_enabled = True
+        seen = []
+        async def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json={})
+        app = create_app(self.config, "private", httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key"}) as client:
+            body = {"messages": [{"role": "user", "content": [{"type": "image_url", "uuid": "attacker", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]}
+            for _ in range(2):
+                self.assertEqual((await client.post("/v1/chat/completions", json=body)).status_code, 200)
+        ids = [json.loads(r.content)["messages"][0]["content"][0]["uuid"] for r in seen if r.url.path.endswith("completions")]
+        self.assertNotEqual(*ids)
+        self.assertNotIn("attacker", ids)
+        self.assertEqual([r.url.path for r in seen].count("/reset_encoder_cache"), 2)
+        self.assertEqual([r.url.path for r in seen].count("/reset_mm_cache"), 2)
+
+    async def test_completion_endpoint_rejects_unvalidated_messages(self):
+        r = await self.client.post("/v1/completions", json={"prompt": "test", "messages": {"malformed": True}})
+        self.assertEqual(r.status_code, 400)
+
+    async def test_nonstandard_nonfinite_json_is_rejected_before_transport(self):
+        response = await self.client.post("/v1/chat/completions", content=b'{"messages":[{"role":"user","content":"test"}],"temperature":NaN}')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.seen, [])
 
 
 if __name__ == "__main__":
