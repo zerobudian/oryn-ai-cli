@@ -1,6 +1,6 @@
 # Budian AI — AI CLI by vLLM
 
-0.3.1：在原有功能上新增 Ada SM89 / RTX Blackwell SM120 专项优化，其他架构策略保留。详见 [官方文档依据与实现](docs/rtx-architecture-optimization.md)。
+0.3.2：审查并修复 Ada SM89 / RTX Blackwell SM120 专项策略的输入量化标记和预处理权重缓存兼容性问题。其他架构策略保留。这里交付的是架构适配与未验证的调优策略，没有已证明的性能提升。见 [本轮审查](docs/review-0.3.2.md) 和 [官方文档依据与实现](docs/rtx-architecture-optimization.md)。
 
 0.3.0 基础功能：本地 vLLM 推理控制层、显式 FP8/LoRA/MX 转换工具和默认宽容的 OpenAI 协议适配。按本次要求交付**编码、CPU 测试与代码审计**；未做主模型或 GPU 性能验收，不以缺少实机阻塞软件交付。
 

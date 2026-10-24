@@ -1,0 +1,25 @@
+Intentional regression reproduction against pre-fix HEAD e1ebe2f; failures below are expected.
+test_linear_replacement_clears_stale_fusion_key (test_rtx_kernels.RtxKernelTests.test_linear_replacement_clears_stale_fusion_key) ... FAIL
+test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config (test_rtx_kernels.RtxKernelTests.test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config) ... ERROR
+
+======================================================================
+ERROR: test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config (test_rtx_kernels.RtxKernelTests.test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/budian-ai/tests/test_rtx_kernels.py", line 130, in test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config
+    self.assertFalse(result.supports_pre_processed_weights)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'Method' object has no attribute 'supports_pre_processed_weights'
+
+======================================================================
+FAIL: test_linear_replacement_clears_stale_fusion_key (test_rtx_kernels.RtxKernelTests.test_linear_replacement_clears_stale_fusion_key)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/budian-ai/tests/test_rtx_kernels.py", line 50, in test_linear_replacement_clears_stale_fusion_key
+    self.assertFalse(hasattr(layer, "_input_quant_key"))
+AssertionError: True is not false
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.003s
+
+FAILED (failures=1, errors=1)

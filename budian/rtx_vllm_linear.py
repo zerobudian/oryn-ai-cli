@@ -35,6 +35,12 @@ def choose_kernel(capability, config):
 
 @register_weight_loader_v2_supported_method
 class ModelOptRtxMxfp8LinearMethod(ModelOptLinearMethod):
+    @property
+    def supports_pre_processed_weights(self):
+        # Upstream cache fingerprints do not include our local kernel policy.
+        # A cached CUTLASS scale layout must never be interpreted as b12x/Marlin.
+        return False
+
     def create_weights(self, layer, *args, **kwargs):
         super().create_weights(layer, *args, **kwargs)
         cap = active_capability()
@@ -46,5 +52,10 @@ class ModelOptRtxMxfp8LinearMethod(ModelOptLinearMethod):
             # Weight parameters are allocated but not loaded/packed at this
             # stage. The chosen kernel performs its own upstream swizzle once.
             self.kernel = kernel
+            # The base method already exposed its original kernel's key.
+            # expose_input_quant_key only writes non-None keys, so switching
+            # from CUTLASS to b12x/Marlin must explicitly remove the old key.
+            if hasattr(layer, "_input_quant_key"):
+                delattr(layer, "_input_quant_key")
             expose_input_quant_key(layer, kernel)
         self.budian_architecture_selection = report

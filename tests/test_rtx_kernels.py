@@ -18,6 +18,49 @@ def load_function(filename, name, namespace):
 
 
 class RtxKernelTests(unittest.TestCase):
+    def linear_method(self, selected):
+        class Base:
+            def create_weights(self, layer):
+                self.kernel = "original-upstream"
+                layer._input_quant_key = "original-cutlass-key"
+
+        def expose(layer, kernel):
+            key = kernel.input_quant_key()
+            if key is not None:
+                layer._input_quant_key = key
+
+        namespace = {"ModelOptLinearMethod": Base,
+                     "register_weight_loader_v2_supported_method": lambda cls: cls,
+                     "active_capability": lambda: "12.0",
+                     "Mxfp8LinearLayerConfig": lambda **kwargs: kwargs,
+                     "choose_kernel": lambda cap, cfg: (selected, {"candidate": "test"}),
+                     "expose_input_quant_key": expose}
+        path = Path(__file__).resolve().parents[1] / "budian" / "rtx_vllm_linear.py"
+        node = next(n for n in ast.parse(path.read_text()).body
+                    if isinstance(n, ast.ClassDef) and n.name == "ModelOptRtxMxfp8LinearMethod")
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+        return namespace[node.name]()
+
+    def test_linear_replacement_clears_stale_fusion_key(self):
+        layer = types.SimpleNamespace(weight=types.SimpleNamespace(shape=(128, 256)))
+        kernel = types.SimpleNamespace(input_quant_key=lambda: None)
+        method = self.linear_method(kernel)
+        method.create_weights(layer)
+        self.assertIs(method.kernel, kernel)
+        self.assertFalse(hasattr(layer, "_input_quant_key"))
+        self.assertFalse(method.supports_pre_processed_weights)
+        kernel = types.SimpleNamespace(input_quant_key=lambda: "new-kernel-key")
+        self.linear_method(kernel).create_weights(layer)
+        self.assertEqual(layer._input_quant_key, "new-kernel-key")
+
+    def test_linear_failed_selection_and_bmm_keep_upstream_fusion_contract(self):
+        for bmm, selected in ((False, None), (True, object())):
+            layer = types.SimpleNamespace(weight=types.SimpleNamespace(shape=(128, 256)), is_bmm=bmm)
+            method = self.linear_method(selected)
+            method.create_weights(layer)
+            self.assertEqual(method.kernel, "original-upstream")
+            self.assertEqual(layer._input_quant_key, "original-cutlass-key")
+
     def linear(self, availability, disabled=()):
         def backend(name):
             class Kernel:
@@ -84,6 +127,7 @@ class RtxKernelTests(unittest.TestCase):
         self.assertEqual(moe.moe_backend, "auto")
         self.assertIsNone(reports[0][1])
         self.assertEqual(result.budian_architecture_selection["activation"], "BF16")
+        self.assertFalse(result.supports_pre_processed_weights)
 
     def test_moe_rejections_fall_back_but_manual_backend_and_live_lora_stay_original(self):
         select, moe, reports = self.moe({"marlin": True})

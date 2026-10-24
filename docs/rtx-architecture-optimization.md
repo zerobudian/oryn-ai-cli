@@ -1,4 +1,6 @@
-# 0.3.1：只新增 Ada SM89 / RTX Blackwell SM120 专项优化
+# Ada SM89 / RTX Blackwell SM120 架构适配与待验证调优
+
+0.3.2 审查修复见 [审查报告](review-0.3.2.md)。本页候选策略不是已证明的性能提升。专项路径暂不支持上游 IPC 预处理权重缓存：本地 kernel 选择没有进入其缓存指纹，不能保证打包布局相同，因此明确拒绝该组合。需要上游原有缓存行为时，使用 `BUDIAN_RTX_OPTIMIZATION=off` 关闭专项选择；不能将不同 backend 的缓存直接互换。
 
 ## 范围
 

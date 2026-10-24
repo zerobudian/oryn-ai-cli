@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "budian-ai"
-version = "0.3.1"
+version = "0.3.2"
 description = "Evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
 readme = "README.md"
 requires-python = ">=3.11"

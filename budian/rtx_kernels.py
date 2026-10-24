@@ -68,6 +68,9 @@ def make_mxfp4_method(moe):
                 # weights. Choose the already-validated BF16 variant before
                 # create_weights, leaving its ordinary upstream lifecycle intact.
                 method.mxfp4_backend, method.experts_cls = backend, cls
+                # Backend-specific packed weights are not interchangeable.
+                # The upstream IPC cache key omits this local policy.
+                method.supports_pre_processed_weights = False
                 method.budian_architecture_selection = {"capability": cap, "candidate": name,
                                                         "activation": "BF16", "fallback_attempts": attempts}
                 return method
