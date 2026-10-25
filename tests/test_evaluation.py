@@ -5,6 +5,21 @@ from budian.evaluation import evaluate_case, score_text
 
 
 class EvaluationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_server_usage_extensions_and_finish_reason_do_not_leak_text(self):
+        def handler(request):
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "123"}, "finish_reason": "private server text"}],
+                "usage": {"prompt_tokens": 32, "completion_tokens": 4,
+                          "prompt": "private input", "details": {"output": "private output"}}})
+        case = {"id": "fixture", "messages": [{"role": "user", "content": "private input"}],
+                "expectation": {"exact": "123"}}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            row = await evaluate_case(client, "http://test", "test-key", "budian", case, 16)
+        self.assertTrue(row["ok"])
+        self.assertEqual(row["usage"], {"prompt_tokens": 32, "completion_tokens": 4})
+        self.assertIsNone(row["finish_reason"])
+        self.assertNotIn("private", str(row))
+
     def test_explicit_scoring(self):
         self.assertEqual(score_text("答案 123", {"contains_all": ["123"], "contains_none": ["456"]}), 1)
         self.assertEqual(score_text(" 123\n", {"exact": "123"}), 1)

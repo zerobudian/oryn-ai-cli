@@ -57,3 +57,25 @@ class CliTests(unittest.TestCase):
             r = subprocess.run(cmd + ["gpu_memory_utilization", "invalid"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 2)
             self.assertNotIn("Traceback", r.stderr)
+
+    def test_changing_remote_identity_invalidates_download_and_old_pins(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "config.json"
+            c = Config()
+            c.repository.repo_id = "old/model"
+            c.repository.revision = "a" * 40
+            c.repository.path = "/old/downloaded/model"
+            c.repository.checksums = {"config.json": "b" * 64}
+            c.repository.modelscope_repo_id = "old/mirror"
+            c.repository.modelscope_revision = "release-old"
+            c.repository.modelscope_checksums = {"config.json": "c" * 64}
+            c.save(path)
+            with patch("sys.argv", ["oryn", "--config", str(path), "config", "set", "repository.repo_id", "new/model"]), patch("builtins.print"):
+                main()
+            repo = json.loads(path.read_text())["repository"]
+            self.assertEqual(repo["repo_id"], "new/model")
+            self.assertEqual(repo["path"], "")
+            self.assertEqual(repo["revision"], "")
+            self.assertEqual(repo["checksums"], {})
+            self.assertEqual(repo["modelscope_repo_id"], "")
+            self.assertEqual(repo["modelscope_checksums"], {})

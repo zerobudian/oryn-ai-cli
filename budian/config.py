@@ -76,7 +76,11 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
-        for obj, fields in ((self, ("host", "served_model_name", "api_key_env", "evidence_path", "state_dir", "retention", "kv_cache_dtype")),
+        if not isinstance(self.repository, Repository):
+            raise ValueError("repository must be a Repository object")
+        for obj, fields in ((self, ("host", "served_model_name", "api_key_env", "evidence_path", "state_dir", "retention", "kv_cache_dtype",
+                                   "safety_model_path", "safety_base_path", "api_compatibility", "verification_mode", "safety_timeout_action",
+                                   "performance_profile", "activation_dtype", "safety_backend", "moe_backend")),
                             (self.repository, ("provider", "download_dir"))):
             for name in fields:
                 if not isinstance(getattr(obj, name), str) or not getattr(obj, name):
@@ -170,6 +174,8 @@ class Config:
             raise ValueError("invalid operation timeout")
         if not self.api_key_env or not 1 <= self.mtp_draft_tokens <= 8:
             raise ValueError("invalid authentication or MTP settings")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.api_key_env):
+            raise ValueError("api_key_env must be a valid environment variable name")
         return self
 
     def save(self, path):

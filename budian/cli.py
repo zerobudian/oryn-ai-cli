@@ -208,7 +208,24 @@ def main():
                     value = json.loads(args.value)
                 except ValueError:
                     value = args.value
+                changed = getattr(obj, parts[-1]) != value
                 setattr(obj, parts[-1], value)
+                if obj is config.repository and changed:
+                    field = parts[-1]
+                    if field == "repo_id":
+                        # A newly selected remote model must not silently serve
+                        # the old downloaded directory or inherit its provenance.
+                        obj.revision = ""
+                        obj.checksums = {}
+                        obj.modelscope_repo_id = ""
+                        obj.modelscope_revision = ""
+                        obj.modelscope_checksums = {}
+                    elif field == "modelscope_repo_id":
+                        obj.modelscope_revision = ""
+                        obj.modelscope_checksums = {}
+                    if obj.provider != "local" and (field in {"repo_id", "revision", "modelscope_repo_id", "modelscope_revision",
+                                                             "checksums", "modelscope_checksums", "provider"}):
+                        obj.path = ""
                 config.validate()
                 config.save(args.config)
             output(asdict(config))

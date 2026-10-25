@@ -55,12 +55,19 @@ async def evaluate_case(client, url, key, model, case, output_tokens):
         answer = body["choices"][0]["message"]["content"]
         score = score_text(answer, case["expectation"])
         usage = body["usage"]
+        if not isinstance(usage, dict):
+            raise ValueError("invalid token usage")
         if "input_tokens" in case and usage["prompt_tokens"] != case["input_tokens"]:
             raise ValueError("actual templated input tokens differ from corpus")
         if any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("prompt_tokens", "completion_tokens")):
             raise ValueError("invalid token usage")
+        # Server extensions can contain arbitrary strings. Keep only the numeric
+        # usage counters and known finish reasons in this content-free report.
+        usage = {k: usage[k] for k in ("prompt_tokens", "completion_tokens")}
+        reason = body["choices"][0].get("finish_reason")
         row.update(ok=True, score=score, output_sha256=text_hash(answer), usage=usage,
-                   finish_reason=body["choices"][0].get("finish_reason"))
+                   finish_reason=reason if isinstance(reason, str) and reason in {
+                       "stop", "length", "tool_calls", "function_call", "content_filter"} else None)
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
         row.update(ok=False, error_type=type(exc).__name__)
     return {**row, "elapsed_s": time.perf_counter() - started}
@@ -70,8 +77,11 @@ async def run(args):
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     seen = set()
     for case in cases:
-        if not isinstance(case.get("id"), str) or case["id"] in seen or not isinstance(case.get("messages"), list):
+        if (not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]
+                or case["id"] in seen or not isinstance(case.get("messages"), list) or not case["messages"]):
             raise ValueError("unique string case ids and messages required")
+        if "input_tokens" in case and (type(case["input_tokens"]) is not int or case["input_tokens"] < 1):
+            raise ValueError("input_tokens must be a positive integer")
         score_text("", case.get("expectation"))  # validate before sending any content
         seen.add(case["id"])
     if not cases or not 1 <= args.output_tokens <= 131072:

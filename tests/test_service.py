@@ -1,8 +1,11 @@
 """Real process/socket test with a clearly synthetic vLLM stand-in; never GPU validation."""
 import os
+import json
 from pathlib import Path
 import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -49,6 +52,12 @@ def free_port():
 
 class ProcessTests(unittest.TestCase):
     def test_service_lifecycle_stream_cancel_and_zdr(self):
+        self.check_lifecycle(foreground=False)
+
+    def test_foreground_serve_is_visible_and_stoppable(self):
+        self.check_lifecycle(foreground=True)
+
+    def check_lifecycle(self, foreground):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             for suffix in ("vllm", "vllm/entrypoints", "vllm/entrypoints/openai"):
@@ -66,11 +75,27 @@ class ProcessTests(unittest.TestCase):
             env = {"PYTHONPATH": str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
                    "BUDIAN_API_KEY": "process-test-key"}
             pid = None
+            foreground_process = None
             try:
                 # CPU fixture only: production preflight remains strict and is tested separately.
-                with patch.dict(os.environ, env), patch("budian.runtime.preflight", return_value={"ready": True}):
-                    launched = start(c, path)
-                    pid = launched["pid"]
+                if foreground:
+                    script = ("from unittest.mock import patch; from budian.cli import main; "
+                              "fake={'ready':True,'verification_status':'unverified','warnings':[]}; "
+                              "ctx=patch('budian.cli.preflight',return_value=fake); ctx.start(); main()")
+                    foreground_process = subprocess.Popen(
+                        [sys.executable, "-c", script, "--config", str(path), "serve", str(root)],
+                        env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    pid = foreground_process.pid
+                    deadline = time.monotonic() + 5
+                    while not status(c)["running"] and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    launched = status(c)
+                    self.assertEqual(launched.get("pid"), pid)
+                else:
+                    with patch.dict(os.environ, env), patch("budian.runtime.preflight", return_value={"ready": True}):
+                        launched = start(c, path)
+                        pid = launched["pid"]
                 self.assertTrue(launched["running"])
                 base = f"http://127.0.0.1:{c.port}"
                 with httpx.Client(base_url=base, trust_env=False, timeout=5,
@@ -87,6 +112,12 @@ class ProcessTests(unittest.TestCase):
                         self.fail(f"synthetic service failed to become ready: {status(c)}")
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}
                     self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
+                    if foreground:
+                        duplicate = subprocess.run([sys.executable, "-m", "budian.worker", str(path)],
+                                                   env={**os.environ, **env}, capture_output=True, timeout=5)
+                        self.assertNotEqual(duplicate.returncode, 0)
+                        self.assertEqual(status(c)["pid"], pid)
+                        self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
                     self.assertEqual(client.get("/v1/models", headers={"Authorization": "Bearer bad"}).status_code, 401)
                     with client.stream("POST", "/v1/chat/completions", json={"messages": [{"role":"user","content":"hold"}], "stream":True}) as response:
                         self.assertEqual(response.status_code, 200)
@@ -108,6 +139,8 @@ class ProcessTests(unittest.TestCase):
                 while status(c)["running"] and time.monotonic() < deadline:
                     time.sleep(0.1)
                 self.assertFalse(status(c)["running"])
+                if foreground_process:
+                    self.assertEqual(foreground_process.wait(timeout=5), 0)
             finally:
                 if pid and status(c)["running"]:
                     os.killpg(pid, signal.SIGKILL)
@@ -115,3 +148,38 @@ class ProcessTests(unittest.TestCase):
                         os.waitpid(pid, 0)
                     except ChildProcessError:
                         pass
+                if foreground_process:
+                    if foreground_process.poll() is None:
+                        foreground_process.kill()
+                    foreground_process.wait(timeout=5)
+
+    def test_corrupt_state_cannot_override_process_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Config(state_dir=d)
+            state = Path(d)
+            for record in ([], {"pid": "self", "start_ticks": "1"}, {"pid": -1, "start_ticks": "1"}):
+                (state / "service.json").write_text(json.dumps(record))
+                (state / "health.json").write_text('[]')
+                self.assertFalse(status(c)["running"])
+                self.assertFalse(stop(c)["stop_requested"])
+
+    def test_backend_load_failure_and_timeout_exit_nonzero(self):
+        for body, expected in (("raise SystemExit(0)", "backend_failed"),
+                               ("import time; time.sleep(60)", "load_timeout")):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                for suffix in ("vllm", "vllm/entrypoints", "vllm/entrypoints/openai"):
+                    folder = root / suffix
+                    folder.mkdir(exist_ok=True)
+                    (folder / "__init__.py").write_text("")
+                (root / "vllm/entrypoints/openai/api_server.py").write_text(body)
+                c = Config(state_dir=str(root / "state"), load_timeout_seconds=2, shutdown_timeout_seconds=1)
+                path = root / "config.json"
+                c.save(path)
+                env = {**os.environ, "BUDIAN_API_KEY": "fixture-key",
+                       "PYTHONPATH": str(root) + os.pathsep + str(Path(__file__).resolve().parents[1])}
+                result = subprocess.run([sys.executable, "-m", "budian.worker", str(path)],
+                                        env=env, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(status(c)["running"])
+                self.assertEqual(status(c)["phase"], expected)

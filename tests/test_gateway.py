@@ -214,6 +214,16 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.seen, [])
 
+    async def test_deep_json_and_overflowing_numbers_return_400_without_backend_work(self):
+        for route in ("/v1/chat/completions", "/v1/responses"):
+            for depth in (600, 2000):
+                raw = b'{"messages":[{"role":"user","content":"test"}],"input":"test","metadata":' + b'[' * depth + b'0' + b']' * depth + b'}'
+                response = await self.client.post(route, content=raw)
+                self.assertEqual(response.status_code, 400)
+            raw = b'{"messages":[{"role":"user","content":"test"}],"input":"test","seed":1e9999}'
+            self.assertEqual((await self.client.post(route, content=raw)).status_code, 400)
+        self.assertEqual(self.seen, [])
+
 
 if __name__ == "__main__":
     unittest.main()

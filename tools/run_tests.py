@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 import unittest
 
 
@@ -10,6 +11,8 @@ def main():
     parser.add_argument("--start-directory", default="tests")
     parser.add_argument("--summary", required=True)
     args = parser.parse_args()
+    # Test the checkout, even when an older distribution is installed.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     suite = unittest.defaultTestLoader.discover(args.start_directory)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     summary = {"run": result.testsRun, "failures": len(result.failures), "errors": len(result.errors),

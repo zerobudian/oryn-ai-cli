@@ -42,6 +42,11 @@ jobs:
         run: |
           python -m pip wheel . --no-deps --no-build-isolation --wheel-dir dist
           python -c "import setuptools.build_meta as b; b.build_sdist('dist')"
+      - name: Print audit results
+        if: always()
+        run: |
+          test ! -f audit-results/summary.json || cat audit-results/summary.json
+          test ! -f audit-results/tests.txt || tail -100 audit-results/tests.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

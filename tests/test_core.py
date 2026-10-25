@@ -59,6 +59,12 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(load(p).repository.path, "")
             self.assertTrue(load(p).repository.download_dir.startswith(d))
 
+    def test_invalid_backend_and_path_types_are_rejected_at_validation(self):
+        for name, value in (("moe_backend", None), ("safety_model_path", []), ("safety_base_path", 1),
+                            ("api_key_env", "BAD=NAME"), ("performance_profile", [])):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                Config(**{name: value}).validate()
+
     def test_repo_urls_are_not_arbitrary_downloads(self):
         self.assertEqual(repo_id("https://huggingface.co/org/model", "huggingface"), "org/model")
         for value in ("待配置", "https://evil.example/org/model", "../model", "org/model/tree/main"):
