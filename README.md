@@ -140,7 +140,7 @@ oryn-bench --cases /path/to/tokenizer-verified.jsonl
 oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 ```
 
-见 [代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。
+见 [全面审计与需求覆盖](docs/review-2026-10-25.md)、[代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。
 
 ## 许可证
 
@@ -148,7 +148,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.5；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.6；详细记录也可查看仓库提交历史。
+
+0.3.6：全面代码审计，修复打包权重误转换、服务生命周期、模型配置切换、畸形请求/响应和报告留存问题，补齐转换安装依赖及严格 CPU CI。实际覆盖与尚缺能力见 [本轮报告](docs/review-2026-10-25.md)。
 
 0.3.5：下载前检测 HF／MC 连通性，默认优先 HF、网络不可用时尝试已配置的 MC 镜像；成功后保存下载路径和 HF 固定 commit。主模型仓库和权重路径的默认值改为空字符串，训练完成、真实地址确定后再填写。
 

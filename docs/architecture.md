@@ -25,11 +25,11 @@ CLI / JSON 配置
 5. 先对比实际“基座 + adapter”参考输出与合并输出，确保 MTP、FFN 和 attention 的更新没有遗漏；再对合并产物做校准与分组 MX 量化。不要先量化后简单叠加未重新缩放的 LoRA。
 6. 每个量化张量必须明确权重格式、scale 格式、块大小/轴、packing、激活 dtype、累加 dtype、运行 kernel。分别记录普通 GEMM 和 MoE fused kernel，确认没有静默 fallback 或热路径反量化导致性能倒退。
 
-目前只提供检查和门禁，没有在未见权重的情况下实现步骤 3–6。
+现已提供显式 FP8/MX 反量化、LoRA/rsLoRA/DoRA 与 modules_to_save 合并及 MX 编码工具，见 [转换说明](conversion.md)。这些是经过 CPU 数值测试的通用实现；真实模型的 scale/布局配方、合并前后输出对照、质量与 GPU kernel 仍未验证，不会自动推断未知权重语义。
 
 ## 精度映射
 
-最终 `evidence.precision_map` 必须以**实际张量名**覆盖整个 inventory，不能仅填写模块族或通配符。FP8/MX scale 张量、MTP、共享权重、embedding/head 也不能遗漏。精度映射是外部验证记录，当前程序检查覆盖与字段，不会自动执行量化配方。
+最终 `evidence.precision_map` 必须以**实际张量名**覆盖整个 inventory，不能仅填写模块族或通配符。FP8/MX scale 张量、MTP、共享权重、embedding/head 也不能遗漏。精度映射是外部验证记录，预检只检查覆盖与字段；显式量化配方由独立的 `convert` 命令执行，不由服务预检自动生成或运行。
 
 | 模块候选 | 初始评估方向 | 必须确认 |
 |---|---|---|
