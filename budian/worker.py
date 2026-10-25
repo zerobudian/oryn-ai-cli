@@ -51,8 +51,7 @@ async def _run(config, path):
     env.update(runtime_environment(config, execution))
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
         state.write_text(json.dumps({"phase": phase}))
@@ -60,6 +59,8 @@ async def _run(config, path):
     stopping = False
     loop = asyncio.get_running_loop()
     def signal_backend(sig):
+        if backend is None:
+            return
         try:
             os.killpg(backend.pid, sig)
         except ProcessLookupError:
@@ -72,7 +73,10 @@ async def _run(config, path):
         signal_backend(signal.SIGTERM)
     loop.add_signal_handler(signal.SIGTERM, terminate)
     loop.add_signal_handler(signal.SIGINT, terminate)
+    loop.add_signal_handler(signal.SIGHUP, terminate)
     try:
+        backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         health("loading")
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             deadline = time.monotonic() + config.load_timeout_seconds
@@ -114,7 +118,7 @@ async def _run(config, path):
             await asyncio.gather(watcher, return_exceptions=True)
     finally:
         signal_backend(signal.SIGTERM)
-        if backend.poll() is None:
+        if backend is not None and backend.poll() is None:
             try:
                 await asyncio.to_thread(backend.wait, timeout=config.shutdown_timeout_seconds)
             except subprocess.TimeoutExpired:
