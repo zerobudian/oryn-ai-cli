@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from budian.speculation import source_support
 
 
 def source_contract(root):
@@ -36,6 +38,7 @@ def source_contract(root):
     results.append({"symbol": "cudagraph capture size CLI", "matched": '"--cudagraph-capture-sizes"' in args})
     linear = (root / "vllm/model_executor/layers/linear.py").read_text()
     results.append({"symbol": "linear loader-v2 registration", "matched": "def register_weight_loader_v2_supported_method" in linear})
+    results.append({"symbol": "generic MTP adaptive verification flag and online estimator", "matched": source_support(root / "vllm")})
     return results
 
 
@@ -65,6 +68,11 @@ def main():
     contracts = source_contract(Path(args.upstream)) if args.upstream else []
     if contracts:
         checks["source_contract"] = all(r["matched"] for r in contracts)
+        result = subprocess.run([args.test_python, str(root / "tools/validate_adaptive_cpu.py"),
+                                 "--upstream", args.upstream, "--output", str(output / "adaptive-cpu.json")],
+                                cwd=root, capture_output=True, text=True, timeout=120)
+        (output / "adaptive-cpu.txt").write_text(result.stdout + result.stderr)
+        checks["upstream_adaptive_cpu_math"] = result.returncode == 0
     versions = {p: importlib.metadata.version(p) for p in ("ruff", "bandit")}
     report = {"schema": 2, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
               "test_summary": json.loads((output / "tests-summary.json").read_text()) if (output / "tests-summary.json").exists() else None,

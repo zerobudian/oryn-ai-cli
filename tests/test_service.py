@@ -18,13 +18,20 @@ from budian.runtime import start, status, stop
 
 
 FAKE_BACKEND = '''
-import argparse, asyncio, os
+import argparse, asyncio, os, json, sys
+from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 import uvicorn
 p=argparse.ArgumentParser()
 p.add_argument('--port',type=int)
 a,_=p.parse_known_args()
+if os.environ.get('ORYN_MTP_TEST_REPORT'):
+ def flag(name): return sys.argv[sys.argv.index(name)+1]
+ Path(os.environ['ORYN_MTP_TEST_REPORT']).write_text(json.dumps({
+  'spec':json.loads(flag('--speculative-config')), 'compilation':json.loads(flag('--compilation-config')),
+  'runner':os.environ.get('VLLM_USE_V2_MODEL_RUNNER'),
+  'profile':os.environ.get('VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN')}))
 app=FastAPI()
 @app.get('/health')
 async def health(): return {'synthetic':True}
@@ -57,7 +64,10 @@ class ProcessTests(unittest.TestCase):
     def test_foreground_serve_is_visible_and_stoppable(self):
         self.check_lifecycle(foreground=True)
 
-    def check_lifecycle(self, foreground):
+    def test_mtp_native_configuration_reaches_backend_process(self):
+        self.check_lifecycle(foreground=False, mtp=True)
+
+    def check_lifecycle(self, foreground, mtp=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             for suffix in ("vllm", "vllm/entrypoints", "vllm/entrypoints/openai"):
@@ -66,6 +76,7 @@ class ProcessTests(unittest.TestCase):
                 (folder / "__init__.py").write_text("")
             (root / "vllm/entrypoints/openai/api_server.py").write_text(FAKE_BACKEND)
             c = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / "state"),
+                       mtp_enabled=mtp, mtp_draft_tokens=4 if mtp else 1,
                        max_num_seqs=1, load_timeout_seconds=15, shutdown_timeout_seconds=3)
             while c.port == c.backend_port:
                 c.backend_port = free_port()
@@ -74,6 +85,8 @@ class ProcessTests(unittest.TestCase):
             c = load(path)
             env = {"PYTHONPATH": str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
                    "BUDIAN_API_KEY": "process-test-key"}
+            if mtp:
+                env["ORYN_MTP_TEST_REPORT"] = str(root / "backend-plan.json")
             pid = None
             foreground_process = None
             try:
@@ -110,6 +123,13 @@ class ProcessTests(unittest.TestCase):
                         time.sleep(0.1)
                     else:
                         self.fail(f"synthetic service failed to become ready: {status(c)}")
+                    if mtp:
+                        observed = json.loads((root / "backend-plan.json").read_text())
+                        self.assertEqual(observed["spec"], {"method": "mtp", "num_speculative_tokens": 4, "enable_adaptive_verification": True})
+                        self.assertEqual(observed["compilation"], {"cudagraph_mode": "FULL_AND_PIECEWISE"})
+                        self.assertEqual(observed["runner"], "1")
+                        self.assertEqual(observed["profile"], "8192")
+                        self.assertEqual(status(c)["mtp_plan"]["mode"], "adaptive")
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}
                     self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
                     if foreground:

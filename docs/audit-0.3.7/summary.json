@@ -1,0 +1,118 @@
+{
+  "schema": 2,
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "tools": {
+    "ruff": "0.17.2",
+    "bandit": "1.9.4"
+  },
+  "checks": {
+    "bytecode_compile": true,
+    "ruff": true,
+    "bandit_executed": true,
+    "bandit_high_findings": 0,
+    "tests": true,
+    "source_contract": true,
+    "upstream_adaptive_cpu_math": true
+  },
+  "source_contract": [
+    {
+      "symbol": "ModelOptMxFp8Config",
+      "expected": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "actual": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptMxFp8FusedMoE",
+      "expected": [
+        "quant_config",
+        "moe_config"
+      ],
+      "actual": [
+        "quant_config",
+        "moe_config"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "build_linear_method",
+      "expected": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "actual": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptLinearMethod",
+      "expected": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "actual": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "Mxfp4MoEMethod",
+      "expected": [
+        "moe",
+        "activation_key"
+      ],
+      "actual": [
+        "moe",
+        "activation_key"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "prefix reset response success boolean",
+      "matched": true
+    },
+    {
+      "symbol": "MXFP4 selection attributes before weight allocation",
+      "matched": true
+    },
+    {
+      "symbol": "cudagraph capture size CLI",
+      "matched": true
+    },
+    {
+      "symbol": "linear loader-v2 registration",
+      "matched": true
+    },
+    {
+      "symbol": "generic MTP adaptive verification flag and online estimator",
+      "matched": true
+    }
+  ],
+  "test_summary": {
+    "run": 122,
+    "failures": 0,
+    "errors": 0,
+    "skipped": [],
+    "expected_failures": 0,
+    "unexpected_successes": 0,
+    "successful": true
+  },
+  "upstream_contract_status": "checked",
+  "security_review": "Read audit.md alongside raw bandit.json; scanner findings require manual disposition",
+  "gpu_execution": "not_performed",
+  "model_quality": "not_evaluated"
+}

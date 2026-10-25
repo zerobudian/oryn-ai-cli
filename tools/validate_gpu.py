@@ -12,6 +12,7 @@ from budian.hardware import detect
 from budian.model import inspect_model
 from budian.optimization import resolve
 from budian.rtx_policy import runtime_environment
+from budian.speculation import plan as speculation_plan
 
 
 def audit_model(model):
@@ -59,7 +60,9 @@ def engine_kwargs(config, plan):
     if config.vision_enabled:
         kwargs["mm_processor_cache_gb"] = 0
     if config.mtp_enabled:
-        kwargs["speculative_config"] = {"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens}
+        mtp = speculation_plan(config)
+        kwargs["speculative_config"] = mtp["speculative_config"]
+        kwargs.update(mtp["engine_options"])
     return kwargs
 
 
@@ -103,7 +106,7 @@ def main():
         p.error("--cases must name an existing local JSONL file")
     hardware = detect()
     plan = resolve(config, hardware)
-    report = {"hardware": hardware, "execution": plan, "status": "blocked", "real_forward": False}
+    report = {"hardware": hardware, "execution": plan, "mtp_plan": speculation_plan(config), "status": "blocked", "real_forward": False}
     target = Path(a.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     if not hardware["gpus"] or not hardware["packages"].get("vllm") or not (hardware.get("cuda_runtime") or {}).get("available") or plan["problems"]:
@@ -113,6 +116,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.environ.update(VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1", VLLM_LOGGING_LEVEL="ERROR")
     os.environ.update(runtime_environment(config, plan))
+    os.environ.update(speculation_plan(config)["environment"])
     try:
         inventory = inspect_model(config.repository.path, full_hash=True)
         if inventory["adapter_config"] or inventory["unmerged_adapter_tensors"]:
