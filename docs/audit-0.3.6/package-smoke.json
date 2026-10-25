@@ -1,0 +1,89 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "check": "installed CLI init exits successfully",
+      "passed": true
+    },
+    {
+      "check": "main model sources remain empty",
+      "passed": true
+    },
+    {
+      "check": "HF preferred auto provider",
+      "passed": true
+    },
+    {
+      "check": "empty model download gives structured exit 2",
+      "passed": true
+    },
+    {
+      "check": "no traceback for configuration error",
+      "passed": true
+    },
+    {
+      "check": "status reports stopped without a backend",
+      "passed": true
+    },
+    {
+      "check": "invalid configuration rejected atomically",
+      "passed": true
+    },
+    {
+      "check": "legacy CLI reads same configuration",
+      "passed": true
+    },
+    {
+      "check": "wheel namespace version and single plugin",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original LICENSE",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original NOTICE",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original THIRD_PARTY_NOTICES.md",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/vLLM-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/OpenJev-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/decider-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "sdist contains README and strict audit tooling",
+      "passed": true
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "oryn_ai_cli-0.3.6-py3-none-any.whl",
+      "bytes": 98137,
+      "sha256": "0439835d54ad402cf1c06ce48c8ff089f095d99d345012ae5668c19d340fb868"
+    },
+    {
+      "file": "oryn_ai_cli-0.3.6.tar.gz",
+      "bytes": 243041,
+      "sha256": "16e7e93b1da178a2942e49ebcf583b7530427995076aa443257e56241e8d5f59"
+    }
+  ],
+  "python": "/workspace/oryn-clean-audit-036/bin/python",
+  "package": {
+    "version": "0.3.6",
+    "module_version": "0.3.6",
+    "module_file": "/workspace/oryn-clean-audit-036/lib/python3.12/site-packages/budian/__init__.py",
+    "plugin_count": 1
+  },
+  "scope": "installed wheel CLI/config/error handling, licenses and sdist membership; no GPU or main model execution"
+}
