@@ -12,6 +12,8 @@
 
 原始证据见 [audit-0.3.7](audit-0.3.7/summary.json)、[测试统计](audit-0.3.7/tests-summary.json)和[CPU 数学检查](audit-0.3.7/adaptive-cpu.json)。GitHub CI 对提交重新执行同一套门禁。
 
+wheel/sdist 构建完成，19 项仓库外安装检查通过，含原许可证字节核对、CLI 新默认和手动关闭；见 [安装检查](audit-0.3.7/package-smoke.json)和[安装包及 SHA256](../delivery/0.3.7/README.md)。固定 vLLM 8410 个原始文件校验未变，见 [完整性记录](audit-0.3.7/vllm-integrity.json)。
+
 ## 人工审查
 
 | 边界 | 结论 |

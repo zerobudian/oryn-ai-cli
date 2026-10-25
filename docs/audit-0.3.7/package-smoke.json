@@ -1,0 +1,101 @@
+{
+  "status": "passed",
+  "checks": [
+    {
+      "check": "installed CLI init exits successfully",
+      "passed": true
+    },
+    {
+      "check": "main model sources remain empty",
+      "passed": true
+    },
+    {
+      "check": "HF preferred auto provider",
+      "passed": true
+    },
+    {
+      "check": "empty model download gives structured exit 2",
+      "passed": true
+    },
+    {
+      "check": "no traceback for configuration error",
+      "passed": true
+    },
+    {
+      "check": "status reports stopped without a backend",
+      "passed": true
+    },
+    {
+      "check": "invalid configuration rejected atomically",
+      "passed": true
+    },
+    {
+      "check": "legacy CLI reads same configuration",
+      "passed": true
+    },
+    {
+      "check": "wheel namespace version and single plugin",
+      "passed": true
+    },
+    {
+      "check": "MTP can be configured without GPU",
+      "passed": true
+    },
+    {
+      "check": "installed CLI defaults enabled MTP to adaptive",
+      "passed": true
+    },
+    {
+      "check": "installed CLI allows legacy fixed path",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original LICENSE",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original NOTICE",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original THIRD_PARTY_NOTICES.md",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/vLLM-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/OpenJev-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "wheel retains original licenses/decider-Apache-2.0.txt",
+      "passed": true
+    },
+    {
+      "check": "sdist contains README and strict audit tooling",
+      "passed": true
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "oryn_ai_cli-0.3.7-py3-none-any.whl",
+      "bytes": 100112,
+      "sha256": "f72dc2cac418a717d393dba7a2157f44924b61ff2cdbba6e70883630439458af"
+    },
+    {
+      "file": "oryn_ai_cli-0.3.7.tar.gz",
+      "bytes": 259090,
+      "sha256": "0f9d8e507b94a89e8dc694e3301ee6cb3b687ba3f3c1655719501771cd9bddab"
+    }
+  ],
+  "python": "/workspace/oryn-clean-audit-036/bin/python",
+  "package": {
+    "version": "0.3.7",
+    "module_version": "0.3.7",
+    "module_file": "/workspace/oryn-clean-audit-036/lib/python3.12/site-packages/budian/__init__.py",
+    "plugin_count": 1
+  },
+  "scope": "installed wheel CLI/config/error handling, licenses and sdist membership; no GPU or main model execution"
+}
