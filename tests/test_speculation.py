@@ -4,11 +4,12 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch, AsyncMock
+from types import SimpleNamespace
 
 from budian.cli import main
 from budian.config import Config, load
 from budian.runtime import command, preflight
-from budian.speculation import plan, source_support
+from budian.speculation import plan, source_support, installed_support
 from tools.validate_gpu import engine_kwargs
 from test_core import fixture
 
@@ -103,4 +104,17 @@ class SpeculationTests(unittest.TestCase):
             (root / "config").mkdir()
             (root / "config/speculative.py").write_text('class SpeculativeConfig:\n    enable_adaptive_verification: bool = False\n')
             self.assertFalse(source_support(root))
+
+    def test_editable_source_install_is_detected_without_importing_cuda(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "config").mkdir()
+            folder = root / "v1/worker/gpu/spec_decode"
+            folder.mkdir(parents=True)
+            (root / "config/speculative.py").write_text('class SpeculativeConfig:\n    enable_adaptive_verification: bool = False\n')
+            (folder / "adaptive_verification.py").write_text('')
+            (folder / "speculator.py").write_text('OnlineAcceptanceEstimator\nself.use_acceptance_estimator = self.enable_adaptive_verification\n')
+            distribution = SimpleNamespace(locate_file=lambda name: root / "metadata_only" / name)
+            with patch("budian.speculation.importlib.metadata.distribution", return_value=distribution), patch("budian.speculation.importlib.util.find_spec", return_value=SimpleNamespace(origin=str(root / "__init__.py"))):
+                self.assertTrue(installed_support())
 

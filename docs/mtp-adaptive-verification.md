@@ -26,7 +26,7 @@ oryn config set mtp_profile_context_len 16384
 
 ## 兼容与错误边界
 
-预检在不导入 CUDA 的情况下检查已装 vLLM 源码是否包含通用 MTP 所需 AV 标志、在线接受率估计器接线及管理器；只有旧 DSpark 标志不足以通过。该检查不是完整运行兼容性保证。
+预检兼容 wheel 和 editable 源码安装，在不导入 CUDA 的情况下检查已装 vLLM 源码是否包含通用 MTP 所需 AV 标志、在线接受率估计器接线及管理器；只有旧 DSpark 标志不足以通过。该检查不是完整运行兼容性保证。
 
 - AV 需要 Model Runner V2 和完整的变长 decode CUDA Graph/注意力后端支持。明确的 `VLLM_USE_V2_MODEL_RUNNER=0` 或 `enforce_eager=true` 会给出错误及关闭 AV 的办法；不覆盖用户的明确禁用，不静默改成固定验证。
 - 上游仍负责实际 backend、shape、MTP 架构、dtype 与显存检查；不满足时启动失败。不能由 SM89/SM120 的型号推断 AV 一定可用；本轮未修改这些显卡或其他架构的 kernel 策略。

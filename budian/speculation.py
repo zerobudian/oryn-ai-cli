@@ -1,6 +1,7 @@
 """Native vLLM MTP/AV configuration, without replacing its verifier or kernels."""
 import ast
 import importlib.metadata
+import importlib.util
 import os
 from pathlib import Path
 
@@ -48,6 +49,16 @@ def source_support(root):
 
 def installed_support():
     try:
-        return source_support(importlib.metadata.distribution("vllm").locate_file("vllm"))
+        distribution = importlib.metadata.distribution("vllm")
     except importlib.metadata.PackageNotFoundError:
+        return False
+    if source_support(distribution.locate_file("vllm")):
+        return True
+    # PEP 660 editable installs may keep metadata in site-packages while the
+    # actual package lives in a source checkout. Finding a top-level spec does
+    # not execute vLLM's __init__ or import its CUDA dependencies.
+    try:
+        spec = importlib.util.find_spec("vllm")
+        return bool(spec and spec.origin and source_support(Path(spec.origin).parent))
+    except (ValueError, ImportError, OSError):
         return False
