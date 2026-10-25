@@ -126,6 +126,8 @@ OpenJev-0.6B / decider-0.8b 是可关闭的本地进程内决策模块，不调�
 
 Ada、Blackwell SM100/SM120 和 portable 配置族分别保留；调度值是可调候选，不宣称未经实测的收益。FP8 KV 与权重 MXFP8 独立配置，显式 BF16 KV 使用 bfloat16。视觉/MTP 可配置启用，仍需实际权重支持。
 
+MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-verification` 保留固定路径。配置、兼容限制与 CPU 验测见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)。MTP 本身仍需真实权重支持并显式启用。
+
 ## 审计、构建和恢复
 
 ```bash
@@ -148,7 +150,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.6；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.7；详细记录也可查看仓库提交历史。
+
+0.3.7：开启 MTP 时默认使用原生自适应验证，提供固定验证关闭选项、V2/完整 CUDA Graph 配置、成本采样上下文、状态与证据绑定。见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)；CPU 检查不等于 GPU/模型验收。
 
 0.3.6：全面代码审计，修复打包权重误转换、服务生命周期、模型配置切换、畸形请求/响应和报告留存问题，补齐转换安装依赖及严格 CPU CI。实际覆盖与尚缺能力见 [本轮报告](docs/review-2026-10-25.md)。
 

@@ -60,5 +60,7 @@
   "safety_base_path": "models/decision/qwen3-0.6b",
   "safety_device": "cpu",
   "safety_max_state_tokens": 2048,
-  "safety_deny_threshold": 0.8
+  "safety_deny_threshold": 0.8,
+  "mtp_adaptive_verification": true,
+  "mtp_profile_context_len": null
 }

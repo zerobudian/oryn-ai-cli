@@ -17,6 +17,7 @@ from .runtime import preflight, start, status, stop
 from .optimization import resolve, tuning_grid
 from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
+from .speculation import plan as speculation_plan, installed_support
 
 
 def serve(args):
@@ -36,7 +37,7 @@ def serve(args):
         value = getattr(args, argument)
         if value is not None:
             setattr(config, field, value)
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -124,6 +125,7 @@ def main():
     sub.add_parser("download")
     sub.add_parser("safety-download")
     sub.add_parser("optimization-plan")
+    sub.add_parser("mtp-plan", help="show native MTP verification configuration without loading a GPU")
     sub.add_parser("tuning-grid")
     cfg = sub.add_parser("config", help="show or update validated configuration")
     cfg_sub = cfg.add_subparsers(dest="config_action", required=True)
@@ -173,6 +175,10 @@ def main():
     server.add_argument("--verification-mode", choices=["standard", "verified"])
     server.add_argument("--performance-profile", choices=["auto", "portable", "ada", "blackwell_sm100", "blackwell_sm120"])
     server.add_argument("--safety-backend", choices=["disabled", "openjev_06", "decider_08"])
+    server.add_argument("--enable-mtp", dest="mtp_enabled", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument("--mtp-draft-tokens", type=int)
+    server.add_argument("--enable-adaptive-verification", dest="mtp_adaptive_verification", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument("--mtp-profile-context-len", type=int)
     server.add_argument("--tool-call-parser")
     server.add_argument("--reasoning-parser")
     server.add_argument("--enable-auto-tool-choice", action=argparse.BooleanOptionalAction, default=None)
@@ -260,6 +266,8 @@ def main():
             output(download_decision(config))
         elif args.action == "optimization-plan":
             output(resolve(config, detect()))
+        elif args.action == "mtp-plan":
+            output({**speculation_plan(config), "installed_source_support": installed_support(), "gpu_verified": False})
         elif args.action == "tuning-grid":
             output(tuning_grid(config, detect()))
         elif args.action == "preflight":

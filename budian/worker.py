@@ -18,6 +18,7 @@ from .runtime import claim_service, command, release_service
 from .hardware import detect
 from .optimization import resolve
 from .rtx_policy import runtime_environment
+from .speculation import plan as speculation_plan
 
 
 async def run(path):
@@ -49,12 +50,14 @@ async def _run(config, path):
     # Respect an inherited explicit opt-out; never modify the parent environment.
     execution = resolve(config, detect())
     env.update(runtime_environment(config, execution))
+    mtp = speculation_plan(config)
+    env.update(mtp["environment"])
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
-        state.write_text(json.dumps({"phase": phase}))
+        state.write_text(json.dumps({"phase": phase, "mtp_plan": mtp}))
     server = None
     stopping = False
     loop = asyncio.get_running_loop()

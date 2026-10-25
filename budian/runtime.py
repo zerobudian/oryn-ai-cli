@@ -13,6 +13,7 @@ from .model import inspect_model
 from .optimization import resolve, selected_devices
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
+from .speculation import plan as speculation_plan, installed_support
 
 _children = {}
 
@@ -31,7 +32,10 @@ def command(config, report, execution=None):
         cmd += ["--mm-processor-cache-gb", "0"]
     cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
     if config.mtp_enabled:
-        cmd += ["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens})]
+        mtp = speculation_plan(config)
+        cmd += ["--speculative-config", json.dumps(mtp["speculative_config"])]
+        if mtp["engine_options"]:
+            cmd += ["--compilation-config", json.dumps(mtp["engine_options"]["compilation_config"])]
     if config.safety_backend != "disabled":
         cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
     protocol = resolve_protocol(config)
@@ -60,6 +64,9 @@ def preflight(config):
     execution = resolve(config, hardware)
     visible = selected_devices(hardware)
     problems = list(execution["problems"])
+    mtp = speculation_plan(config)
+    if mtp["mode"] == "adaptive" and not installed_support():
+        problems.append("installed vLLM lacks inspected native MTP adaptive verification support; upgrade vLLM or disable mtp_adaptive_verification")
     if not hardware["gpus"]:
         problems.append("NVIDIA GPU unavailable")
     if not hardware["packages"]["vllm"]:
@@ -104,6 +111,7 @@ def preflight(config):
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
     expected["protocol"] = resolve_protocol(config)
+    expected["mtp_plan"] = mtp
     try:
         expected["local_safety"] = local_manifest(config)
         if config.safety_backend != "disabled" and expected["local_safety"]["sdk_version"] is None:
@@ -117,6 +125,8 @@ def preflight(config):
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
     if config.mtp_enabled:
         checks += ["mtp_weights_loaded", "mtp_quality", "mtp_decode_benchmark"]
+        if mtp["mode"] == "adaptive":
+            checks += ["mtp_adaptive_kernel_execution", "mtp_adaptive_quality", "mtp_adaptive_benchmark"]
     if config.kv_cache_dtype != "auto":
         checks += ["kv_scale_quality"]
     if config.retention != "zdr":

@@ -51,6 +51,8 @@ class Config:
     vision_enabled: bool = False
     mtp_enabled: bool = False
     mtp_draft_tokens: int = 1
+    mtp_adaptive_verification: bool = True
+    mtp_profile_context_len: int | None = None
     evidence_path: str = "evidence.json"
     state_dir: str = ".budian"
     safety_url: str | None = None
@@ -95,7 +97,7 @@ class Config:
                      "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
-        for name in ("vision_enabled", "mtp_enabled", "enable_auto_tool_choice", "rtx_architecture_optimization"):
+        for name in ("vision_enabled", "mtp_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if not math.isfinite(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
@@ -174,6 +176,10 @@ class Config:
             raise ValueError("invalid operation timeout")
         if not self.api_key_env or not 1 <= self.mtp_draft_tokens <= 8:
             raise ValueError("invalid authentication or MTP settings")
+        if self.mtp_profile_context_len is not None and (type(self.mtp_profile_context_len) is not int or not 1 <= self.mtp_profile_context_len <= self.max_model_len):
+            raise ValueError("mtp_profile_context_len must fit max_model_len or be null")
+        if self.mtp_enabled and self.mtp_adaptive_verification and self.enforce_eager:
+            raise ValueError("adaptive MTP requires CUDA graphs; disable adaptive verification to use enforce_eager")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.api_key_env):
             raise ValueError("api_key_env must be a valid environment variable name")
         return self
