@@ -63,3 +63,43 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
                 result = await client.post("/v1/responses", json={"input": "hi", "stream": True})
                 self.assertEqual(result.status_code, 200)
                 self.assertIn("response.completed", result.text)
+
+    async def test_malformed_upstream_messages_return_standard_502_and_release_capacity(self):
+        malformed = ({"choices": [{"message": []}]}, {"choices": [{"message": {"content": {}}}]},
+                     {"choices": [{"message": {"tool_calls": [None]}}]},
+                     {"choices": [{"message": {}}], "usage": {"prompt_tokens_details": []}},
+                     {"choices": [{"message": {}}], "usage": False},
+                     *({"choices": [{"message": {}}], "usage": {"prompt_tokens": count}} for count in ("wrong", True, -1, 1.5)))
+        for body in malformed:
+            with patch.dict(os.environ, {"BUDIAN_API_KEY": "test"}):
+                app = create_app(Config(max_num_seqs=1), "private", httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test"}) as client:
+                for _ in range(2):
+                    result = await client.post("/v1/responses", json={"input": "hi"})
+                    self.assertEqual(result.status_code, 502)
+                    self.assertEqual(result.json()["error"]["type"], "server_error")
+
+    async def test_malformed_upstream_sse_reports_error_without_completed_event(self):
+        for data in (b'[]', b'{"choices":[null]}', b'{"choices":[{"delta":[]}]}'):
+            async def chunks():
+                yield b'data: ' + data + b'\n\ndata: [DONE]\n\n'
+            result = b''.join([part async for part in stream_from_chat(chunks(), "test")])
+            self.assertIn(b'event: error', result)
+            self.assertNotIn(b'event: response.completed', result)
+
+    async def test_complete_final_sse_line_without_done_is_still_a_truncated_stream(self):
+        async def chunks():
+            yield b'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n'
+        result = b''.join([part async for part in stream_from_chat(chunks(), "test")])
+        self.assertIn(b'event: response.output_text.delta', result)
+        self.assertIn(b'event: error', result)
+        self.assertNotIn(b'event: response.completed', result)
+
+    async def test_null_tool_calls_are_compatible_in_regular_and_streamed_replies(self):
+        body = {"choices": [{"message": {"content": "hi", "tool_calls": None}, "finish_reason": "stop"}]}
+        self.assertEqual(from_chat(body, "test")["output"][0]["content"][0]["text"], "hi")
+        async def chunks():
+            yield b'data: {"choices":[{"delta":{"content":"hi","tool_calls":null},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        result = b''.join([part async for part in stream_from_chat(chunks(), "test")])
+        self.assertIn(b'event: response.completed', result)
+        self.assertNotIn(b'event: error', result)

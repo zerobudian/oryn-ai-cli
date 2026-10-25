@@ -324,6 +324,11 @@ def convert(base, recipe, destination, adapter_paths=()):
                 value = dequantize_source(value, spec["dequant"], lambda n: read(base, tensors, n))
             elif value.dtype in {torch.float8_e4m3fn, torch.float8_e5m2} and target != "preserve":
                 raise ValueError(f"FP8 source needs explicit dequant scale: {name}")
+            elif name.endswith(".weight") and not value.is_floating_point():
+                # Packed MXFP4 bytes are not ordinary integer-valued weights.
+                # Removing the source quantization config while preserving or
+                # casting these bytes would silently corrupt a checkpoint.
+                raise ValueError(f"integer weight storage needs explicit supported dequantization: {name}")
             if spec.get("replacement"):
                 replacement = spec["replacement"]
                 i = replacement["adapter"]
@@ -376,7 +381,8 @@ def convert(base, recipe, destination, adapter_paths=()):
         (staging / "model.safetensors.index.json").write_text(json.dumps({"metadata": {"total_size": total_bytes}, "weight_map": outputs}, indent=2))
         # Copy tokenizer/template/processor configuration, never executable model code or stale quant configs.
         for path in base.iterdir():
-            if path.is_file() and (path.name.startswith(("tokenizer", "vocab", "merges", "special_tokens", "added_tokens", "chat_template", "preprocessor", "processor", "generation_config")) or path.suffix in {".model", ".tiktoken", ".jinja"}):
+            named_data = path.name.startswith(("tokenizer", "vocab", "merges", "special_tokens", "added_tokens", "chat_template", "preprocessor", "processor", "generation_config")) and path.suffix in {".json", ".txt"}
+            if path.is_file() and (named_data or path.suffix in {".model", ".tiktoken", ".jinja"}):
                 shutil.copyfile(path, staging / path.name)
         manifest = {"schema": 1, "base_fingerprint": report["fingerprint"], "adapter_fingerprints": adapter_hashes,
                     "recipe": recipe, "roundtrip_error": errors, "quality_status": "not_evaluated",

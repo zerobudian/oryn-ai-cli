@@ -42,6 +42,53 @@ def memory(worker):
             "peak_reserved_bytes": torch.cuda.max_memory_reserved(device)}
 
 
+def engine_kwargs(config, plan):
+    """Match serving-engine settings; this does not run or validate CUDA kernels."""
+    config.validate()
+    if plan["problems"]:
+        raise ValueError("incompatible execution profile")
+    kwargs = {"model": config.repository.path, "dtype": config.activation_dtype,
+              "max_model_len": config.max_model_len, "max_num_seqs": config.max_num_seqs,
+              "tensor_parallel_size": config.tensor_parallel_size,
+              "gpu_memory_utilization": config.gpu_memory_utilization,
+              # Config validation restricts explicit BF16 KV to BF16 activation.
+              "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
+              "enable_prefix_caching": config.retention != "zdr", "disable_log_stats": True}
+    rename = {"chunked_prefill": "enable_chunked_prefill"}
+    kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
+    if config.vision_enabled:
+        kwargs["mm_processor_cache_gb"] = 0
+    if config.mtp_enabled:
+        kwargs["speculative_config"] = {"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens}
+    return kwargs
+
+
+def acceptance_prompts(path, tokenizer, config, output_tokens):
+    """This harness audits text prompts; image processing needs a separate test."""
+    if type(output_tokens) is not int or not 1 <= output_tokens <= config.max_output_tokens:
+        raise ValueError("output token budget must be positive and within max_output_tokens")
+    prompts = []
+    for line in Path(path).read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict) or type(row.get("input_tokens")) is not int or row["input_tokens"] < 1 or not isinstance(row.get("messages"), list) or not row["messages"]:
+            raise ValueError("case must provide messages and a positive integer input_tokens")
+        for message in row["messages"]:
+            if not isinstance(message, dict):
+                raise ValueError("case messages must be objects")
+            content = message.get("content")
+            if isinstance(content, list) and any(not isinstance(part, dict) or part.get("type") != "text" for part in content):
+                raise ValueError("this smoke corpus accepts text only; image inputs require separate vision validation")
+        ids = tokenizer.apply_chat_template(row["messages"], tokenize=True, add_generation_prompt=True)
+        if len(ids) != row["input_tokens"] or len(ids) + output_tokens > config.max_model_len:
+            raise ValueError("case token count or total context budget mismatch")
+        prompts.append({"prompt_token_ids": ids})
+    if not prompts:
+        raise ValueError("empty acceptance corpus")
+    return prompts
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", required=True)
@@ -50,6 +97,10 @@ def main():
     p.add_argument("--output-tokens", type=int, default=16)
     a = p.parse_args()
     config = load(a.config)
+    if not 1 <= a.output_tokens <= config.max_output_tokens:
+        p.error("--output-tokens must be positive and within configured max_output_tokens")
+    if not Path(a.cases).is_file():
+        p.error("--cases must name an existing local JSONL file")
     hardware = detect()
     plan = resolve(config, hardware)
     report = {"hardware": hardware, "execution": plan, "status": "blocked", "real_forward": False}
@@ -67,29 +118,10 @@ def main():
         if inventory["adapter_config"] or inventory["unmerged_adapter_tensors"]:
             raise ValueError("unmerged adapter cannot be passed as the main checkpoint")
         from vllm import LLM, SamplingParams
-        kwargs = {"model": config.repository.path, "dtype": config.activation_dtype,
-                  "max_model_len": config.max_model_len, "max_num_seqs": config.max_num_seqs,
-                  "tensor_parallel_size": config.tensor_parallel_size,
-                  "gpu_memory_utilization": config.gpu_memory_utilization,
-                  "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
-                  "enable_prefix_caching": config.retention != "zdr"}
-        rename = {"chunked_prefill": "enable_chunked_prefill"}
-        kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
-        if config.mtp_enabled:
-            kwargs["speculative_config"] = {"method": "mtp", "num_speculative_tokens": config.mtp_draft_tokens}
+        kwargs = engine_kwargs(config, plan)
         engine = LLM(**kwargs)
         tokenizer = engine.get_tokenizer()
-        prompts = []
-        for line in Path(a.cases).read_text().splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            ids = tokenizer.apply_chat_template(row["messages"], tokenize=True, add_generation_prompt=True)
-            if len(ids) != row["input_tokens"] or len(ids) + a.output_tokens > config.max_model_len:
-                raise ValueError("case token count or total context budget mismatch")
-            prompts.append({"prompt_token_ids": ids})
-        if not prompts:
-            raise ValueError("empty acceptance corpus")
+        prompts = acceptance_prompts(a.cases, tokenizer, config, a.output_tokens)
         report.update(model_fingerprint=inventory["fingerprint"], loaded_methods_by_worker=engine.apply_model(audit_model))
         started = time.perf_counter()
         outputs = engine.generate(prompts, SamplingParams(temperature=0, max_tokens=a.output_tokens), use_tqdm=False)
@@ -99,7 +131,7 @@ def main():
                       worker_memory=engine.collective_rpc(memory),
                       cases=[{"input_tokens": len(x.prompt_token_ids), "output_tokens": len(x.outputs[0].token_ids),
                               "output_token_sha256": hashlib.sha256(json.dumps(x.outputs[0].token_ids).encode()).hexdigest()} for x in outputs],
-                      limits="loaded class audit and forward smoke only; does not prove every expert ran, CUDA kernel trace, numerical parity, safety quality, MTP speedup or all-context stability")
+                      limits="loaded class audit and forward smoke only; does not prove every expert ran, CUDA kernel trace, numerical parity, vision inputs, safety quality, MTP speedup or all-context stability")
     except Exception as e:
         report.update(status="failed", error_type=type(e).__name__)
     target.write_text(json.dumps(report, indent=2))

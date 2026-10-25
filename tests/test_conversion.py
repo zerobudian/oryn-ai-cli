@@ -136,6 +136,49 @@ class ConversionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact base"):
                 convert(base, recipe, Path(d) / "bad")
 
+    def test_conversion_copies_tokenizer_data_without_executable_prefix_files(self):
+        from budian.conversion import convert
+        t = self.torch
+        with tempfile.TemporaryDirectory() as d:
+            base, output = Path(d) / "base", Path(d) / "output"
+            self.checkpoint(base, {"model.q_proj.weight": t.ones(2, 32)})
+            expected = {"tokenizer.json": "{}", "tokenizer_config.json": "{}", "merges.txt": "# fixture",
+                        "processor_config.json": "{}", "chat_template.jinja": "{{ messages }}"}
+            excluded = {"tokenizer.py": "raise RuntimeError('must not copy')", "processor.py": "pass",
+                        "tokenizer.cache": "opaque", "generation_config.sh": "exit 1"}
+            for name, content in {**expected, **excluded}.items():
+                (base / name).write_text(content)
+            convert(base, template(base), output)
+            for name, content in expected.items():
+                self.assertEqual((output / name).read_text(), content)
+            for name in excluded:
+                self.assertFalse((output / name).exists())
+
+    def test_packed_integer_weights_require_explicit_dequantization(self):
+        from budian.conversion import convert, quantize_mx
+        t = self.torch
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d) / "base"
+            name, scale_name = "model.q_proj.weight", "model.q_proj.weight_scale"
+            packed, scales = quantize_mx(t.ones(2, 32), "MXFP4")
+            self.checkpoint(base, {name: packed, scale_name: scales})
+            for target in ("preserve", "BF16"):
+                recipe = template(base)
+                recipe["tensors"][name]["target"] = target
+                output = Path(d) / target
+                with self.assertRaisesRegex(ValueError, "integer weight storage"):
+                    convert(base, recipe, output)
+                self.assertFalse(output.exists())
+            recipe = template(base)
+            recipe["tensors"][name] = {"target": "BF16", "dequant": {"format": "MXFP4", "scale": scale_name}}
+            recipe["tensors"][scale_name]["target"] = "drop"
+            output = Path(d) / "decoded"
+            convert(base, recipe, output)
+            from safetensors.torch import load_file
+            index = json.loads((output / "model.safetensors.index.json").read_text())
+            actual = load_file(str(output / index["weight_map"][name]))[name]
+            t.testing.assert_close(actual, t.ones(2, 32, dtype=t.bfloat16))
+
     def test_publication_does_not_overwrite_an_existing_directory(self):
         from budian.conversion import publish_directory
         with tempfile.TemporaryDirectory() as d:

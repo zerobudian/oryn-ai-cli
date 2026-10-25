@@ -173,6 +173,8 @@ def start(config, config_path):
 
 
 def process_ticks(pid):
+    if type(pid) is not int or pid <= 0:
+        return None
     try:
         parts = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
         return None if parts[0] == "Z" else parts[19]
@@ -187,20 +189,62 @@ def status(config):
     state = Path(config.state_dir)
     try:
         record = json.loads((state / "service.json").read_text())
-        running = record["start_ticks"] is not None and process_ticks(record["pid"]) == record["start_ticks"]
+        if not isinstance(record, dict):
+            raise ValueError("invalid service record")
+        ticks = record.get("start_ticks")
+        running = isinstance(ticks, str) and ticks.isdigit() and process_ticks(record.get("pid")) == ticks
     except (OSError, ValueError, KeyError):
         record, running = {}, False
     try:
         health = json.loads((state / "health.json").read_text())
-        if not running and health.get("phase") in {"ready", "loading", "starting"}:
+        if not isinstance(health, dict):
+            raise ValueError("invalid health record")
+        if not running and health.get("phase") in {"ready", "loading", "starting", "binding"}:
             health = {"phase": "exited", "last_phase": health["phase"]}
     except (OSError, ValueError):
         health = {}
-    return {"running": running, **record, **health}
+    return {**health, **record, "running": running}
+
+
+def claim_service(config):
+    """Register foreground and detached supervisors under the same lifecycle lock."""
+    state = Path(config.state_dir)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / "service.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        current = status(config)
+        pid = os.getpid()
+        if current["running"] and current.get("pid") != pid:
+            raise ValueError("service already running")
+        ticks = process_ticks(pid)
+        if ticks is None:
+            raise ValueError("cannot identify Linux supervisor process")
+        (state / "service.json").write_text(json.dumps({"pid": pid, "start_ticks": ticks}))
+        (state / "health.json").write_text(json.dumps({"phase": "starting"}))
+
+
+def release_service(config):
+    state = Path(config.state_dir)
+    with (state / "service.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        current = status(config)
+        if current.get("pid") == os.getpid():
+            (state / "service.json").unlink(missing_ok=True)
+            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping"}:
+                (state / "health.json").write_text(json.dumps({"phase": "stopped"}))
 
 
 def stop(config):
-    record = status(config)
-    if record["running"]:
-        os.killpg(record["pid"], signal.SIGTERM)
+    state = Path(config.state_dir)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / "service.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        record = status(config)
+        if record["running"]:
+            # The supervisor owns backend-group cleanup. A foreground CLI can
+            # share the terminal's process group, so never signal its group.
+            try:
+                os.kill(record["pid"], signal.SIGTERM)
+            except ProcessLookupError:
+                return {"stop_requested": False}
     return {"stop_requested": record["running"]}

@@ -51,7 +51,8 @@ def main():
     checks = {"bytecode_compile": compileall.compile_dir(root / "budian", quiet=1)}
     commands = {"ruff": [sys.executable, "-m", "ruff", "check", "budian", "tools", "tests", "--select", "F,E9", "--output-format", "json"],
                 "bandit": [sys.executable, "-m", "bandit", "-r", "budian", "-f", "json", "-q"],
-                "tests": [args.test_python, "-m", "unittest", "discover", "-s", "tests", "-v"]}
+                "tests": [args.test_python, str(root / "tools/run_tests.py"),
+                          "--summary", str(output / "tests-summary.json")]}
     for label, command in commands.items():
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300)
         (output / (label + (".json" if label != "tests" else ".txt"))).write_text(result.stdout if label != "tests" else result.stdout + result.stderr)
@@ -65,7 +66,9 @@ def main():
     if contracts:
         checks["source_contract"] = all(r["matched"] for r in contracts)
     versions = {p: importlib.metadata.version(p) for p in ("ruff", "bandit")}
-    report = {"schema": 1, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
+    report = {"schema": 2, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
+              "test_summary": json.loads((output / "tests-summary.json").read_text()) if (output / "tests-summary.json").exists() else None,
+              "upstream_contract_status": "checked" if contracts else "not_requested",
               "security_review": "Read audit.md alongside raw bandit.json; scanner findings require manual disposition",
               "gpu_execution": "not_performed", "model_quality": "not_evaluated"}
     (output / "summary.json").write_text(json.dumps(report, indent=2))

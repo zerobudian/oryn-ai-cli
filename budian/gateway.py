@@ -44,6 +44,13 @@ def invalid_constant(value):
     raise ValueError("nonfinite JSON constant")
 
 
+def finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("JSON number exceeds finite floating point range")
+    return result
+
+
 def cache_pressure(metrics, threshold):
     """Read upstream pool utilization, not nvidia-smi allocator reservations."""
     values = []
@@ -180,14 +187,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         except ClientDisconnect:
             return error("client disconnected", 400)
         try:
-            body = json.loads(data, parse_constant=invalid_constant)
+            body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
             if not isinstance(body, dict):
                 raise ValueError()
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, RecursionError):
             return error("invalid JSON object", 400)
         try:
             body, normalized = normalize(body, request.url.path, config.api_compatibility)
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             return error("invalid request or ambiguous tool-call format", 400)
         if body.get("model", config.served_model_name) != config.served_model_name:
             return error("unknown model", 404)
@@ -346,11 +353,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 data.extend(chunk)
                 if len(data) > config.max_body_bytes:
                     return error("request too large", 413)
-            body = to_chat(json.loads(data, parse_constant=invalid_constant))
+            body = to_chat(json.loads(data, parse_constant=invalid_constant, parse_float=finite_float))
             if body.get("n", 1) != 1:
                 raise ValueError("Responses supports one output sequence")
             serialized = json.dumps(body).encode()
-        except (ValueError, TypeError, KeyError, ClientDisconnect):
+        except (ValueError, TypeError, KeyError, RecursionError, ClientDisconnect):
             return error("invalid stateless Responses input; supply full input without previous_response_id/background", 400)
         consumed = False
         async def receive():
@@ -370,7 +377,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                             media_type="text/event-stream", headers=headers)
         try:
             return JSONResponse(from_chat(json.loads(result.body), config.served_model_name), headers=headers)
-        except (ValueError, TypeError, KeyError, IndexError):
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
             return error("invalid upstream response", 502, "server_error")
 
     return app

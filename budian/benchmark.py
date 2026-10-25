@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 import statistics
@@ -42,6 +43,7 @@ async def measure(client, url, key, model, case, output_tokens):
     started = time.perf_counter()
     first = last = None
     usage = None
+    completed = False
     try:
         async with client.stream("POST", url.rstrip("/") + "/v1/chat/completions",
                                  headers={"Authorization": f"Bearer {key}"},
@@ -50,28 +52,37 @@ async def measure(client, url, key, model, case, output_tokens):
                                        "stream_options": {"include_usage": True}}) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():
-                if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                if not line.startswith("data:"):
                     continue
+                if line[5:].strip() == "[DONE]":
+                    completed = True
+                    break
                 event = json.loads(line[5:])
+                if not isinstance(event, dict) or not isinstance(event.get("choices", []), list):
+                    raise ValueError("invalid stream event")
                 if "error" in event:
                     raise ValueError("stream contains backend error")
                 now = time.perf_counter()
                 for choice in event.get("choices", []):
+                    if not isinstance(choice, dict) or not isinstance(choice.get("delta", {}), dict):
+                        raise ValueError("invalid stream choice")
                     delta = choice.get("delta", {})
                     if delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning") or delta.get("tool_calls"):
                         first = now if first is None else first
                         last = now
                 if event.get("usage"):
                     usage = event["usage"]
-        if usage is None or first is None:
-            raise ValueError("missing usage or output chunks")
+        if not completed or not isinstance(usage, dict) or first is None:
+            raise ValueError("missing stream terminator, usage or output chunks")
+        if any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("prompt_tokens", "completion_tokens")) or usage["completion_tokens"] == 0:
+            raise ValueError("invalid token usage")
         if usage["prompt_tokens"] != case["input_tokens"]:
             raise ValueError("actual prompt tokens differ from corpus tokenizer count")
         generated = usage["completion_tokens"]
         return {"ok": True, "input_tokens": usage["prompt_tokens"], "output_tokens": generated,
                 "ttft_s": first - started, "tpot_s": (last - first) / (generated - 1) if generated > 1 else None,
                 "elapsed_s": time.perf_counter() - started}
-    except (httpx.HTTPError, ValueError, KeyError) as e:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         return {"ok": False, "error_type": type(e).__name__}
 
 
@@ -79,6 +90,9 @@ async def run(args):
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     if not cases:
         raise ValueError("empty corpus")
+    if any(not isinstance(case, dict) or type(case.get("input_tokens")) is not int or case["input_tokens"] < 1
+           or not isinstance(case.get("messages"), list) or not case["messages"] for case in cases):
+        raise ValueError("corpus requires nonempty messages and positive integer input_tokens")
     key = os.environ[args.api_key_env]
     results = []
     async with httpx.AsyncClient(timeout=args.timeout) as client:
@@ -134,9 +148,14 @@ def main():
     p.add_argument("--timeout", type=float, default=3600)
     p.add_argument("--output", default="benchmark.json")
     args = p.parse_args()
-    if args.requests_per_slot < 1 or args.output_tokens < 1 or any(x < 1 or x > 64 for x in args.concurrency):
+    if (args.requests_per_slot < 1 or args.output_tokens < 1 or args.warmup_requests < 0
+            or any(x < 1 or x > 64 for x in args.concurrency) or any(x < 1 for x in args.lengths)
+            or not math.isfinite(args.timeout) or args.timeout <= 0):
         p.error("invalid request/concurrency settings")
-    asyncio.run(run(args))
+    try:
+        asyncio.run(run(args))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        p.exit(2, f"benchmark failed: {type(exc).__name__}\n")
 
 
 if __name__ == "__main__":

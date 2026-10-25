@@ -14,7 +14,7 @@ import uvicorn
 
 from .config import load
 from .gateway import create_app
-from .runtime import command
+from .runtime import claim_service, command, release_service
 from .hardware import detect
 from .optimization import resolve
 from .rtx_policy import runtime_environment
@@ -22,6 +22,24 @@ from .rtx_policy import runtime_environment
 
 async def run(path):
     config = load(path)
+    claim_service(config)
+    try:
+        await _run(config, path)
+    except BaseException as exc:
+        state = Path(config.state_dir) / "health.json"
+        # Metadata only, never exception text that could contain request data.
+        try:
+            previous = json.loads(state.read_text()).get("phase")
+        except (OSError, ValueError, AttributeError):
+            previous = None
+        if previous not in {"backend_failed", "load_timeout"}:
+            state.write_text(json.dumps({"phase": "failed", "error_type": type(exc).__name__}))
+        raise
+    finally:
+        release_service(config)
+
+
+async def _run(config, path):
     Path(config.state_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
     # No core dump containing request buffers. Swap/system monitoring is an operator responsibility.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -33,8 +51,7 @@ async def run(path):
     env.update(runtime_environment(config, execution))
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-    backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
         state.write_text(json.dumps({"phase": phase}))
@@ -42,6 +59,8 @@ async def run(path):
     stopping = False
     loop = asyncio.get_running_loop()
     def signal_backend(sig):
+        if backend is None:
+            return
         try:
             os.killpg(backend.pid, sig)
         except ProcessLookupError:
@@ -54,7 +73,10 @@ async def run(path):
         signal_backend(signal.SIGTERM)
     loop.add_signal_handler(signal.SIGTERM, terminate)
     loop.add_signal_handler(signal.SIGINT, terminate)
+    loop.add_signal_handler(signal.SIGHUP, terminate)
     try:
+        backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         health("loading")
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             deadline = time.monotonic() + config.load_timeout_seconds
@@ -64,7 +86,7 @@ async def run(path):
                     return
                 if backend.poll() is not None:
                     health("backend_failed")
-                    return
+                    raise ValueError("inference backend exited during loading")
                 try:
                     r = await client.get(f"http://127.0.0.1:{config.backend_port}/health", timeout=2)
                     if r.status_code == 200:
@@ -74,25 +96,29 @@ async def run(path):
                 await asyncio.sleep(1)
             else:
                 health("load_timeout")
-                return
+                raise ValueError("inference backend load timed out")
         app = create_app(config, backend_key)
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, access_log=False,
                                              log_level="critical", timeout_graceful_shutdown=config.shutdown_timeout_seconds))
         async def watch():
             while backend.poll() is None:
+                if server.started:
+                    health("ready")
                 await asyncio.sleep(1)
             health("backend_failed")
             server.should_exit = True
         watcher = asyncio.create_task(watch())
-        health("ready")
+        health("binding")
         try:
             await server.serve()
+            if backend.poll() is not None and not stopping:
+                raise ValueError("inference backend exited while serving")
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
     finally:
         signal_backend(signal.SIGTERM)
-        if backend.poll() is None:
+        if backend is not None and backend.poll() is None:
             try:
                 await asyncio.to_thread(backend.wait, timeout=config.shutdown_timeout_seconds)
             except subprocess.TimeoutExpired:

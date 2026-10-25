@@ -55,7 +55,15 @@ def to_chat(body):
 
 
 def usage(value):
-    value = value or {}
+    value = {} if value is None else value
+    if not isinstance(value, dict) or any(value.get(key) is not None and not isinstance(value[key], dict)
+                                          for key in ("prompt_tokens_details", "completion_tokens_details")):
+        raise ValueError("invalid upstream usage")
+    counts = [value.get(key, 0) for key in ("prompt_tokens", "completion_tokens", "total_tokens")]
+    counts += [(value.get(parent) or {}).get(key, 0) for parent, key in (
+        ("prompt_tokens_details", "cached_tokens"), ("completion_tokens_details", "reasoning_tokens"))]
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("invalid upstream token counts")
     return {"input_tokens": value.get("prompt_tokens", 0), "output_tokens": value.get("completion_tokens", 0),
             "total_tokens": value.get("total_tokens", value.get("prompt_tokens", 0) + value.get("completion_tokens", 0)),
             "input_tokens_details": {"cached_tokens": (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)},
@@ -70,13 +78,27 @@ def envelope(model, output, token_usage=None, status="completed", response_id=No
 
 
 def from_chat(body, model):
+    if (not isinstance(body, dict) or not isinstance(body.get("choices"), list) or not body["choices"]
+            or not isinstance(body["choices"][0], dict) or not isinstance(body["choices"][0].get("message"), dict)):
+        raise ValueError("invalid upstream message")
     choice = body["choices"][0]
     message = choice["message"]
     output = []
     if message.get("content") is not None:
+        if not isinstance(message["content"], str):
+            raise ValueError("invalid upstream text")
         output.append({"type": "message", "id": "msg_" + secrets.token_hex(16), "role": "assistant", "status": "completed",
                        "content": [{"type": "output_text", "text": message["content"], "annotations": []}]})
-    for call in message.get("tool_calls", []):
+    calls = message.get("tool_calls")
+    if calls is None:
+        calls = []
+    if not isinstance(calls, list):
+        raise ValueError("invalid upstream tool calls")
+    for call in calls:
+        if (not isinstance(call, dict) or not isinstance(call.get("function"), dict)
+                or not isinstance(call.get("id"), str)
+                or any(not isinstance(call["function"].get(key), str) for key in ("name", "arguments"))):
+            raise ValueError("invalid upstream tool call")
         output.append({"type": "function_call", "id": "fc_" + secrets.token_hex(16), "call_id": call["id"],
                        "name": call["function"]["name"], "arguments": call["function"]["arguments"], "status": "completed"})
     return envelope(body.get("model", model), output, body.get("usage"), "incomplete" if choice.get("finish_reason") == "length" else "completed")
@@ -93,9 +115,13 @@ async def sse_data(chunks):
                 if value == b"[DONE]":
                     return
                 if value:
-                    yield json.loads(value)
+                    event = json.loads(value)
+                    if not isinstance(event, dict):
+                        raise ValueError("upstream SSE event must be an object")
+                    yield event
     if buffer.strip():
         raise ValueError("truncated upstream SSE event")
+    raise ValueError("upstream SSE ended without terminator")
 
 
 async def stream_from_chat(chunks, model):
@@ -133,7 +159,7 @@ async def stream_from_chat(chunks, model):
                     item = output[message_index]
                     item["content"][0]["text"] += delta["content"]
                     yield event("response.output_text.delta", output_index=message_index, item_id=item["id"], content_index=0, delta=delta["content"])
-                for call in delta.get("tool_calls", []):
+                for call in delta.get("tool_calls") or []:
                     index = call.get("index", 0)
                     function = call.get("function", {})
                     if index not in call_indices:
@@ -161,5 +187,5 @@ async def stream_from_chat(chunks, model):
         response.update(output=output, usage=usage(tokens), status="incomplete" if finish == "length" else "completed",
                         incomplete_details={"reason": "max_output_tokens"} if finish == "length" else None)
         yield event("response.incomplete" if finish == "length" else "response.completed", response=response)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         yield event("error", error={"type": "server_error", "message": "invalid upstream event", "code": "502"})
