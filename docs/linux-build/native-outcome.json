@@ -1,0 +1,8 @@
+{
+  "status": "incomplete",
+  "reason": "Missing required NUMA development header confirmed by actual g++ probe; exploratory CPU build stopped before full wheel completion",
+  "agent_interrupted_exploratory_build": true,
+  "cpu_wheel_produced": false,
+  "cuda_wheel_produced": false,
+  "completed_native_build_entries_before_stop": 211
+}

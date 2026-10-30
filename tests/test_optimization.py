@@ -63,3 +63,15 @@ class OptimizationTests(unittest.TestCase):
         self.assertIn("budian.local_safety.LocalSafetyMiddleware", cmd)
         with self.assertRaises(ValueError):
             Config(safety_url="http://127.0.0.1:1234/classify").validate()
+
+    def test_adaptive_mtp_grid_contains_only_compatible_candidates(self):
+        from dataclasses import replace
+        hardware = {"gpus": [gpu(0, "12.0")]}
+        config = Config(mtp_enabled=True)
+        grid = tuning_grid(config, hardware)
+        self.assertNotIn("eager-control", [case["id"] for case in grid["candidates"]])
+        for case in grid["candidates"]:
+            candidate = replace(config, **case["settings"]).validate()
+            self.assertTrue(candidate.mtp_adaptive_verification)
+        config.mtp_adaptive_verification = False
+        self.assertIn("eager-control", [case["id"] for case in tuning_grid(config, hardware)["candidates"]])

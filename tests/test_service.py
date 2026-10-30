@@ -31,6 +31,7 @@ if os.environ.get('ORYN_MTP_TEST_REPORT'):
  Path(os.environ['ORYN_MTP_TEST_REPORT']).write_text(json.dumps({
   'spec':json.loads(flag('--speculative-config')), 'compilation':json.loads(flag('--compilation-config')),
   'runner':os.environ.get('VLLM_USE_V2_MODEL_RUNNER'),
+  'development_mode':os.environ.get('VLLM_SERVER_DEV_MODE'),
   'profile':os.environ.get('VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN')}))
 app=FastAPI()
 @app.get('/health')
@@ -84,7 +85,7 @@ class ProcessTests(unittest.TestCase):
             c.save(path)
             c = load(path)
             env = {"PYTHONPATH": str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
-                   "BUDIAN_API_KEY": "process-test-key"}
+                   "BUDIAN_API_KEY": "process-test-key", "VLLM_SERVER_DEV_MODE": "1"}
             if mtp:
                 env["ORYN_MTP_TEST_REPORT"] = str(root / "backend-plan.json")
             pid = None
@@ -128,6 +129,7 @@ class ProcessTests(unittest.TestCase):
                         self.assertEqual(observed["spec"], {"method": "mtp", "num_speculative_tokens": 4, "enable_adaptive_verification": True})
                         self.assertEqual(observed["compilation"], {"cudagraph_mode": "FULL_AND_PIECEWISE"})
                         self.assertEqual(observed["runner"], "1")
+                        self.assertEqual(observed["development_mode"], "0")
                         self.assertEqual(observed["profile"], "8192")
                         self.assertEqual(status(c)["mtp_plan"]["mode"], "adaptive")
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}

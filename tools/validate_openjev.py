@@ -4,8 +4,12 @@ import ast
 import hashlib
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import time
+
+# Validate this checkout even when an older distribution is installed.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from budian.local_safety import QUESTION
 from budian.openjev06 import OpenJev06, SYSTEM

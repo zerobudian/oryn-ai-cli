@@ -1,0 +1,25 @@
+{
+  "source": "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "target": "cuda",
+  "command": [
+    "/workspace/oryn-clean-audit-036/bin/python",
+    "-m",
+    "pip",
+    "wheel",
+    "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "--no-deps",
+    "--no-build-isolation",
+    "--wheel-dir",
+    "/workspace/budian-ai/dist-vllm"
+  ],
+  "environment_updates": {
+    "VLLM_TARGET_DEVICE": "cuda",
+    "VLLM_USE_PRECOMPILED": "0"
+  },
+  "problems": [
+    "nvcc unavailable; native CUDA build cannot run",
+    "CUDA-enabled PyTorch development package required"
+  ],
+  "executed": false,
+  "note": "unset arch list preserves inherited/upstream targets; no guarantee one wheel spans CUDA/ROCm/CPU or every CUDA architecture; upstream may fetch build dependencies"
+}

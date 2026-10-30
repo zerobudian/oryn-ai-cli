@@ -1,4 +1,6 @@
-# Ada SM89 / RTX Blackwell SM120 架构适配与待验证调优
+# RTX Blackwell SM120 架构适配与待验证调优
+
+**当前策略（0.3.9）：Blackwell 是主力维护目标。Ada auto 使用 portable，运行期关闭本项目 SM89 Kernel override。** 下文的 Ada 候选表保留为历史设计及显式旧配置参考；不能把它理解为当前自动启用或仍维护的执行路径。RTX 5090、RTX PRO 5000/6000 Blackwell 按实际 SM120 与显存检测。
 
 0.3.2 审查修复见 [审查报告](review-0.3.2.md)。本页候选策略不是已证明的性能提升。专项路径暂不支持上游 IPC 预处理权重缓存：本地 kernel 选择没有进入其缓存指纹，不能保证打包布局相同，因此明确拒绝该组合。需要上游原有缓存行为时，使用 `BUDIAN_RTX_OPTIMIZATION=off` 关闭专项选择；不能将不同 backend 的缓存直接互换。
 
@@ -6,7 +8,7 @@
 
 按用户确认，“两个”指两种架构。SM89 覆盖 RTX 4080、4090 及双倍显存改装版；SM120 覆盖 5090、RTX Pro 5000/6000 Blackwell。运行时读取真实 compute capability 和显存，不按商品名称推断显存，也不把改装版当作多出 Tensor Core/L2/带宽。
 
-本次新增规则只对同构 SM89 或 SM120 生效。SM100/101/103、SM121、Hopper、Ampere、其他 NVIDIA、ROCm、CPU 及混合架构原有策略均保留。完整 vLLM 原始源码不修改、不裁剪，不全局重排 kernel registry，不设置影响其他平台的全局强制 backend。
+当前 Kernel 选择只对同构 SM120 生效；显式 Ada 旧配置仍可选择历史调度值，但不会启用本项目 SM89 Kernel override。SM100/101/103、SM121、Hopper、Ampere、其他 NVIDIA、ROCm、CPU 及混合架构原有策略均保留。完整 vLLM 原始源码不修改、不裁剪，不全局重排 kernel registry，不设置影响其他平台的全局强制 backend。
 
 ## 官方文档依据
 
@@ -28,7 +30,7 @@ Ada 的 98MB L2 是 AD102 最大实例，不套用到全部 Ada 芯片；新策�
 
 仅 budian_mx 检查点的自动 backend 使用本地选择器：
 
-- Ada MXFP4 MoE：优先上游 Marlin；MXFP8 linear：优先 Marlin。避免把打包权重直接改成全量 BF16 副本，也不引入逐 token Python 反量化。
+- 历史 Ada 设计保留 Marlin 候选列表，当前运行期不进入本项目选择器；实际计算由上游负责。
 - SM120 MXFP4 MoE：依次探测 b12x BF16-activation、FlashInfer CUTLASS BF16-activation、Marlin；这些候选均须通过实际 `is_supported_config`。默认不降低 activation 精度。W4A16 路径不声称每个 kernel 都直接使用原生 FP4 MMA；实际算术由所选实现决定。
 - SM120 MXFP8 linear：优先 b12x，再 FlashInfer CUTLASS，再 Marlin。前两者可使用 SM120 原生 block-scaled GEMM；实际依赖、N/K 对齐、dtype 等须通过 `is_supported` / `can_implement`。
 - linear 在 create_weights 后、加载/重排前选择 kernel，随后沿用该 kernel 的上游打包与 swizzle 生命周期；注册 loader-v2，类可被 worker 导入/序列化。
@@ -55,7 +57,7 @@ CUDA Graph 只覆盖当前 max_num_seqs 所需的 1/2/4/8…及末档 batch；MT
 ## 开关和手动覆盖
 
 ```bash
-# 默认只对实际 SM89/120 启用新增分支
+# 当前默认只对实际 SM120 启用本项目 Kernel 选择分支
 budian serve /model --max-num-seqs 8
 # 停用本次新增策略，恢复该卡 0.3.0 的调度与原 kernel 选择
 budian serve /model --no-rtx-architecture-optimization

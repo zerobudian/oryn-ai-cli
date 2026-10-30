@@ -3,10 +3,14 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import sys
 import time
 
 import httpx
 from fastapi import FastAPI
+
+# Validate this checkout even when an older distribution is installed.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from budian.config import Config
 from budian.local_safety import LocalGate, LocalSafetyMiddleware

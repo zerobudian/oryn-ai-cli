@@ -65,6 +65,17 @@ class CoreTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 Config(**{name: value}).validate()
 
+    def test_huge_config_integers_are_validation_errors(self):
+        for name in ("gpu_memory_utilization", "temperature", "top_p", "safety_timeout_seconds",
+                     "cache_reset_timeout_seconds", "cache_pressure_threshold", "safety_deny_threshold",
+                     "cpu_kv_cache_gib", "host_ram_reserve_gib"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                Config(**{name: 10**400}).validate()
+        config = Config()
+        config.repository.min_free_gib = 10**400
+        with self.assertRaises(ValueError):
+            config.validate()
+
     def test_repo_urls_are_not_arbitrary_downloads(self):
         self.assertEqual(repo_id("https://huggingface.co/org/model", "huggingface"), "org/model")
         for value in ("待配置", "https://evil.example/org/model", "../model", "org/model/tree/main"):

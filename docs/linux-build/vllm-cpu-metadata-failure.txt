@@ -1,0 +1,76 @@
+Processing /workspace/oryn-vllm-linux-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'error'
+  error: subprocess-exited-with-error
+  
+  × Preparing metadata (pyproject.toml) did not run successfully.
+  │ exit code: 1
+  ╰─> [32 lines of output]
+      Traceback (most recent call last):
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py", line 389, in <module>
+          main()
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py", line 373, in main
+          json_out["return_val"] = hook(**hook_input["kwargs"])
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py", line 175, in prepare_metadata_for_build_wheel
+          return hook(metadata_directory, config_settings)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        File "/workspace/oryn-clean-audit-036/lib/python3.12/site-packages/setuptools/build_meta.py", line 380, in prepare_metadata_for_build_wheel
+          self.run_setup()
+        File "/workspace/oryn-clean-audit-036/lib/python3.12/site-packages/setuptools/build_meta.py", line 317, in run_setup
+          exec(code, locals())  # noqa: S102 # exec is intentional here
+          ^^^^^^^^^^^^^^^^^^^^
+        File "<string>", line 1697, in <module>
+        File "<string>", line 1360, in get_vllm_version
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/setuptools_scm/_get_version.py", line 59, in get_version
+          return _get_version_public(
+                 ^^^^^^^^^^^^^^^^^^^^
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/vcs_versioning/_get_version_impl.py", line 382, in get_version
+          _version_missing(config)
+        File "/workspace/oryn-vllm-linux-build/lib/python3.12/site-packages/vcs_versioning/_get_version_impl.py", line 306, in _version_missing
+          raise LookupError(error_msg)
+      LookupError: setuptools-scm was unable to detect version for /workspace/oryn-vllm-linux-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77.
+      
+      Make sure you're either building from a fully intact git repository or PyPI tarballs. Most other sources (such as GitHub's tarballs, a git checkout without the .git folder) don't contain the necessary metadata and will not work.
+      
+      For example, if you're using pip, instead of https://github.com/user/proj/archive/master.zip use git+https://github.com/user/proj.git#egg=proj
+      
+      Alternatively, set the version in the environment with SETUPTOOLS_SCM_PRETEND_VERSION or VCS_VERSIONING_PRETEND_VERSION, as described in https://setuptools-scm.readthedocs.io/en/latest/config/
+      
+      No distribution name is known here, so the per-distribution SETUPTOOLS_SCM_PRETEND_VERSION_FOR_<DIST> form cannot match; pass a dist name to use it.
+      [end of output]
+  
+  note: This error originates from a subprocess, and is likely not a problem with pip.
+
+[notice] A new release of pip is available: 25.0.1 -> 26.2.2
+[notice] To update, run: python -m pip install --upgrade pip
+error: metadata-generation-failed
+
+× Encountered error while generating package metadata.
+╰─> See above for output.
+
+note: This is an issue with the package mentioned above, not pip.
+hint: See above for details.
+{
+  "source": "/workspace/oryn-vllm-linux-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "target": "cpu",
+  "command": [
+    "/workspace/oryn-vllm-linux-build/bin/python",
+    "-m",
+    "pip",
+    "wheel",
+    "/workspace/oryn-vllm-linux-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "--no-deps",
+    "--no-build-isolation",
+    "--wheel-dir",
+    "/workspace/oryn-vllm-linux-dist"
+  ],
+  "environment_updates": {
+    "VLLM_TARGET_DEVICE": "cpu",
+    "VLLM_USE_PRECOMPILED": "0"
+  },
+  "problems": [],
+  "executed": true,
+  "note": "unset arch list preserves inherited/upstream targets; no guarantee one wheel spans CUDA/ROCm/CPU or every CUDA architecture; upstream may fetch build dependencies",
+  "returncode": 1
+}

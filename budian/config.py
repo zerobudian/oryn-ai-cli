@@ -7,6 +7,14 @@ from pathlib import Path
 import tempfile
 
 
+def finite_number(value):
+    """Numbers used as floats must be representable, including JSON integers."""
+    try:
+        return type(value) in {int, float} and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 @dataclass
 class Repository:
     provider: str = "auto"
@@ -91,7 +99,7 @@ class Config:
             value = getattr(self, name)
             if value is None and name == 'cpu_kv_cache_gib':
                 continue
-            if type(value) not in {int, float} or not math.isfinite(value) or value < 0:
+            if type(value) not in {int, float} or not finite_number(value) or value < 0:
                 raise ValueError(f'{name} must be a finite nonnegative number')
         if self.cpu_kv_cache_gib != 0 and self.retention == 'zdr':
             raise ValueError('CPU KV offload requires explicit non-ZDR retention')
@@ -119,7 +127,7 @@ class Config:
         for name in ("vision_enabled", "mtp_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
-        if not math.isfinite(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
+        if not finite_number(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
             raise ValueError("invalid disk reserve")
         if self.repository.provider not in {"auto", "local", "huggingface", "modelscope"}:
             raise ValueError("repository.provider: auto / local / huggingface / modelscope")
@@ -127,7 +135,7 @@ class Config:
             if not isinstance(getattr(self.repository, name), str):
                 raise ValueError(f"repository.{name} must be a string; empty means not configured")
         timeout = self.repository.connectivity_timeout_seconds
-        if type(timeout) not in {int, float} or not math.isfinite(timeout) or not 0 < timeout <= 30:
+        if type(timeout) not in {int, float} or not finite_number(timeout) or not 0 < timeout <= 30:
             raise ValueError("repository.connectivity_timeout_seconds must be (0, 30]")
         if self.api_compatibility not in {"compatible", "strict"} or self.verification_mode not in {"standard", "verified"}:
             raise ValueError("api_compatibility: compatible/strict; verification_mode: standard/verified")
@@ -143,7 +151,7 @@ class Config:
             raise ValueError("max_model_len must be 1..131072")
         if not 1 <= self.max_num_seqs <= 64 or self.tensor_parallel_size < 1:
             raise ValueError("invalid concurrency / tensor parallel size")
-        if not math.isfinite(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
+        if not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
         if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}:
             raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")
@@ -153,13 +161,13 @@ class Config:
             raise ValueError("retention: zdr / kv / logs_and_kv")
         if not 1 <= self.cache_ttl_seconds <= 3600:
             raise ValueError("cache TTL must be 1..3600 seconds")
-        if not math.isfinite(self.cache_pressure_threshold) or not 0 < self.cache_pressure_threshold <= 1:
+        if not finite_number(self.cache_pressure_threshold) or not 0 < self.cache_pressure_threshold <= 1:
             raise ValueError("cache_pressure_threshold must be (0, 1]")
         if not all(1 <= x <= 65535 for x in (self.port, self.backend_port)) or self.port == self.backend_port:
             raise ValueError("invalid or conflicting ports")
         if self.request_timeout_seconds < 1 or self.max_body_bytes < 1024 or self.max_output_tokens < 1:
             raise ValueError("invalid request limits")
-        if not math.isfinite(self.temperature) or not math.isfinite(self.top_p) or not 0 <= self.temperature <= 2 or not 0 < self.top_p <= 1:
+        if not finite_number(self.temperature) or not finite_number(self.top_p) or not 0 <= self.temperature <= 2 or not 0 < self.top_p <= 1:
             raise ValueError("invalid sampling defaults")
         if self.safety_url:
             raise ValueError("safety_url is retired: select an in-process safety_backend")
@@ -187,10 +195,10 @@ class Config:
             raise ValueError("safety_device must be cpu or cuda:<logical index>")
         if type(self.safety_max_state_tokens) is not int or not 1 <= self.safety_max_state_tokens <= 32768:
             raise ValueError("invalid safety_max_state_tokens")
-        if type(self.safety_deny_threshold) not in {int, float} or not math.isfinite(self.safety_deny_threshold) or not 0.5 <= self.safety_deny_threshold <= 1:
+        if type(self.safety_deny_threshold) not in {int, float} or not finite_number(self.safety_deny_threshold) or not 0.5 <= self.safety_deny_threshold <= 1:
             raise ValueError("invalid safety_deny_threshold")
-        if (not math.isfinite(self.safety_timeout_seconds) or not 0 < self.safety_timeout_seconds <= 60
-                or not math.isfinite(self.cache_reset_timeout_seconds) or not 0 < self.cache_reset_timeout_seconds <= 60
+        if (not finite_number(self.safety_timeout_seconds) or not 0 < self.safety_timeout_seconds <= 60
+                or not finite_number(self.cache_reset_timeout_seconds) or not 0 < self.cache_reset_timeout_seconds <= 60
                 or not 1 <= self.load_timeout_seconds <= 7200 or not 1 <= self.shutdown_timeout_seconds <= 120):
             raise ValueError("invalid operation timeout")
         if not self.api_key_env or not 1 <= self.mtp_draft_tokens <= 8:

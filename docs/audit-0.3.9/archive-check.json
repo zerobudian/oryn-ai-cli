@@ -1,0 +1,17 @@
+[
+  {
+    "archive": "upstream/archives/vllm-upstream.tar.gz",
+    "sha256": "3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435",
+    "matched": true
+  },
+  {
+    "archive": "upstream/archives/openjev-upstream.tar.gz",
+    "sha256": "d6287b0311c290b5e90db18b9e0621e60551dd087944228f6769fd7f3a23e7af",
+    "matched": true
+  },
+  {
+    "archive": "upstream/archives/decider-upstream.tar.gz",
+    "sha256": "2e35b1566396c89e60b53bee4de734390a85ced4e85495f924062fcfa0d7a0d3",
+    "matched": true
+  }
+]

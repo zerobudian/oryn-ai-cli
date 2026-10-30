@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,20 @@ import unittest
 
 
 class AuditRunnerTests(unittest.TestCase):
+    def test_validation_scripts_import_checkout_before_an_old_installation(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old = root / "budian"
+            old.mkdir()
+            (old / "__init__.py").write_text("raise RuntimeError('obsolete installed package was imported')\n")
+            for name in ("validate_gpu.py", "validate_openjev.py", "validate_decider.py", "validate_local_middleware.py"):
+                with self.subTest(script=name):
+                    result = subprocess.run([sys.executable, str(project / "tools" / name), "--help"],
+                        cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("usage:", result.stdout)
+
     def test_full_audit_rejects_empty_skipped_or_expected_failure_suites(self):
         runner = Path(__file__).resolve().parents[1] / "tools/run_tests.py"
         cases = [

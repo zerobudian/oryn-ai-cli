@@ -39,6 +39,9 @@ def source_contract(root):
     linear = (root / "vllm/model_executor/layers/linear.py").read_text()
     results.append({"symbol": "linear loader-v2 registration", "matched": "def register_weight_loader_v2_supported_method" in linear})
     results.append({"symbol": "generic MTP adaptive verification flag and online estimator", "matched": source_support(root / "vllm")})
+    routers = (root / "vllm/entrypoints/launchers/api_server/routers.py").read_text()
+    results.append({"symbol": "cache handlers require development mode upstream; private cache bridge is necessary",
+                    "matched": "if envs.VLLM_SERVER_DEV_MODE:" in routers and "register_vllm_dev_api_routers(app)" in routers})
     return results
 
 
@@ -73,6 +76,11 @@ def main():
                                 cwd=root, capture_output=True, text=True, timeout=120)
         (output / "adaptive-cpu.txt").write_text(result.stdout + result.stderr)
         checks["upstream_adaptive_cpu_math"] = result.returncode == 0
+        result = subprocess.run([args.test_python, str(root / "tools/validate_cache_cpu.py"),
+                                 "--upstream", args.upstream, "--output", str(output / "cache-cpu.json")],
+                                cwd=root, capture_output=True, text=True, timeout=30)
+        (output / "cache-cpu.txt").write_text(result.stdout + result.stderr)
+        checks["upstream_cache_handlers_cpu"] = result.returncode == 0
     versions = {p: importlib.metadata.version(p) for p in ("ruff", "bandit")}
     report = {"schema": 2, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
               "test_summary": json.loads((output / "tests-summary.json").read_text()) if (output / "tests-summary.json").exists() else None,

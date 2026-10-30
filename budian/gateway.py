@@ -234,7 +234,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         for name, low, high in (("temperature", 0, 2), ("top_p", 0, 1), ("presence_penalty", -2, 2), ("frequency_penalty", -2, 2)):
             if name in body:
                 value = body[name]
-                if type(value) not in {int, float} or not math.isfinite(value) or not low <= value <= high or (name == "top_p" and value == 0):
+                if type(value) not in {int, float} or not low <= value <= high or (name == "top_p" and value == 0):
                     return error(f"invalid {name}", 400)
         for name in ("max_tokens", "max_completion_tokens"):
             if name in body and (type(body[name]) is not int or not 1 <= body[name] <= config.max_output_tokens):

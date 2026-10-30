@@ -1,0 +1,391 @@
+{
+  "baseline_commit": "4de1fad533b96f28dcc1a7c7a599da196a05caa0",
+  "method": "manual source review plus CPU regression, static scans and pinned-upstream contracts; not a line audit of the full upstream tree",
+  "files": [
+    {
+      "path": ".github/workflows/cpu-audit.yml",
+      "sha256": "036e5c0e5a6517aa99f7517a0eddbad3280c08f6824fc0c234a0672c65fdac45",
+      "bytes": 2481
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    {
+      "path": "MANIFEST.in",
+      "sha256": "64884baf53d93ea635d0fb72c2675f2971031f275fdd87b02e1b76f9fea53e88",
+      "bytes": 316
+    },
+    {
+      "path": "NOTICE",
+      "sha256": "196e6d87ccb083b23cff33bdec41abd6f1b1af86993c9901c2b758d7334dca60",
+      "bytes": 1040
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "sha256": "9a9b211ef07bb5c0667a77bacbe0f9122acb97e728dd82ae59d9e1fb5385eb6d",
+      "bytes": 1560
+    },
+    {
+      "path": "budian/__init__.py",
+      "sha256": "2e95fc026d3433b658c1369c25fd187c11f4127806c4807615d04989e02c7ec2",
+      "bytes": 100
+    },
+    {
+      "path": "budian/backend_cache.py",
+      "sha256": "7b1657fdd2ca1b3a1f5718bbebd6453816dda16f52e1993f0b7681dba6ba5104",
+      "bytes": 2321
+    },
+    {
+      "path": "budian/benchmark.py",
+      "sha256": "48fe2cfb135372ba473d2adeb61b75f7d9680fb0dea138fcab9d38eb917fd1a4",
+      "bytes": 8623
+    },
+    {
+      "path": "budian/cli.py",
+      "sha256": "3679ab7b4e982abdaab4156a79162b4b052cd2185603e2f2a7acb6a05006f776",
+      "bytes": 15811
+    },
+    {
+      "path": "budian/compatibility.py",
+      "sha256": "33679a44c81ed54500e53436d38316e13630e31022e199da3e5c64845e8486a7",
+      "bytes": 8070
+    },
+    {
+      "path": "budian/config.py",
+      "sha256": "ca16cae2a144119519eeff3f48a396ae4c387da5b22f2f6ec67ff8746f38fda0",
+      "bytes": 14537
+    },
+    {
+      "path": "budian/conversion.py",
+      "sha256": "6527b03601f937c1faaafdbd4851fc619b509e65f0ca83540877535a2b462bfe",
+      "bytes": 22053
+    },
+    {
+      "path": "budian/decision_models.py",
+      "sha256": "aae6e817f831a1b61c771aff715036f39502b5704d51f6b18e90b4cfe05a7e9d",
+      "bytes": 3103
+    },
+    {
+      "path": "budian/evaluation.py",
+      "sha256": "ad1f3ed88100b9874b418b8a7210ed707f82b29aa10b72601bcb818b154a9d23",
+      "bytes": 6830
+    },
+    {
+      "path": "budian/gateway.py",
+      "sha256": "95a7ef73897b2d0070c81fac5056b0027b69aff2f0168a2aa76584f47a3db5e6",
+      "bytes": 20477
+    },
+    {
+      "path": "budian/hardware.py",
+      "sha256": "96d3cc2c05cc7da222cf36f51fd9d410d83ae009d4ccf8472d5defd04f07fb23",
+      "bytes": 3589
+    },
+    {
+      "path": "budian/host_kv.py",
+      "sha256": "ae3c03c4b1c893ab5dc131bebdd69ace33a00758d73f8676dc84e8bfb75f1542",
+      "bytes": 6043
+    },
+    {
+      "path": "budian/local_safety.py",
+      "sha256": "bf9b011a32ed91a7c891685fdfd88096863f59eb7c3c56ddea13881689ce6fed",
+      "bytes": 8817
+    },
+    {
+      "path": "budian/model.py",
+      "sha256": "decd34c1c1d0972702b44a6c8a11aba2addaeab63415483cb4349de6200a5781",
+      "bytes": 8163
+    },
+    {
+      "path": "budian/openjev06.py",
+      "sha256": "3360498152f2768cee0d790eae49cc340136c30ed840ed84c368a8f60c26b8b8",
+      "bytes": 4727
+    },
+    {
+      "path": "budian/optimization.py",
+      "sha256": "9ed80d64a1f21e46bbae1d75aa143c36125bc199be646b764d12828d90f4ebb7",
+      "bytes": 5988
+    },
+    {
+      "path": "budian/protocol.py",
+      "sha256": "2763e16a49630187185df8701e1daca3be1e19a6e46be75d24155740aef24500",
+      "bytes": 1278
+    },
+    {
+      "path": "budian/repository.py",
+      "sha256": "e5392e378b3a106bdc202875737137d83ae946a9528fe764b02245fed5e87b1f",
+      "bytes": 8723
+    },
+    {
+      "path": "budian/responses.py",
+      "sha256": "030d2e0dcd1b6c8769299016525c925bb9fce5075e2f6ff6f1152e402b6afffa",
+      "bytes": 11436
+    },
+    {
+      "path": "budian/rtx_kernels.py",
+      "sha256": "8d2f803df37990470fe3515453f72c77b5f5118fd9280453ffefbbfe7723ec37",
+      "bytes": 4506
+    },
+    {
+      "path": "budian/rtx_policy.py",
+      "sha256": "4715caac22629b6ec779f64dc8c94d0de7938615c3b88ea80f3c809fc748ce16",
+      "bytes": 2607
+    },
+    {
+      "path": "budian/rtx_vllm_linear.py",
+      "sha256": "69478e1243023896ac71fe0e6c669fa1ef22c748433cf2598957f08f6c09a60b",
+      "bytes": 3234
+    },
+    {
+      "path": "budian/runtime.py",
+      "sha256": "f84376a8723cd81d6920c03a905c9376effdf6d921dda229fb1b80ef37e6ea87",
+      "bytes": 13944
+    },
+    {
+      "path": "budian/speculation.py",
+      "sha256": "f0c256d74934713f6d55c6f5a5d2ec23f5335e784ab12ff7648ba6366b296f75",
+      "bytes": 3288
+    },
+    {
+      "path": "budian/vllm_plugin.py",
+      "sha256": "6cf63a0a864a6b45df05cb4206cddf734308ca4bdb6654edc667310cf8451e32",
+      "bytes": 1038
+    },
+    {
+      "path": "budian/vllm_quant.py",
+      "sha256": "f5183c2679f02162a08766bb05bc4e32512cbbee510426fba29f6f4e05b47047",
+      "bytes": 2988
+    },
+    {
+      "path": "budian/worker.py",
+      "sha256": "a1d4f9ca1ba8b8ce10400f0d52800c43406d2dff89a3822839b5fa46a0bd8f39",
+      "bytes": 5501
+    },
+    {
+      "path": "examples/ada.json",
+      "sha256": "0292408cd260d605b7d7ff8fdfb6589ea0e1e23716727598dff9957acc9c8a00",
+      "bytes": 1605
+    },
+    {
+      "path": "examples/blackwell-autodl.json",
+      "sha256": "a8a78d8db3b01b7883d1462d76dcb8bd670b60f74ebe603e85d10a593189e058",
+      "bytes": 1772
+    },
+    {
+      "path": "examples/blackwell-sm100.json",
+      "sha256": "b735f38ffdc01c0b19aef56236b4a6cdd9064a82b6cb32092d2983340a9b119b",
+      "bytes": 1617
+    },
+    {
+      "path": "examples/blackwell-sm120.json",
+      "sha256": "81d2564b35819dafaa733944fc9d792ccf5ea05afa7bc3cedfbf825a9f3c1668",
+      "bytes": 1617
+    },
+    {
+      "path": "examples/budian.json",
+      "sha256": "99ce3670ca8bce4ca3062d812a94a2a0c654da95b9484bcecc7cfef6ee81cc6d",
+      "bytes": 1885
+    },
+    {
+      "path": "examples/decider-local.json",
+      "sha256": "e477cb7178556c2677338438b4c142518172ddf90ce602b36855e360cd2f2d05",
+      "bytes": 1609
+    },
+    {
+      "path": "examples/evidence.template.json",
+      "sha256": "4e910c6fd66751ab162070c6ada18efd613c5aa7f3f7740f3a58a9667456b153",
+      "bytes": 1172
+    },
+    {
+      "path": "examples/openjev-local.json",
+      "sha256": "85402323000fddbe4e7c513e8ff9b9022e46bd22cf12cc7395ff79d2f04d93c8",
+      "bytes": 1609
+    },
+    {
+      "path": "examples/portable.json",
+      "sha256": "e1257b530a073d7b26806ec0fb466777ad0f388bbe193f001bde2e363249c6aa",
+      "bytes": 1606
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "955dd6fbd8b9cb533ec1509b3c30507249549de7bcfb4c77ca3297db9f8da4c1",
+      "bytes": 1417
+    },
+    {
+      "path": "tests/test_audit.py",
+      "sha256": "259a785f035b3b64ee9e84aa7bf70b812eeaff4af56b403d97e5291681a538b2",
+      "bytes": 2459
+    },
+    {
+      "path": "tests/test_backend_cache.py",
+      "sha256": "a5a582543d14ed1d32da8101c1e5aebed0c7243004bf8eee33f407969f5a092a",
+      "bytes": 3413
+    },
+    {
+      "path": "tests/test_benchmark.py",
+      "sha256": "c52c8b5a2523acce4d7427e8dfd73d1ff881240cc7f2f731f6c1d1ee8a749cd2",
+      "bytes": 2863
+    },
+    {
+      "path": "tests/test_cli.py",
+      "sha256": "78a38ea59e215d5f4e5ddf31fde956bb841e3f6e684feb0fc66cf5ba71e3d689",
+      "bytes": 4358
+    },
+    {
+      "path": "tests/test_compatibility.py",
+      "sha256": "59b0477bf24ec816593f12ac6c533a8a7dfa0080a246ff221d56db9be19e6927",
+      "bytes": 5024
+    },
+    {
+      "path": "tests/test_conversion.py",
+      "sha256": "964b28b36c143e5c5b43cd3747248f8847a0aa63c6020bbc5777cdb2c02f6c94",
+      "bytes": 9967
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "a5115b28e214098ef77dc5db383e9c08751b58832884ed9f10195492ca391925",
+      "bytes": 4720
+    },
+    {
+      "path": "tests/test_evaluation.py",
+      "sha256": "93aaaffe462517f7a6c2edde8a9598997e5512d0b1739573ac7403c5cf2c1778",
+      "bytes": 2424
+    },
+    {
+      "path": "tests/test_gateway.py",
+      "sha256": "169212b583eda752e60f1e6939d27f4972867dd2df127ad2a3025157c08709d6",
+      "bytes": 13875
+    },
+    {
+      "path": "tests/test_gpu_harness.py",
+      "sha256": "8822117759b48c54231711e4a3c5838474c1f9aaecc3a0bc4dd82bcef31f5f42",
+      "bytes": 3637
+    },
+    {
+      "path": "tests/test_host_kv.py",
+      "sha256": "056e682dd07d99dbe57f586a55943c53e48abdca813e28382fc5e801fb5aeea2",
+      "bytes": 12055
+    },
+    {
+      "path": "tests/test_local_safety.py",
+      "sha256": "6bae1aece5bc7eed632b05f15b7f9dc088d0ac150672d2c850337253db064683",
+      "bytes": 3708
+    },
+    {
+      "path": "tests/test_optimization.py",
+      "sha256": "1382533bb8b0667b083521804be4b1f4ef01b8558b5f36e885696f220ff99763",
+      "bytes": 4154
+    },
+    {
+      "path": "tests/test_protocol.py",
+      "sha256": "56d9640c64ee6cdb90c8e022059d0f2f257ff7a7bf6ff4ed88819180a90bb663",
+      "bytes": 2135
+    },
+    {
+      "path": "tests/test_repository.py",
+      "sha256": "936c8dfbc96f3b47bffc124e5e21792a0c746182653de1c4d91559ecf9436e87",
+      "bytes": 10538
+    },
+    {
+      "path": "tests/test_responses.py",
+      "sha256": "47617f80641fdb5e3311e2515423eb283a8e25fcc67b0a225b9294236ff6ea87",
+      "bytes": 6780
+    },
+    {
+      "path": "tests/test_restore_sources.py",
+      "sha256": "e1d748d0c48618a036801815092a1c6bcf34a0d266188439208862b201bbbb48",
+      "bytes": 2641
+    },
+    {
+      "path": "tests/test_rtx_kernels.py",
+      "sha256": "bd86322437dab368f58aeb026dd223cc98d0aa0ec05cbd6ca65cd019d5bdab06",
+      "bytes": 7921
+    },
+    {
+      "path": "tests/test_rtx_policy.py",
+      "sha256": "14e981935c9f9254396d6c7dee777c76ae8dfcf5b03bf116c77fa0f8f3b09443",
+      "bytes": 5691
+    },
+    {
+      "path": "tests/test_service.py",
+      "sha256": "6f1c2071b0f2a3679f2adc7ce078129fa313908ea5aa337f6ffd18d808c9fdf9",
+      "bytes": 10979
+    },
+    {
+      "path": "tests/test_speculation.py",
+      "sha256": "bbbc2903ae52367b23eafe55d20532c8cb0e768a1585c1b2b9a034acb251aa0a",
+      "bytes": 7331
+    },
+    {
+      "path": "tests/test_vllm_plugin.py",
+      "sha256": "d42dd500ac61c6e9461082ae2cfdc17a8ef70a16ec8ac2b96fc309eb37abf9e4",
+      "bytes": 2679
+    },
+    {
+      "path": "tools/audit.py",
+      "sha256": "b330740591d7779d52992754e3791eacf20ea153a81beaab4a2432feba986568",
+      "bytes": 6285
+    },
+    {
+      "path": "tools/build.py",
+      "sha256": "2d9fd648d96b8867694fa187e9bace940b7e5f5eeeb01cbb3f23278db74c9c69",
+      "bytes": 826
+    },
+    {
+      "path": "tools/restore_sources.py",
+      "sha256": "88d27dc7831ef065ed00e4ae089deb733dfb8f1ebbfa0da04b500a1cee2d56ae",
+      "bytes": 2489
+    },
+    {
+      "path": "tools/run_tests.py",
+      "sha256": "468d07e0bad84da0299918b5d256a0895daca9261990b5cd9d41e7b9cec21e45",
+      "bytes": 1359
+    },
+    {
+      "path": "tools/validate_adaptive_cpu.py",
+      "sha256": "e8e2842007e7cdd8150f147448c66241a033d3524b1c08e1205ac840bec74fd0",
+      "bytes": 3279
+    },
+    {
+      "path": "tools/validate_cache_cpu.py",
+      "sha256": "05ec04f8180f60e99f63d67ea04e0387b5b9a033884ea5ac1e05a9687960d121",
+      "bytes": 5712
+    },
+    {
+      "path": "tools/validate_decider.py",
+      "sha256": "133d603ec3ca6af9193b205502f3af33f797053911469f30df04baa56c5efb91",
+      "bytes": 2262
+    },
+    {
+      "path": "tools/validate_gpu.py",
+      "sha256": "65ccf0cceae47177568e192dd7da9abafcc62148b497b7867378a272335eb038",
+      "bytes": 8370
+    },
+    {
+      "path": "tools/validate_installed.py",
+      "sha256": "aad774f3f9c1afad42b677b73385acef175df60f217deab7e65f61b6ccabdc3b",
+      "bytes": 6128
+    },
+    {
+      "path": "tools/validate_local_middleware.py",
+      "sha256": "6a9969ec6f7f5902e8d35adc9cfe429a079e143af826f19d29c1776dcd49be50",
+      "bytes": 2614
+    },
+    {
+      "path": "tools/validate_openjev.py",
+      "sha256": "dfd8b28a35f1ca68acd128207e6c5148d363338bde5353f1310f6654f72810bd",
+      "bytes": 4864
+    },
+    {
+      "path": "tools/verify_upstream.py",
+      "sha256": "78cea7d7a001131d6e27af290f0e3c79d032dd4ce1829b5eb048c08c49923fc2",
+      "bytes": 1820
+    },
+    {
+      "path": "tools/vllm_build.py",
+      "sha256": "eefff84545339e120a6f797e5147f93758ebdc678ac96d6c76e155cc92fabef7",
+      "bytes": 2974
+    }
+  ]
+}

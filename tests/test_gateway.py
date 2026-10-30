@@ -224,6 +224,18 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post(route, content=raw)).status_code, 400)
         self.assertEqual(self.seen, [])
 
+    async def test_huge_integer_sampling_parameters_return_400_and_do_not_leak_slots(self):
+        for route in ("/v1/chat/completions", "/v1/completions", "/v1/responses"):
+            payload = {"input": "test"} if route.endswith("responses") else (
+                {"prompt": "test"} if route == "/v1/completions" else
+                {"messages": [{"role": "user", "content": "test"}]})
+            for name in ("temperature", "top_p", "presence_penalty", "frequency_penalty"):
+                for number in (10**400, -(10**400)):
+                    result = await self.client.post(route, json={**payload, name: number})
+                    self.assertEqual(result.status_code, 400)
+        self.assertEqual(self.seen, [])
+        self.assertEqual((await self.post()).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
