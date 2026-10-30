@@ -14,7 +14,7 @@ import uvicorn
 
 from .config import load
 from .gateway import create_app
-from .runtime import claim_service, command, release_service
+from .runtime import claim_service, command, release_service, write_metadata
 from .hardware import detect
 from .optimization import resolve
 from .rtx_policy import runtime_environment
@@ -35,7 +35,7 @@ async def run(path):
         except (OSError, ValueError, AttributeError):
             previous = None
         if previous not in {"backend_failed", "load_timeout"}:
-            state.write_text(json.dumps({"phase": "failed", "error_type": type(exc).__name__}))
+            write_metadata(state, {"phase": "failed", "error_type": type(exc).__name__})
         raise
     finally:
         release_service(config)
@@ -59,7 +59,7 @@ async def _run(config, path):
     backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
-        state.write_text(json.dumps({"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host}))
+        write_metadata(state, {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host})
     server = None
     stopping = False
     loop = asyncio.get_running_loop()

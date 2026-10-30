@@ -1,6 +1,6 @@
 """Select parsers from the actual local template, with explicit overrides."""
-import json
 from pathlib import Path
+from .model import json_object
 
 
 def resolve_protocol(config):
@@ -9,7 +9,7 @@ def resolve_protocol(config):
     for path in (root / "chat_template.jinja", root / "tokenizer_config.json"):
         if path.is_file():
             if path.suffix == ".json":
-                value = json.loads(path.read_text()).get("chat_template", "")
+                value = json_object(path.read_text()).get("chat_template", "")
                 if isinstance(value, str):
                     text += value
             else:

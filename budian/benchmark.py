@@ -26,7 +26,10 @@ async def sample_memory(stop, peaks):
                 return
             for row in output.decode().strip().splitlines():
                 uuid, used = row.split(",")
-                peaks[uuid.strip()] = max(peaks.get(uuid.strip(), 0), float(used.strip()))
+                value = float(used.strip())
+                if not uuid.strip() or not math.isfinite(value) or value < 0:
+                    raise ValueError("invalid GPU memory sample")
+                peaks[uuid.strip()] = max(peaks.get(uuid.strip(), 0), value)
         except (OSError, ValueError):
             return
         try:
@@ -44,6 +47,7 @@ async def measure(client, url, key, model, case, output_tokens):
     first = last = None
     usage = None
     completed = False
+    finished = False
     try:
         async with client.stream("POST", url.rstrip("/") + "/v1/chat/completions",
                                  headers={"Authorization": f"Bearer {key}"},
@@ -66,23 +70,31 @@ async def measure(client, url, key, model, case, output_tokens):
                 for choice in event.get("choices", []):
                     if not isinstance(choice, dict) or not isinstance(choice.get("delta", {}), dict):
                         raise ValueError("invalid stream choice")
+                    if choice.get("index", 0) != 0:
+                        raise ValueError("unexpected output sequence")
+                    if choice.get("finish_reason") is not None:
+                        if choice["finish_reason"] not in {"stop", "length", "tool_calls", "function_call"}:
+                            raise ValueError("unsuccessful stream finish")
+                        finished = True
                     delta = choice.get("delta", {})
                     if delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning") or delta.get("tool_calls"):
                         first = now if first is None else first
                         last = now
                 if event.get("usage"):
                     usage = event["usage"]
-        if not completed or not isinstance(usage, dict) or first is None:
+        if not completed or not finished or not isinstance(usage, dict) or first is None:
             raise ValueError("missing stream terminator, usage or output chunks")
         if any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("prompt_tokens", "completion_tokens")) or usage["completion_tokens"] == 0:
             raise ValueError("invalid token usage")
         if usage["prompt_tokens"] != case["input_tokens"]:
             raise ValueError("actual prompt tokens differ from corpus tokenizer count")
         generated = usage["completion_tokens"]
+        if generated > output_tokens:
+            raise ValueError("output usage exceeds requested budget")
         return {"ok": True, "input_tokens": usage["prompt_tokens"], "output_tokens": generated,
                 "ttft_s": first - started, "tpot_s": (last - first) / (generated - 1) if generated > 1 else None,
                 "elapsed_s": time.perf_counter() - started}
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError) as e:
         return {"ok": False, "error_type": type(e).__name__}
 
 

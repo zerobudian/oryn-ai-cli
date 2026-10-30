@@ -1,0 +1,106 @@
+# 全部配置参考（0.3.10）
+
+配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
+
+本表逐项对应当前 Config / Repository 的全部字段。完整 BF16 模型不是发行目标；`activation_dtype=bfloat16` 和 BF16 KV/敏感层仍保留。FP8/FP4 权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换。
+
+## 仓库字段
+
+主模型尚未训练完成，URL、ID、版本与路径预留为空。MC 的镜像版本和校验清单必须独立配置。
+
+| 字段 | 默认值 | 含义与约束 |
+|---|---|---|
+| `repository.provider` | `"auto"` | auto 优先 HF、备用 MC；可选 local/huggingface/modelscope。 |
+| `repository.repo_id` | `""` | 主来源仓库 ID 或 HTTPS URL；空表示待配置。 |
+| `repository.revision` | `""` | 主来源 revision；HF 成功下载后固定为 commit。 |
+| `repository.path` | `""` | 本地已合并模型目录；空表示待配置。 |
+| `repository.download_dir` | `"models"` | 主模型下载目录。 |
+| `repository.min_free_gib` | `40` | 下载前的空闲磁盘检查门槛，不是下载峰值占用保证。 |
+| `repository.checksums` | `{}` | 主来源文件名到小写 SHA256 的映射。 |
+| `repository.modelscope_repo_id` | `""` | 自动回退时单独填写的 MC 镜像，不从 HF 名称推断。 |
+| `repository.modelscope_revision` | `""` | MC 镜像固定版本。 |
+| `repository.modelscope_checksums` | `{}` | MC 镜像完整权重/配置/tokenizer 校验清单。 |
+| `repository.connectivity_timeout_seconds` | `3.0` | 两站探测的 HTTP 操作超时，范围 (0,30] 秒，非严格总墙钟预算。 |
+
+## 服务与推理字段
+
+| 字段 | 默认值 | 含义与约束 |
+|---|---|---|
+| `host` | `"127.0.0.1"` | 公网关监听地址；后端固定监听 loopback。 |
+| `port` | `8000` | 公网关端口，1..65535。 |
+| `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
+| `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
+| `api_compatibility` | `"compatible"` | compatible 默认兼容规范化；strict 检查原始支持字段。 |
+| `verification_mode` | `"standard"` | standard 提示未验证；verified 要求环境与逐张量 evidence 匹配。 |
+| `enable_auto_tool_choice` | `true` | 仅在找到/配置工具 parser 时打开自动工具选择。 |
+| `tool_call_parser` | `"auto"` | auto 读取实际模板标记；null 关闭，或显式 parser 名。 |
+| `reasoning_parser` | `"auto"` | auto 识别 think 标记；null 关闭，或显式 parser 名。 |
+| `max_model_len` | `32768` | 总上下文上限 1..131072，必须由模型和容量支持。 |
+| `max_num_seqs` | `4` | 序列并发容量 1..64；请求 n 按序列计费。 |
+| `tensor_parallel_size` | `1` | TP GPU 数量，正整数。 |
+| `gpu_memory_utilization` | `0.85` | 用户启动显存比例 (0,1)；CPU KV 模式还受额外余量限制。 |
+| `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
+| `retention` | `"zdr"` | zdr / kv / logs_and_kv；应用留存策略，不承诺物理内存擦除。 |
+| `cache_ttl_seconds` | `900` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒。 |
+| `cache_pressure_threshold` | `0.95` | vLLM KV pool gauge 清理阈值 (0,1]，与整卡显存压力不同。 |
+| `api_key_env` | `"BUDIAN_API_KEY"` | 保存外部网关密钥的环境变量名；配置不保存实际密钥。 |
+| `request_timeout_seconds` | `3600` | 后端 HTTP 超时，正整数秒；不是严格总生成墙钟时限。 |
+| `max_body_bytes` | `33554432` | 请求体大小限制，至少 1024 字节。 |
+| `max_output_tokens` | `4096` | 每条请求可设置的输出上限，正整数。 |
+| `temperature` | `0.6` | 默认采样温度 0..2。 |
+| `top_p` | `0.95` | 默认采样 top-p，(0,1]。 |
+| `vision_enabled` | `false` | 默认关闭；启用仍需真实视觉权重支持，仅接受内联 Base64 图片。 |
+| `mtp_enabled` | `false` | 默认关闭；真实 MTP 权重确认后显式开启。 |
+| `mtp_draft_tokens` | `1` | 草稿长度上限 1..8；不是最佳长度或每步固定预算。 |
+| `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |
+| `mtp_profile_context_len` | `null` | null 使用合法继承值或 min(8192,max_model_len)；显式值须在总上下文内。 |
+| `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB，ZDR 禁止。 |
+| `host_ram_reserve_gib` | `8` | CPU KV 预算和运行压力检查的主机内存余量。 |
+| `gpu_kv_cycle_seconds` | `600` | CPU KV 模式下全局 GPU 清理周期，1..3600 秒。 |
+| `host_kv_cycle_seconds` | `1800` | CPU KV 模式下全局整代清理周期，至少 GPU 周期，最多 3600 秒。 |
+| `evidence_path` | `"evidence.json"` | 验收记录路径；人工 passed 不是独立测量证明。 |
+| `state_dir` | `".budian"` | 服务身份、状态及可选日志目录；不应放入 Git。 |
+| `safety_url` | `null` | 已退役；不得填写分类 API URL。 |
+| `safety_timeout_seconds` | `0.25` | 本地决策等待总预算 (0,60] 秒；含排队与计算等待。 |
+| `safety_timeout_action` | `"allow"` | allow 默认未完成放行；reject 可选择返回 504。 |
+| `cache_reset_timeout_seconds` | `10` | 单次缓存 reset HTTP 超时 (0,60] 秒。 |
+| `load_timeout_seconds` | `1800` | 后端加载等待 1..7200 秒。 |
+| `shutdown_timeout_seconds` | `30` | 停止时的等待预算 1..120 秒，之后清理进程组。 |
+| `performance_profile` | `"auto"` | auto / portable / ada / blackwell_sm100 / blackwell_sm120；Ada auto 走 portable。 |
+| `rtx_architecture_optimization` | `true` | 开启合适 SM120 budian_mx 层的专项选择；portable 时关闭。 |
+| `activation_dtype` | `"bfloat16"` | 激活 dtype，bfloat16/auto/half/float32；不是整模型权重精度开关。 |
+| `chunked_prefill` | `null` | null 沿用自动候选/上游；可显式 bool。 |
+| `max_num_batched_tokens` | `null` | null 自动；显式 1..131072，须覆盖序列数和相应 prefill 条件。 |
+| `enforce_eager` | `null` | null 自动；true 不能与 adaptive MTP 同时启用。 |
+| `cudagraph_capture_sizes` | `null` | null 自动；或排序、唯一的正整数列表；eager 时不传。 |
+| `attention_backend` | `null` | null 沿用上游；显式 backend 必须实际支持。 |
+| `moe_backend` | `"auto"` | auto 默认；显式覆盖不会被本项目专项选择擅自替换。 |
+| `safety_backend` | `"disabled"` | disabled / openjev_06 / decider_08；本地进程内，可关闭。 |
+| `safety_model_path` | `"models/decision/待配置"` | 独立决策模型目录；默认占位，不是主模型地址。 |
+| `safety_base_path` | `"models/decision/qwen3-0.6b"` | OpenJev LoRA 的本地基础模型目录。 |
+| `safety_device` | `"cpu"` | cpu 或 cuda:<逻辑索引>，与主模型资源分配独立核对。 |
+| `safety_max_state_tokens` | `2048` | 决策输入预算 1..32768；超出不偷偷截断，按未完成处理。 |
+| `safety_deny_threshold` | `0.8` | 拒绝概率阈值 [0.5,1]；不能用阈值替代准确率评测。 |
+
+## 常见组合
+
+```bash
+# BF16 KV：默认激活保持 BF16；不表示使用全 BF16 权重
+oryn config set activation_dtype bfloat16
+oryn config set kv_cache_dtype bfloat16
+# FP8 KV：需分别完成缩放和质量验收
+oryn config set kv_cache_dtype fp8
+# 默认 MTP AV 需要 CUDA Graph；关闭 AV 可保留固定路径
+oryn config set mtp_enabled true
+oryn mtp-plan
+# GPU + RAM KV：显式选择留存；先检查 /dev/shm、RAM 和模型支持
+oryn config set retention kv
+oryn config set cpu_kv_cache_gib null
+oryn host-kv-plan
+```
+
+这些命令只配置/规划；不代替 GPU 或模型验收。CPU KV 池预分配，不能在线缩放；内存压力持续时应停止并减小池重启。GPU 10 分钟和 CPU 30 分钟是全局代次，不是每会话空闲倒计时，也不承诺保留 30 份 128K。
+
+`/health` 是 readiness：后端不可达、资源保护未通过或缓存清理待完成时返回 503。并发/排空导致的新请求超限返回 429；清理失败返回 503 并等待重试，失败不会延长缓存期限或提前换盐。
+
+完整步骤见 [安装与运行](getting-started.md)，各功能验收边界见 [文档索引](README.md)。

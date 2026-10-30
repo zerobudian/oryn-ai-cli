@@ -6,12 +6,19 @@ Full conversation input is required, so ZDR and the local decision gate apply.
 import json
 import secrets
 import time
-from .compatibility import normalize
+from .compatibility import FIELDS, normalize
+
+RESPONSE_FIELDS = (FIELDS - {"messages", "prompt", "max_tokens", "max_completion_tokens", "response_format", "n", "best_of"}) | {
+    "input", "instructions", "previous_response_id", "background", "text", "reasoning", "store", "include",
+    "conversation", "truncation", "max_output_tokens", "metadata", "user", "service_tier", "safety_identifier",
+    "prompt_cache_key", "prompt_cache_retention"}
 
 
-def to_chat(body):
+def to_chat(body, mode="compatible"):
     if not isinstance(body, dict):
         raise ValueError("JSON object required")
+    if mode == "strict" and set(body) - RESPONSE_FIELDS:
+        raise ValueError("unsupported Responses request fields")
     if body.get("previous_response_id") or body.get("background"):
         raise ValueError("stateless Responses requires full input and background=false")
     messages = []

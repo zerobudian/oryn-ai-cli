@@ -9,6 +9,15 @@ from test_optimization import gpu
 
 
 class HostKVTests(unittest.TestCase):
+    def test_large_finite_gib_settings_fail_capacity_checks_without_overflow(self):
+        memory = {'total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
+        for field in ('cpu_kv_cache_gib', 'host_ram_reserve_gib'):
+            c = Config(retention='kv', cpu_kv_cache_gib=8)
+            setattr(c, field, 1e308)
+            c.validate()
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'CPU KV pool'):
+                plan(c, memory)
+
     def test_real_reader_applies_cgroup_v2_and_v1_limits(self):
         from pathlib import Path
         from types import SimpleNamespace

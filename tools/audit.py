@@ -2,6 +2,7 @@
 import argparse
 import ast
 import compileall
+import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -55,6 +56,14 @@ def main():
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     checks = {"bytecode_compile": compileall.compile_dir(root / "budian", quiet=1)}
+    archives = []
+    for spec in json.loads((root / "upstream/SOURCES.json").read_text())["sources"]:
+        path = (root / "upstream" / spec["archive"]).resolve()
+        if not path.is_relative_to(root / "upstream"):
+            raise ValueError("unsafe upstream archive path")
+        matched = path.is_file() and path.stat().st_size == spec["bytes"] and hashlib.sha256(path.read_bytes()).hexdigest() == spec["sha256"]
+        archives.append({"archive": spec["archive"], "sha256": spec["sha256"], "matched": matched})
+    checks['upstream_archives'] = bool(archives) and all(x['matched'] for x in archives)
     commands = {"ruff": [sys.executable, "-m", "ruff", "check", "budian", "tools", "tests", "--select", "F,E9", "--output-format", "json"],
                 "bandit": [sys.executable, "-m", "bandit", "-r", "budian", "-f", "json", "-q"],
                 "tests": [args.test_python, str(root / "tools/run_tests.py"),
@@ -68,6 +77,11 @@ def main():
             raw = json.loads(result.stdout)
             checks["bandit_executed"] = "results" in raw and not raw.get("errors")
             checks["bandit_high_findings"] = sum(x["issue_severity"] == "HIGH" for x in raw["results"])
+    result = subprocess.run([args.test_python, str(root / "tools/validate_boundaries.py"),
+                             "--output", str(output / "request-boundaries.json")],
+                            cwd=root, capture_output=True, text=True, timeout=60)
+    (output / 'request-boundaries.txt').write_text(result.stdout + result.stderr)
+    checks['request_boundaries'] = result.returncode == 0
     contracts = source_contract(Path(args.upstream)) if args.upstream else []
     if contracts:
         checks["source_contract"] = all(r["matched"] for r in contracts)
@@ -83,6 +97,7 @@ def main():
         checks["upstream_cache_handlers_cpu"] = result.returncode == 0
     versions = {p: importlib.metadata.version(p) for p in ("ruff", "bandit")}
     report = {"schema": 2, "python": sys.version, "tools": versions, "checks": checks, "source_contract": contracts,
+              "upstream_archives": archives,
               "test_summary": json.loads((output / "tests-summary.json").read_text()) if (output / "tests-summary.json").exists() else None,
               "upstream_contract_status": "checked" if contracts else "not_requested",
               "security_review": "Read audit.md alongside raw bandit.json; scanner findings require manual disposition",

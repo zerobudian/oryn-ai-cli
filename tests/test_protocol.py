@@ -10,6 +10,14 @@ from test_core import fixture
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_invalid_tokenizer_metadata_does_not_raise_attribute_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Config()
+            c.repository.path = d
+            (Path(d) / "tokenizer_config.json").write_text('[]')
+            with self.assertRaises(ValueError):
+                resolve_protocol(c)
+
     def test_actual_template_selects_parsers_and_overrides_work(self):
         with tempfile.TemporaryDirectory() as d:
             c = Config()

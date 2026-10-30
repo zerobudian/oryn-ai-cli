@@ -52,6 +52,11 @@ async def evaluate_case(client, url, key, model, case, output_tokens):
                                            "seed": 0, "max_tokens": output_tokens})
         response.raise_for_status()
         body = response.json()
+        if (not isinstance(body, dict) or body.get("error") is not None or
+                not isinstance(body.get("choices"), list) or len(body["choices"]) != 1 or
+                not isinstance(body["choices"][0], dict) or
+                not isinstance(body["choices"][0].get("message"), dict)):
+            raise ValueError("invalid or failed upstream response")
         answer = body["choices"][0]["message"]["content"]
         score = score_text(answer, case["expectation"])
         usage = body["usage"]
@@ -68,7 +73,7 @@ async def evaluate_case(client, url, key, model, case, output_tokens):
         row.update(ok=True, score=score, output_sha256=text_hash(answer), usage=usage,
                    finish_reason=reason if isinstance(reason, str) and reason in {
                        "stop", "length", "tool_calls", "function_call", "content_filter"} else None)
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
         row.update(ok=False, error_type=type(exc).__name__)
     return {**row, "elapsed_s": time.perf_counter() - started}
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from .hardware import detect
@@ -17,6 +18,21 @@ from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
 
 _children = {}
+
+
+def write_metadata(path, value):
+    """Readers see either complete state generation, never a truncated write."""
+    path = Path(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", prefix=".oryn-state-", dir=path.parent,
+                                         delete=False, encoding="utf-8") as f:
+            temporary = Path(f.name)
+            json.dump(value, f, allow_nan=False)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def command(config, report, execution=None, host=None):
@@ -82,7 +98,7 @@ def preflight(config):
         problems.append("CUDA-enabled PyTorch runtime unavailable or unverified")
     if len(visible) < config.tensor_parallel_size:
         problems.append("tensor parallel size exceeds detected GPU count")
-    if report["adapter_config"] or report["unmerged_adapter_tensors"]:
+    if report["adapter_config"] is not None or report["unmerged_adapter_tensors"]:
         problems.append("unmerged LoRA checkpoint: provide a separately validated merged checkpoint")
     if (report.get("quantization_config") or {}).get("quant_method") == "budian_mx":
         from .vllm_plugin import validate_groups
@@ -176,14 +192,26 @@ def start(config, config_path):
         fcntl.flock(guard, fcntl.LOCK_EX)
         if status(config).get("running"):
             raise ValueError("service already running")
-        (state / "health.json").write_text(json.dumps({"phase": "starting"}))
+        write_metadata(state / "health.json", {"phase": "starting"})
         child = subprocess.Popen([sys.executable, "-m", "budian.worker", str(Path(config_path).resolve())],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True)
         _children[child.pid] = child
         # PID plus Linux start time prevents killing an unrelated recycled PID.
         record = {"pid": child.pid, "start_ticks": process_ticks(child.pid)}
-        (state / "service.json").write_text(json.dumps(record))
+        try:
+            write_metadata(state / "service.json", record)
+        except BaseException:
+            # The child is still behind our lifecycle lock and cannot have
+            # launched its backend. Never leave an untracked supervisor alive.
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            _children.pop(child.pid, None)
+            raise
     time.sleep(0.3)
     if child.poll() is not None:
         raise ValueError("supervisor exited during startup; inspect budian status (no content logs in ZDR)")
@@ -237,8 +265,8 @@ def claim_service(config):
         ticks = process_ticks(pid)
         if ticks is None:
             raise ValueError("cannot identify Linux supervisor process")
-        (state / "service.json").write_text(json.dumps({"pid": pid, "start_ticks": ticks}))
-        (state / "health.json").write_text(json.dumps({"phase": "starting"}))
+        write_metadata(state / "service.json", {"pid": pid, "start_ticks": ticks})
+        write_metadata(state / "health.json", {"phase": "starting"})
 
 
 def release_service(config):
@@ -249,7 +277,7 @@ def release_service(config):
         if current.get("pid") == os.getpid():
             (state / "service.json").unlink(missing_ok=True)
             if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping"}:
-                (state / "health.json").write_text(json.dumps({"phase": "stopped"}))
+                write_metadata(state / "health.json", {"phase": "stopped"})
 
 
 def stop(config):

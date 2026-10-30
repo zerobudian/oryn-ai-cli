@@ -1,9 +1,35 @@
 """Inspect actual safetensors headers without allocating tensors or executing model code."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import struct
+
+
+def json_object(data):
+    """Model metadata must be unambiguous JSON, including safetensors headers."""
+    def pairs(items):
+        value = {}
+        for key, item in items:
+            if key in value:
+                raise ValueError("duplicate JSON key in model metadata")
+            value[key] = item
+        return value
+    def constant(value):
+        raise ValueError("nonfinite JSON constant in model metadata")
+    def finite_float(value):
+        result = float(value)
+        if not math.isfinite(result):
+            raise ValueError("nonfinite JSON number in model metadata")
+        return result
+    try:
+        value = json.loads(data, object_pairs_hook=pairs, parse_constant=constant, parse_float=finite_float)
+    except RecursionError as exc:
+        raise ValueError("model metadata nesting exceeds parser limits") from exc
+    if not isinstance(value, dict):
+        raise ValueError("model metadata must be a JSON object")
+    return value
 
 
 def digest(path):
@@ -23,15 +49,16 @@ def headers(path):
         n = struct.unpack("<Q", first)[0]
         if n > min(128 * 1024 * 1024, size - 8):
             raise ValueError(f"invalid safetensors header: {path.name}")
-        header = json.loads(f.read(n))
-    if not isinstance(header, dict):
-        raise ValueError(f"invalid safetensors header object: {path.name}")
+        header = json_object(f.read(n))
     ranges = []
     widths = {"BOOL": 1, "U8": 1, "I8": 1, "F8_E4M3": 1, "F8_E5M2": 1,
-              "F8_E4M3FN": 1, "I16": 2, "U16": 2, "F16": 2, "BF16": 2,
-              "I32": 4, "U32": 4, "F32": 4, "I64": 8, "U64": 8, "F64": 8}
+              "F8_E4M3FN": 1, "F8_E4M3FNUZ": 1, "F8_E5M2FNUZ": 1, "F8_E8M0": 1,
+              "I16": 2, "U16": 2, "F16": 2, "BF16": 2,
+              "I32": 4, "U32": 4, "F32": 4, "I64": 8, "U64": 8, "F64": 8, "C64": 8}
     for name, item in header.items():
         if name == "__metadata__":
+            if not isinstance(item, dict) or any(not isinstance(v, str) for v in item.values()):
+                raise ValueError("safetensors metadata must map strings to strings")
             continue
         if not isinstance(item, dict) or not all(k in item for k in ("shape", "dtype", "data_offsets")):
             raise ValueError(f"invalid tensor descriptor: {name}")
@@ -44,12 +71,14 @@ def headers(path):
         start, end = offsets
         if not 0 <= start <= end <= size - n - 8:
             raise ValueError(f"invalid tensor offsets: {name}")
-        if item["dtype"] in widths:
-            count = 1
-            for d in shape:
-                count *= d
-            if count * widths[item["dtype"]] != end - start:
-                raise ValueError(f"tensor byte size mismatch: {name}")
+        if item["dtype"] not in widths and item["dtype"] != "F4":
+            raise ValueError(f"unsupported safetensors dtype: {item['dtype']}")
+        count = 1
+        for d in shape:
+            count *= d
+        bits = 4 if item["dtype"] == "F4" else 8 * widths[item["dtype"]]
+        if count * bits != (end - start) * 8:
+            raise ValueError(f"tensor byte size mismatch: {name}")
         ranges.append((start, end))
     previous = 0
     for start, end in sorted(ranges):
@@ -85,9 +114,15 @@ def inspect_model(directory, full_hash=False):
     config_file = root / "config.json"
     if not config_file.is_file():
         raise ValueError(f"missing model config.json: {root}")
-    config = json.loads(config_file.read_text())
-    if not isinstance(config, dict) or not isinstance(config.get("text_config", config), dict):
+    config = json_object(config_file.read_text())
+    if not isinstance(config.get("text_config", config), dict):
         raise ValueError("config and text_config must be JSON objects")
+    for sub in (config, config.get("text_config", {})):
+        if sub.get("quantization_config") is not None and not isinstance(sub["quantization_config"], dict):
+            raise ValueError("quantization_config must be an object or null")
+        for key in ("max_position_embeddings", "num_hidden_layers", "num_key_value_heads", "num_attention_heads", "hidden_size", "head_dim"):
+            if sub.get(key) is not None and (type(sub[key]) is not int or sub[key] < 1):
+                raise ValueError(f"model {key} must be a positive integer")
     adapter = root / "adapter_config.json"
     files = sorted(root.glob("*.safetensors"))
     if not files:
@@ -105,7 +140,7 @@ def inspect_model(directory, full_hash=False):
             manifest[path.name]["sha256"] = digest(path)
     index_file = root / "model.safetensors.index.json"
     if index_file.exists():
-        weight_map = json.loads(index_file.read_text())["weight_map"]
+        weight_map = json_object(index_file.read_text()).get("weight_map")
         if not isinstance(weight_map, dict):
             raise ValueError("invalid safetensors weight_map")
         if set(weight_map) != set(tensors) or any(tensors[k]["file"] != v for k, v in weight_map.items()):
@@ -121,7 +156,7 @@ def inspect_model(directory, full_hash=False):
         "architectures": config.get("architectures", []),
         "model_type": config.get("model_type"), "text_config": text_config,
         "quantization_config": config.get("quantization_config", text_config.get("quantization_config")),
-        "adapter_config": json.loads(adapter.read_text()) if adapter.exists() else None,
+        "adapter_config": json_object(adapter.read_text()) if adapter.exists() else None,
         "unmerged_adapter_tensors": [n for n in tensors if "lora_" in n.lower()],
         "weight_bytes": sum(x["bytes"] for x in manifest.values()),
         "artifact": artifact, "tensors": tensors,
@@ -132,7 +167,7 @@ def inspect_model(directory, full_hash=False):
 def audit_adapter(base_directory, adapter_directory):
     base = inspect_model(base_directory)
     root = Path(adapter_directory)
-    adapter = json.loads((root / "adapter_config.json").read_text())
+    adapter = json_object((root / "adapter_config.json").read_text())
     tensors = {}
     for path in sorted(root.glob("*.safetensors")):
         for name, value in headers(path).items():

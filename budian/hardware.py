@@ -2,6 +2,7 @@ import csv
 import importlib.metadata
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -15,6 +16,9 @@ def detect():
         for r in csv.reader(io.StringIO(result.stdout), skipinitialspace=True):
             rows.append(dict(index=int(r[0]), name=r[1], uuid=r[2], compute_capability=r[3],
                              driver=r[4], total_mib=float(r[5]), free_mib=float(r[6])))
+        if any(not all(math.isfinite(g[k]) for k in ("total_mib", "free_mib")) or
+               g["total_mib"] <= 0 or not 0 <= g["free_mib"] <= g["total_mib"] for g in rows):
+            raise ValueError("invalid GPU memory telemetry")
         error = None
     except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
         rows, error = [], str(e)
@@ -43,10 +47,12 @@ def recommend(report, hardware, config):
     # Only ordinary full attention can use this estimate. Hybrid/state-space needs its own accounting.
     supported = not any(k in t for k in ("layer_types", "linear_num_key_heads", "ssm_cfg"))
     layers, heads, dim = t.get("num_hidden_layers"), t.get("num_key_value_heads"), t.get("head_dim")
-    if dim is None and t.get("hidden_size") and t.get("num_attention_heads"):
-        dim = t["hidden_size"] // t["num_attention_heads"]
+    positive = lambda n: type(n) is int and n > 0
+    hidden, attention_heads = t.get("hidden_size"), t.get("num_attention_heads")
+    if dim is None and positive(hidden) and positive(attention_heads) and hidden % attention_heads == 0:
+        dim = hidden // attention_heads
     kv_element_bytes = (4 if config.activation_dtype == "float32" else 2) if config.kv_cache_dtype in {"auto", "bfloat16"} else 1
-    kv_per_token = 2 * layers * heads * dim * kv_element_bytes if supported and all((layers, heads, dim)) else None
+    kv_per_token = 2 * layers * heads * dim * kv_element_bytes if supported and all(positive(n) for n in (layers, heads, dim)) else None
     result = {"weight_bytes_on_disk": report["weight_bytes"], "kv_bytes_per_token_per_sequence": kv_per_token,
               "status": "estimate_only", "gpu_recommendations": [],
               "assumptions": "single GPU; full-attention unsharded KV only; on-disk weights are a lower bound; 20% free memory reserved for runtime; no invented MX savings"}

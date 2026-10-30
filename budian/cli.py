@@ -13,7 +13,7 @@ from .config import Config, load
 from .hardware import detect, recommend
 from .model import audit_adapter, inspect_model
 from .repository import fetch
-from .runtime import preflight, start, status, stop
+from .runtime import preflight, start, status, stop, claim_service, release_service
 from .optimization import resolve, tuning_grid
 from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
@@ -104,11 +104,17 @@ def serve(args):
                 f.write(key + "\n")
             os.environ[config.api_key_env] = key
         output({"api_key_file": str(key_path), "note": "Use this local key as the OpenAI client api_key; it is not printed or stored in the config."})
-    config.save(path)
-    output({"config": str(path), "listen": f"{config.host}:{config.port}", "verification": result["verification_status"],
-            "warnings": result["warnings"], "api_compatibility": config.api_compatibility})
-    from .worker import run
-    asyncio.run(run(str(path)))
+    # Claim before saving overrides. A duplicate foreground CLI must not
+    # rewrite the configuration of a supervisor that is already serving.
+    claim_service(config)
+    try:
+        config.save(path)
+        output({"config": str(path), "listen": f"{config.host}:{config.port}", "verification": result["verification_status"],
+                "warnings": result["warnings"], "api_compatibility": config.api_compatibility})
+        from .worker import run
+        asyncio.run(run(str(path)))
+    finally:
+        release_service(config)
 
 
 def output(value):
@@ -285,7 +291,7 @@ def main():
             output(stop(config))
         elif args.action == "status":
             output(status(config))
-    except (OSError, ValueError, TypeError, KeyError, ImportError) as e:
+    except (OSError, ValueError, TypeError, KeyError, ImportError, RecursionError) as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False), file=sys.stderr)
         sys.exit(2)
 

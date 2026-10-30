@@ -188,3 +188,53 @@ class ConversionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish_directory(src, dst)
             self.assertTrue(src.is_dir())
+
+    def test_nonfinite_mx_roundtrip_never_publishes_a_checkpoint(self):
+        from budian.conversion import convert
+        t = self.torch
+        for kind in ("MXFP4", "MXFP8"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                base, output = root / "base", root / "output"
+                name = "layer.weight"
+                self.checkpoint(base, {name: t.full((2, 32), t.finfo(t.float32).max)})
+                recipe = template(base)
+                recipe["tensors"][name]["target"] = kind
+                recipe["runtime_groups"] = {"layer": {"format": kind, "weights": [name]}}
+                with self.assertRaisesRegex(ValueError, "nonfinite.*roundtrip"):
+                    convert(base, recipe, output)
+                self.assertFalse(output.exists())
+                self.assertFalse(list(root.glob(".budian-convert-*")))
+
+    def test_recipe_numeric_and_container_errors_are_explicit(self):
+        from budian.conversion import validate_recipe
+        tensors = {"layer.weight": {"shape": [2, 32]}}
+        adapters = [{"a": {}, "b": {}}]
+        update = {"adapter": 0, "a": "a", "b": "b", "rank": 1, "alpha": 1}
+        for changes in ({"alpha": 10**400}, {"rank": 10**400}, {"a": []}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_recipe({"schema": 1, "tensors": {"layer.weight": {
+                    "target": "BF16", "updates": [{**update, **changes}]}}}, tensors, adapters)
+
+    def test_fnuz_and_scale_float8_sources_cannot_be_cast_without_dequantization(self):
+        from budian.conversion import convert
+        t = self.torch
+        dtypes = [getattr(t, name) for name in ("float8_e4m3fn", "float8_e5m2", "float8_e4m3fnuz", "float8_e5m2fnuz", "float8_e8m0fnu") if hasattr(t, name)]
+        for dtype in dtypes:
+            with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                base, output = root / "base", root / "output"
+                self.checkpoint(base, {"layer.weight": t.ones(2, 32).to(dtype)})
+                recipe = template(base)
+                recipe["tensors"]["layer.weight"]["target"] = "BF16"
+                with self.assertRaisesRegex(ValueError, "explicit"):
+                    convert(base, recipe, output)
+                self.assertFalse(output.exists())
+
+    def test_empty_adapter_bundle_is_not_given_a_valid_fingerprint(self):
+        from budian.conversion import adapter_fingerprint
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "adapter_config.json").write_text('{}')
+            with self.assertRaisesRegex(ValueError, "weights/config missing"):
+                adapter_fingerprint(root)

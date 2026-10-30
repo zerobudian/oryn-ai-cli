@@ -12,6 +12,26 @@ from budian.cli import main
 
 
 class CliTests(unittest.TestCase):
+    def test_duplicate_foreground_serve_does_not_overwrite_running_configuration(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "config.json"
+            c = Config(state_dir=str(root / "state"))
+            c.repository.path = d
+            c.save(path)
+            before = path.read_bytes()
+            fake = {"ready": True, "verification_status": "unverified", "warnings": []}
+            argv = ["oryn", "--config", str(path), "serve", str(root), "--port", "9000"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {"BUDIAN_API_KEY": "test"}), \
+                 patch("budian.cli.preflight", return_value=fake), \
+                 patch("budian.runtime.status", return_value={"running": True, "pid": os.getpid()+100000}), \
+                 patch("budian.worker.run", new_callable=AsyncMock) as worker, patch("builtins.print"):
+                with self.assertRaises(SystemExit) as exc:
+                    main()
+                self.assertEqual(exc.exception.code, 2)
+                worker.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+
     def test_vllm_style_serve_saves_config_and_creates_private_key(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

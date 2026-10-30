@@ -10,6 +10,12 @@ from .optimization import selected_devices
 GIB = 1 << 30
 
 
+def gib_bytes(value):
+    # Multiplying a finite float by GiB can overflow before int() sees it.
+    numerator, denominator = value.as_integer_ratio()
+    return numerator * GIB // denominator
+
+
 class CacheCycles:
     """Global generation deadlines, not per-session idle timers.
 
@@ -71,9 +77,9 @@ def plan(config, memory=None):
         raise ValueError('CPU KV retention is incompatible with ZDR; explicitly select retention=kv')
     memory = memory_snapshot() if memory is None else memory
     cap = max(0, min(memory['total_bytes'] // 2,
-                     memory['available_bytes'] - int(config.host_ram_reserve_gib * GIB),
+                     memory['available_bytes'] - gib_bytes(config.host_ram_reserve_gib),
                      int(memory['shm_free_bytes'] * .8)))
-    budget = cap if config.cpu_kv_cache_gib is None else int(config.cpu_kv_cache_gib * GIB)
+    budget = cap if config.cpu_kv_cache_gib is None else gib_bytes(config.cpu_kv_cache_gib)
     if budget < GIB or budget > cap:
         raise ValueError('CPU KV pool must fit RAM/cgroup and /dev/shm with reserve, minimum 1 GiB; enlarge shm or reduce the budget')
     return {'enabled': True, 'cpu_bytes': budget,
@@ -102,7 +108,7 @@ def gpu_utilization(config, devices):
 def runtime_pressure(config):
     """Periodic admission guard, not an atomic guarantee against external allocations."""
     memory = memory_snapshot()
-    host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1
+    host = memory['available_bytes'] < gib_bytes(config.host_ram_reserve_gib) or memory['available_bytes'] < memory['total_bytes'] * .1
     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],
                             check=True, capture_output=True, text=True, timeout=2)
     try:

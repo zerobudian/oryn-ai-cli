@@ -2,6 +2,8 @@
 
 本项目是 vLLM 的控制层和量化插件，不是包含全部 CUDA 库的独立二进制。Python 3.11+、Linux；目标机器先安装相互匹配的 NVIDIA 驱动、CUDA PyTorch、vLLM 及所需 kernel 依赖。固定上游适配依据为 ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77；跨版本须复核内部 API。源码备份保留所有上游架构，不代表同一个 wheel 可以运行在所有卡上。
 
+当前版本 0.3.10，完整入口见 [文档索引](README.md)，所有字段见 [配置参考](configuration.md)。推荐 RTX 5090／RTX PRO 6000 Blackwell；发行权重为 FP8／FP4，KV 独立选择 BF16／FP8。`--dtype bfloat16` 指激活 dtype，不是切换到整模型 BF16 发行版。
+
 ## 最短启动路径
 
 ```bash
@@ -57,7 +59,7 @@ oryn optimization-plan
 oryn tuning-grid
 ```
 
-recommend 仅提供受限的单卡 full-attention KV 估算。Ada 8.9/RTX Blackwell 12.0 的显存和 kernel 策略按实际设备探测，不假设改装双倍显存会增加算力。参数是未测量候选，没有吞吐保证。`--no-rtx-architecture-optimization` 关闭专项路径；其他架构沿用原策略。专项路径当前拒绝未验证的 IPC 预处理权重缓存，避免 backend 布局混用；请求 KV Cache 不受这项禁用影响。
+recommend 仅提供受限的单卡 full-attention KV 估算；维度不合法或不能整除时不给误导估算。Blackwell 策略按实际设备探测，Ada auto 使用 portable 兼容路径，不假设改装双倍显存会增加算力。参数是未测量候选，没有吞吐保证。`--no-rtx-architecture-optimization` 关闭专项路径；其他架构沿用原策略。专项路径当前拒绝未验证的 IPC 预处理权重缓存，避免 backend 布局混用；请求 KV Cache 不受这项禁用影响。
 
 自定义 FP8+LoRA 转换须按真实 tensor/scale、模块和合并方式填写显式 recipe，不能靠名称猜测：
 
@@ -73,6 +75,8 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 ## 兼容 API、缓存与本地决策
 
 默认 compatible 模式处理常见 SDK 非关键字段、工具表示和参数别名；严格模式可配置。协议损坏、歧义工具关联和非法资源限制仍报错，过载返回429。Responses 是无状态子集，不支持 previous_response_id、后台会话或内置 web_search。工具/思考 parser 必须符合实际 chat template。
+
+strict 对 Responses 原始字段也生效。无法编码的 Unicode 在进入后端前返回400。`/health` 在后端故障、资源保护或缓存维护待完成时返回503，不能只看后端进程还活着来判断服务可接收请求。
 
 默认 ZDR；可切换为 kv 或 logs_and_kv。TTL 默认900秒、最多3600秒，按全局周期排空和压力清理；在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
 
@@ -100,4 +104,4 @@ python tools/build.py
 
 Python 包构建不等于 CUDA 编译。kernel 测试使用合成契约，真实性能须另行测量。preflight 的 standard 模式对缺少质量凭证发出警告，verified 模式要求匹配证据；二者都不是 GPU 测量报告。
 
-下载失败先检查仓库/commit、鉴权、网络和磁盘；未合并 LoRA 先完成 recipe；kernel 不可用先核对实际 dtype、依赖、CUDA 和目标架构。服务内容日志默认关闭，状态可用 budian status 查看。完整限制、修复和原始检查记录见 review-0.3.2.md；0.3.3 仅补授权/文档与打包。
+下载失败先检查仓库/commit、鉴权、网络和磁盘；未合并 LoRA 先完成 recipe；kernel 不可用先核对实际 dtype、依赖、CUDA 和目标架构。服务内容日志默认关闭，状态可用 oryn status 查看。完整限制、修复和原始检查记录见 [当前审计](review-0.3.10.md)。重复 serve 不会覆盖已运行服务的启动配置；配置不热更新，调整后需重启。

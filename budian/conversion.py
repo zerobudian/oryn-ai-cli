@@ -11,6 +11,7 @@ import shutil
 import tempfile
 
 from .model import digest, headers, inspect_model
+from .config import finite_number
 
 FORMATS = {"BF16", "F32", "preserve", "MXFP4", "MXFP8"}
 
@@ -38,9 +39,10 @@ def template(base):
 
 def adapter_fingerprint(root):
     root = Path(root)
-    files = sorted(root.glob("*.safetensors")) + [root / "adapter_config.json"]
-    if not files[0].is_file() or not (root / "adapter_config.json").is_file():
+    files = sorted(root.glob("*.safetensors"))
+    if not files or not (root / "adapter_config.json").is_file():
         raise ValueError("adapter weights/config missing")
+    files.append(root / "adapter_config.json")
     return {p.name: digest(p) for p in files}
 
 
@@ -85,11 +87,11 @@ def validate_recipe(recipe, tensors, adapters=()):
             if type(index) is not int or not 0 <= index < len(adapters):
                 raise ValueError("invalid adapter index")
             for key in ("a", "b"):
-                if update.get(key) not in adapters[index]:
+                if not isinstance(update.get(key), str) or update[key] not in adapters[index]:
                     raise ValueError("missing adapter A/B tensor")
                 used.add((index, update[key]))
             alpha, rank = update.get("alpha"), update.get("rank")
-            if type(rank) is not int or rank < 1 or type(alpha) not in {int, float} or not math.isfinite(alpha):
+            if type(rank) is not int or rank < 1 or not finite_number(rank) or not finite_number(alpha):
                 raise ValueError("explicit finite alpha and positive rank required")
             for flag in ("rs", "transpose"):
                 if flag in update and type(update[flag]) is not bool:
@@ -299,7 +301,7 @@ def convert(base, recipe, destination, adapter_paths=()):
     if destination.exists() or destination.is_relative_to(base) or any(destination.is_relative_to(Path(p).resolve()) for p in adapter_paths):
         raise ValueError("destination must be a new directory outside the inputs")
     report = inspect_model(base, full_hash=True)
-    if report["adapter_config"] or report["unmerged_adapter_tensors"]:
+    if report["adapter_config"] is not None or report["unmerged_adapter_tensors"]:
         raise ValueError("base must be a base/merged checkpoint; pass adapters separately")
     adapter_hashes = [adapter_fingerprint(p) for p in adapter_paths]
     if recipe.get("base_fingerprint") != report["fingerprint"] or recipe.get("adapter_fingerprints") != adapter_hashes:
@@ -322,8 +324,8 @@ def convert(base, recipe, destination, adapter_paths=()):
             original_shape = tuple(value.shape)
             if spec.get("dequant"):
                 value = dequantize_source(value, spec["dequant"], lambda n: read(base, tensors, n))
-            elif value.dtype in {torch.float8_e4m3fn, torch.float8_e5m2} and target != "preserve":
-                raise ValueError(f"FP8 source needs explicit dequant scale: {name}")
+            elif tensors[name]["dtype"].startswith("F8_") or tensors[name]["dtype"] == "F4":
+                raise ValueError(f"low-precision source needs explicit supported dequantization: {name}")
             elif name.endswith(".weight") and not value.is_floating_point():
                 # Packed MXFP4 bytes are not ordinary integer-valued weights.
                 # Removing the source quantization config while preserving or
@@ -352,7 +354,10 @@ def convert(base, recipe, destination, adapter_paths=()):
             if target in {"MXFP4", "MXFP8"}:
                 quantized, scales = quantize_mx(value, target)
                 reconstructed = dequantize_mx(quantized, scales, target)
-                difference = reconstructed - value.float()
+                if not torch.isfinite(reconstructed).all():
+                    raise ValueError(f"nonfinite MX roundtrip: {name}")
+                # Subtraction in FP32 can overflow for finite operands.
+                difference = reconstructed.double() - value.double()
                 errors[name] = {"max_abs": difference.abs().max().item(), "rmse": difference.double().square().mean().sqrt().item()}
                 converted = {output: quantized, output[:-7] + ".weight_scale": scales}
             else:
@@ -387,7 +392,7 @@ def convert(base, recipe, destination, adapter_paths=()):
         manifest = {"schema": 1, "base_fingerprint": report["fingerprint"], "adapter_fingerprints": adapter_hashes,
                     "recipe": recipe, "roundtrip_error": errors, "quality_status": "not_evaluated",
                     "kernel_status": "not_executed", "files": {p.name: digest(p) for p in staging.iterdir() if p.is_file()}}
-        (staging / "budian-conversion.json").write_text(json.dumps(manifest, indent=2))
+        (staging / "budian-conversion.json").write_text(json.dumps(manifest, indent=2, allow_nan=False))
         inspect_model(staging, full_hash=True)
         if inspect_model(base, full_hash=True)["fingerprint"] != report["fingerprint"] or [adapter_fingerprint(p) for p in adapter_paths] != adapter_hashes:
             raise ValueError("source artifacts changed during conversion")

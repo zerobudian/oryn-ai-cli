@@ -1,0 +1,14 @@
+F
+======================================================================
+FAIL: test_duplicate_foreground_serve_does_not_overwrite_running_configuration (test_cli.CliTests.test_duplicate_foreground_serve_does_not_overwrite_running_configuration)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/budian-ai/tests/test_cli.py", line 29, in test_duplicate_foreground_serve_does_not_overwrite_running_configuration
+    with self.assertRaises(SystemExit) as exc:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: SystemExit not raised
+
+----------------------------------------------------------------------
+Ran 1 test in 0.173s
+
+FAILED (failures=1)
