@@ -24,6 +24,53 @@ def fixture(root):
 
 
 class CoreTests(unittest.TestCase):
+    def test_invalid_model_metadata_has_clear_validation_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fixture(root)
+            for data in ({"quantization_config": []}, {"text_config": {"quantization_config": "fp8"}},
+                         {"num_hidden_layers": True}, {"max_position_embeddings": -1}):
+                (root / "config.json").write_text(json.dumps(data))
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    inspect_model(root)
+
+    def test_invalid_safetensors_dtype_and_duplicate_keys_are_rejected(self):
+        from budian.model import headers
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "bad.safetensors"
+            descriptor = '{"dtype":"BF16","shape":[1],"data_offsets":[0,2]}'
+            for raw in ('{"a":' + descriptor + ',"a":' + descriptor + '}',
+                        '{"a":' + descriptor.replace('BF16', 'UNKNOWN') + '}'):
+                data = raw.encode()
+                p.write_bytes(struct.pack('<Q', len(data)) + data + b'\0\0')
+                with self.subTest(raw=raw), self.assertRaises(ValueError):
+                    headers(p)
+
+    def test_fractional_head_geometry_does_not_produce_a_misleading_kv_estimate(self):
+        c = Config()
+        report = {"text_config": {"num_hidden_layers": 2, "num_key_value_heads": 2,
+                                  "hidden_size": 16, "num_attention_heads": 3}, "weight_bytes": 10}
+        self.assertIsNone(recommend(report, {"gpus": []}, c)["kv_bytes_per_token_per_sequence"])
+
+    def test_empty_adapter_metadata_is_still_an_unmerged_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fixture(root)
+            (root / "adapter_config.json").write_text('{}')
+            c = Config()
+            c.repository.path = d
+            h = {"gpus": [], "packages": {"vllm": None, "torch": None}}
+            with patch("budian.runtime.detect", return_value=h):
+                report = preflight(c)
+            self.assertTrue(any("unmerged LoRA checkpoint" in p for p in report["problems"]))
+
+    def test_metadata_parser_rejects_nonfinite_and_deep_json(self):
+        from budian.model import json_object
+        for raw in ('{"scale":1e999}', '{"scale":NaN}', '[' * 2000 + '0' + ']' * 2000):
+            with self.subTest(raw=raw[:40]), self.assertRaises(ValueError):
+                json_object(raw)
+
+
     def test_model_inventory_fingerprint_detects_weight_changes(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

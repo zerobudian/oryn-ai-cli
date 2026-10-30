@@ -130,6 +130,8 @@ MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-ve
 
 ## 审计、构建和恢复
 
+当前软件版本 **0.3.10**：[本轮全代码复审](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。精度目标保留 FP8／FP4 权重与独立 BF16／FP8 KV；真实模型/GPU 验收尚未进行。
+
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
 ```bash
@@ -152,7 +154,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.9；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.10；详细记录也可查看仓库提交历史。
+
+0.3.10：复审全部自有代码，修复 MX 溢出产物发布、其他 FP8 格式缺少缩放时被误转型、重复 serve 覆盖配置、状态/进程清理、错误评测成功、缓存 readiness、非法 Unicode 和 Responses strict 边界；增加可重跑的 1,200 组请求组合检查及三份上游归档校验。见 [本轮报告](docs/review-0.3.10.md)。
 
 0.3.9：全代码审查，修复 vLLM 默认未注册缓存 reset 接口、超大整数请求/配置、验测脚本误导入旧包、动态 MTP 调优候选冲突、构建跳过测试及源码恢复覆盖风险。保留完整上游，未宣称 GPU 提速；见 [完整报告与性能判断](docs/review-0.3.9.md)。
 

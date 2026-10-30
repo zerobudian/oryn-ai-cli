@@ -130,6 +130,21 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(r.status_code, 503)
         self.assertEqual(seen, ["/reset_prefix_cache", "/reset_prefix_cache"])
 
+    async def test_health_does_not_report_ready_after_failed_cache_maintenance(self):
+        self.config.retention = "kv"
+        now = [0]
+        async def handler(request):
+            return httpx.Response(200, json={"success": False})
+        app = create_app(self.config, "private", httpx.MockTransport(handler), clock=lambda: now[0])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer test-key"}) as client:
+            self.assertEqual((await client.get('/health')).status_code, 200)
+            now[0] = 901
+            self.assertEqual((await client.post('/v1/chat/completions', json={"messages": [{"role": "user", "content": "x"}]})).status_code, 503)
+            result = await client.get('/health')
+            self.assertEqual(result.status_code, 503)
+            self.assertTrue(result.json()['cache_maintenance_pending'])
+
     async def test_content_logging_is_only_in_explicit_log_mode(self):
         self.config.retention = "logs_and_kv"
         app = create_app(self.config, "private", httpx.MockTransport(lambda request: httpx.Response(200, json={})))
@@ -158,6 +173,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     def test_engine_pressure_uses_pool_gauge_not_reserved_vram(self):
         self.assertTrue(cache_pressure('vllm:kv_cache_usage_perc{engine="0"} 0.96\n', .95))
         self.assertFalse(cache_pressure('vllm:kv_cache_usage_perc 0.5\nvllm:kv_cache_usage_perc NaN\n', .95))
+        self.assertTrue(cache_pressure('vllm:kv_cache_usage_perc{engine="0"} 0.96 123456789\n', .95))
 
     async def test_cache_epoch_rotates_session_salt_after_reset(self):
         self.config.retention = "kv"
@@ -213,6 +229,16 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/v1/chat/completions", content=b'{"messages":[{"role":"user","content":"test"}],"temperature":NaN}')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.seen, [])
+
+    async def test_lone_surrogates_are_client_errors_before_logging_or_transport(self):
+        for route, body in (("/v1/chat/completions", {"messages": [{"role": "user", "content": "\ud800"}]}),
+                            ("/v1/completions", {"prompt": "\ud800"}),
+                            ("/v1/responses", {"input": "\ud800"})):
+            response = await self.client.post(route, content=json.dumps(body).encode())
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.seen, [])
+        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
+        self.assertEqual((await self.post()).status_code, 200)
 
     async def test_deep_json_and_overflowing_numbers_return_400_without_backend_work(self):
         for route in ("/v1/chat/completions", "/v1/responses"):

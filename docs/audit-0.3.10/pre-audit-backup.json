@@ -1,0 +1,9 @@
+{
+  "checkpoint": "01a3c651107328ba5255c259c9d2c64a909020d8",
+  "drive_id": "1X_gT8gWvnV43Mp2wY9nqM1Ew6G12UkNQ",
+  "url": "https://drive.google.com/file/d/1X_gT8gWvnV43Mp2wY9nqM1Ew6G12UkNQ/view",
+  "bytes": 73808618,
+  "sha256": "c9b277ee5171285cd8e370b0ce17bce4a415d7dafea2aa690117438919994a5d",
+  "local_bundle_verify": "passed",
+  "remote_metadata_readback": "size and parent matched; no full-byte rehash claimed"
+}

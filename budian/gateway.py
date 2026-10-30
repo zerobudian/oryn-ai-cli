@@ -53,13 +53,28 @@ def finite_float(value):
     return result
 
 
+def validate_unicode(value):
+    """JSON escape syntax can encode lone surrogates that HTTP JSON cannot send."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            item.encode("utf-8")
+        elif isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 def cache_pressure(metrics, threshold):
     """Read upstream pool utilization, not nvidia-smi allocator reservations."""
     values = []
     for line in metrics.splitlines():
-        if re.match(r"^vllm:(?:kv_cache_usage_perc|gpu_cache_usage_perc)(?:\{|\s)", line):
+        match = re.match(r"^vllm:(?:kv_cache_usage_perc|gpu_cache_usage_perc)(?:\{.*\})?\s+(\S+)(?:\s|$)", line)
+        if match:
             try:
-                value = float(line.split()[-1])
+                value = float(match[1])
                 if math.isfinite(value) and 0 <= value <= 1:
                     values.append(value)
             except ValueError:
@@ -168,10 +183,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     async def health():
         try:
             r = await client.get("/health", timeout=5)
-            if cycles is not None:
-                ready = r.status_code == 200 and not resources_blocked
-                return JSONResponse({'ready': ready, 'reserve_guard_blocked': resources_blocked}, status_code=200 if ready else 503)
-            return JSONResponse({"ready": r.status_code == 200}, status_code=200 if r.status_code == 200 else 503)
+            maintenance = mm_dirty or bool(caching and cleanup_scope())
+            ready = r.status_code == 200 and not resources_blocked and not maintenance
+            return JSONResponse({'ready': ready, 'reserve_guard_blocked': resources_blocked,
+                                 'cache_maintenance_pending': maintenance}, status_code=200 if ready else 503)
         except httpx.HTTPError:
             return error("backend unavailable", 503, "server_error")
 
@@ -214,6 +229,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
             if not isinstance(body, dict):
                 raise ValueError()
+            validate_unicode(body)
         except (ValueError, UnicodeError, RecursionError):
             return error("invalid JSON object", 400)
         try:
@@ -380,7 +396,9 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 data.extend(chunk)
                 if len(data) > config.max_body_bytes:
                     return error("request too large", 413)
-            body = to_chat(json.loads(data, parse_constant=invalid_constant, parse_float=finite_float))
+            raw = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
+            validate_unicode(raw)
+            body = to_chat(raw, config.api_compatibility)
             if body.get("n", 1) != 1:
                 raise ValueError("Responses supports one output sequence")
             serialized = json.dumps(body).encode()

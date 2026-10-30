@@ -5,6 +5,25 @@ from budian.evaluation import evaluate_case, score_text
 
 
 class EvaluationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deep_upstream_json_is_a_failed_case(self):
+        case = {"id": "fixture", "messages": [], "expectation": {"exact": "x"}}
+        raw = '[' * 2000 + '0' + ']' * 2000
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=raw))) as client:
+            row = await evaluate_case(client, 'http://test', 'key', 'test', case, 2)
+        self.assertFalse(row['ok'])
+
+    async def test_error_payload_and_malformed_choices_are_failed_cases(self):
+        case = {"id": "fixture", "messages": [{"role": "user", "content": "test"}],
+                "expectation": {"exact": "x"}}
+        valid = {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        for body in ({**valid, "error": {"message": "failed"}}, {"choices": [None]},
+                     {"choices": [{"message": []}]}, [], {"choices": []}):
+            with self.subTest(body=body):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body))) as client:
+                    row = await evaluate_case(client, "http://test", "key", "test", case, 2)
+                    self.assertFalse(row["ok"])
+
     async def test_server_usage_extensions_and_finish_reason_do_not_leak_text(self):
         def handler(request):
             return httpx.Response(200, json={

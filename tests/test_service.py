@@ -9,12 +9,12 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 import httpx
 
 from budian.config import Config, load
-from budian.runtime import start, status, stop
+from budian.runtime import start, status, stop, write_metadata
 
 
 FAKE_BACKEND = '''
@@ -59,6 +59,35 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_record_write_failure_reaps_the_new_supervisor(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Config(state_dir=d)
+            child = MagicMock(pid=12345)
+            def write(path, value):
+                if Path(path).name == 'service.json':
+                    raise OSError('synthetic disk full')
+            with patch.dict(os.environ, {'BUDIAN_API_KEY': 'test'}), \
+                 patch('budian.runtime.preflight', return_value={'ready': True}), \
+                 patch('budian.runtime.process_ticks', return_value='123'), \
+                 patch('budian.runtime.subprocess.Popen', return_value=child), \
+                 patch('budian.runtime.write_metadata', side_effect=write):
+                with self.assertRaises(OSError):
+                    start(c, Path(d) / 'config.json')
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once_with(timeout=3)
+
+    def test_state_publication_preserves_previous_generation_on_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "health.json"
+            write_metadata(path, {"phase": "ready"})
+            before = path.read_bytes()
+            with patch("budian.runtime.os.replace", side_effect=OSError("synthetic disk failure")):
+                with self.assertRaises(OSError):
+                    write_metadata(path, {"phase": "stopping"})
+            self.assertEqual(path.read_bytes(), before)
+            self.assertFalse(list(Path(d).glob(".oryn-state-*")))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_service_lifecycle_stream_cancel_and_zdr(self):
         self.check_lifecycle(foreground=False)
 
@@ -135,6 +164,12 @@ class ProcessTests(unittest.TestCase):
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}
                     self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
                     if foreground:
+                        before = path.read_bytes()
+                        duplicate_cli = subprocess.run([sys.executable, "-c", script, "--config", str(path),
+                                                        "serve", str(root), "--port", str(free_port())],
+                                                       env={**os.environ, **env}, capture_output=True, timeout=10)
+                        self.assertEqual(duplicate_cli.returncode, 2)
+                        self.assertEqual(path.read_bytes(), before)
                         duplicate = subprocess.run([sys.executable, "-m", "budian.worker", str(path)],
                                                    env={**os.environ, **env}, capture_output=True, timeout=5)
                         self.assertNotEqual(duplicate.returncode, 0)

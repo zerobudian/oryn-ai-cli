@@ -1,0 +1,9 @@
+{
+  "run": 150,
+  "failures": 12,
+  "errors": 5,
+  "skipped": [],
+  "expected_failures": 0,
+  "unexpected_successes": 0,
+  "successful": false
+}

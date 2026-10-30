@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oryn-ai-cli"
-version = "0.3.9"
+version = "0.3.10"
 description = "Oryn AI CLI: evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
 readme = "README.md"
 license = {file = "LICENSE"}

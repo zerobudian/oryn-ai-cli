@@ -11,6 +11,22 @@ from budian.responses import to_chat, from_chat, stream_from_chat
 
 
 class ResponsesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_strict_mode_checks_original_responses_fields(self):
+        seen = []
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        for mode in ("strict", "compatible"):
+            with patch.dict(os.environ, {"BUDIAN_API_KEY": "test"}):
+                app = create_app(Config(api_compatibility=mode), "private", httpx.MockTransport(handler))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                         headers={"Authorization": "Bearer test"}) as client:
+                result = await client.post("/v1/responses", json={"input": "hi", "unknown_sdk_field": True})
+                self.assertEqual(result.status_code, 400 if mode == "strict" else 200)
+                normal = await client.post("/v1/responses", json={"input": "hi", "max_output_tokens": 1})
+                self.assertEqual(normal.status_code, 200)
+        self.assertEqual(len(seen), 3)
+
     def test_history_and_tool_roundtrip(self):
         body = to_chat({"input": [{"type": "function_call", "call_id": "call_test", "name": "calc", "arguments": "{}"},
                                  {"type": "function_call_output", "call_id": "call_test", "output": {"result": 4}}],

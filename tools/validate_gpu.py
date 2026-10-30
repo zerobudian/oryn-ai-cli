@@ -126,7 +126,7 @@ def main():
     os.environ.update(speculation_plan(config)["environment"])
     try:
         inventory = inspect_model(config.repository.path, full_hash=True)
-        if inventory["adapter_config"] or inventory["unmerged_adapter_tensors"]:
+        if inventory["adapter_config"] is not None or inventory["unmerged_adapter_tensors"]:
             raise ValueError("unmerged adapter cannot be passed as the main checkpoint")
         from vllm import LLM, SamplingParams
         kwargs = engine_kwargs(config, plan)
