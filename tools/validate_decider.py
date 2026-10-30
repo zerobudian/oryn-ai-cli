@@ -3,7 +3,11 @@ import argparse
 import importlib.metadata
 import json
 from pathlib import Path
+import sys
 import time
+
+# Validate this checkout even when an older distribution is installed.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from budian.config import Config
 from budian.local_safety import LocalAdapter, QUESTION, render_state

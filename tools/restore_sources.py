@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tempfile
 
 
 def digest(path):
@@ -43,9 +44,10 @@ def main():
             if part.stat().st_size != entry["bytes"] or digest(part) != entry["sha256"]:
                 raise ValueError("source part size/hash mismatch")
             parts.append(part)
-        temporary = target.with_suffix(target.suffix + ".restoring")
+        temporary = None
         try:
-            with temporary.open("xb") as f:
+            with tempfile.NamedTemporaryFile("wb", prefix=".oryn-restore-", dir=output, delete=False) as f:
+                temporary = Path(f.name)
                 for part in parts:
                     with part.open("rb") as source:
                         shutil.copyfileobj(source, f, 1024 * 1024)
@@ -53,9 +55,12 @@ def main():
                 os.fsync(f.fileno())
             if digest(temporary) != spec["sha256"]:
                 raise ValueError("restored source archive hash mismatch")
-            temporary.replace(target)
+            # Atomic no-replace publication: an output appearing during
+            # reassembly belongs to its creator and must never be overwritten.
+            os.link(temporary, target)
         finally:
-            temporary.unlink(missing_ok=True)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         restored.append(str(target))
     print(json.dumps({"restored_archives": restored, "sha256_verified": True}, indent=2))
 

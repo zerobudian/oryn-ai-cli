@@ -6,7 +6,7 @@ A Budian project, powered by vLLM.
 
 > **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。发行权重面向 FP8 / FP4，BF16 仍用于敏感层和 KV。CPU KV 采用真实卸载、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收；见 [本轮说明与边界](docs/blackwell-host-kv.md)。
+> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。发行权重面向 FP8 / FP4，BF16 仍用于敏感层和 KV。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
@@ -150,7 +150,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.8；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.9；详细记录也可查看仓库提交历史。
+
+0.3.9：全代码审查，修复 vLLM 默认未注册缓存 reset 接口、超大整数请求/配置、验测脚本误导入旧包、动态 MTP 调优候选冲突、构建跳过测试及源码恢复覆盖风险。保留完整上游，未宣称 GPU 提速；见 [完整报告与性能判断](docs/review-0.3.9.md)。
 
 0.3.8：按新目标主力维护 Blackwell，新增 CPU KV 原生卸载、自动容量预算、全局分层周期、压力保护与故障测试。周期策略经用户同意替代逐会话精确计时，见 [方案说明](docs/blackwell-host-kv.md)。
 

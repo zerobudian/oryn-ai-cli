@@ -92,6 +92,9 @@ def tuning_grid(config, hardware):
     if plan["profile"] != "portable" and not plan["problems"]:
         variants += [{"id": f"{plan['profile']}-batch-{n}", "settings": {**base, "performance_profile": plan["profile"],
                      "chunked_prefill": True, "max_num_batched_tokens": n}} for n in (2048, 4096, 8192)]
-        variants.append({"id": "eager-control", "settings": {**base, "enforce_eager": True}})
+        # Native adaptive verification needs CUDA graphs. Do not generate a
+        # candidate that fails config validation or silently changes MTP mode.
+        if not (config.mtp_enabled and config.mtp_adaptive_verification):
+            variants.append({"id": "eager-control", "settings": {**base, "enforce_eager": True}})
     return {"status": "requires_real_runs", "profile": plan["profile"], "candidates": variants,
             "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"}

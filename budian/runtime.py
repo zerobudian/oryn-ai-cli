@@ -43,6 +43,8 @@ def command(config, report, execution=None, host=None):
             cmd += ["--compilation-config", json.dumps(mtp["engine_options"]["compilation_config"])]
     if config.safety_backend != "disabled":
         cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
+    if config.retention != "zdr" or config.vision_enabled:
+        cmd += ["--middleware", "budian.backend_cache.BackendCacheMiddleware"]
     protocol = resolve_protocol(config)
     if protocol["enable_auto_tool_choice"]:
         cmd += ["--enable-auto-tool-choice", "--tool-call-parser", protocol["tool_call_parser"]]

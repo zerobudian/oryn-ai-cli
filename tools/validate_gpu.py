@@ -4,8 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import resource
 import time
+
+# Validate this checkout even when an older distribution is installed.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from budian.config import load
 from budian.hardware import detect
