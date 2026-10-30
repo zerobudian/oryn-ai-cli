@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "checks": [
+    "confidence and zero-budget allocation",
+    "graph-padded cost table",
+    "measured-cost budget selection"
+  ],
+  "cheap_verify_tokens": 4,
+  "expensive_verify_tokens": 1,
+  "scope": "exact upstream functions executed on CPU with synthetic inputs; no model, CUDA, latency or quality validation"
+}

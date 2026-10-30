@@ -13,6 +13,7 @@ from pathlib import Path
 import secrets
 import stat
 import time
+import subprocess
 
 import httpx
 from fastapi import FastAPI, Request
@@ -20,6 +21,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 from .compatibility import normalize, FIELDS
 from .responses import to_chat, from_chat, stream_from_chat
+from .host_kv import runtime_pressure
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -79,6 +81,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                headers={"Authorization": f"Bearer {backend_key}"},
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
     caching = config.retention != "zdr"
+    resources_blocked = config.cpu_kv_cache_gib != 0
 
     async def clear_multimodal():
         nonlocal mm_dirty
@@ -90,7 +93,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
 
     async def reset():
         nonlocal epoch, salt_secret, pressure_pending
-        response = await client.post("/reset_prefix_cache", timeout=config.cache_reset_timeout_seconds)
+        route = '/reset_prefix_cache?reset_external=true' if config.cpu_kv_cache_gib != 0 else '/reset_prefix_cache'
+        response = await client.post(route, timeout=config.cache_reset_timeout_seconds)
         response.raise_for_status()
         try:
             result = response.json()
@@ -106,9 +110,16 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         epoch = clock()
 
     async def sweep():
-        nonlocal pressure_pending
+        nonlocal pressure_pending, resources_blocked
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
+            if config.cpu_kv_cache_gib != 0:
+                try:
+                    resources_blocked = await asyncio.to_thread(runtime_pressure, config)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    resources_blocked = True
+                if resources_blocked:
+                    pressure_pending = True
             if caching:
                 try:
                     metrics = await client.get("/metrics", timeout=2)
@@ -201,6 +212,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if type(body.get("stream", False)) is not bool:
             return error("stream must be boolean", 400)
         cost = body.get("n", 1)
+        if resources_blocked:
+            return error('GPU/RAM reserve guard unavailable or under pressure', 429, 'rate_limit_error')
         if type(cost) is not int or not 1 <= cost <= config.max_num_seqs:
             return error("n exceeds configured sequence capacity", 400)
         if "best_of" in body and (type(body["best_of"]) is not int or body["best_of"] != cost):

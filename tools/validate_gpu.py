@@ -13,6 +13,7 @@ from budian.model import inspect_model
 from budian.optimization import resolve
 from budian.rtx_policy import runtime_environment
 from budian.speculation import plan as speculation_plan
+from budian.host_kv import plan as host_kv_plan, gpu_utilization
 
 
 def audit_model(model):
@@ -46,17 +47,19 @@ def memory(worker):
 def engine_kwargs(config, plan):
     """Match serving-engine settings; this does not run or validate CUDA kernels."""
     config.validate()
+    host = host_kv_plan(config)
     if plan["problems"]:
         raise ValueError("incompatible execution profile")
     kwargs = {"model": config.repository.path, "dtype": config.activation_dtype,
               "max_model_len": config.max_model_len, "max_num_seqs": config.max_num_seqs,
               "tensor_parallel_size": config.tensor_parallel_size,
-              "gpu_memory_utilization": config.gpu_memory_utilization,
+              "gpu_memory_utilization": gpu_utilization(config, plan.get('selected_gpus', [])),
               # Config validation restricts explicit BF16 KV to BF16 activation.
               "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
               "enable_prefix_caching": config.retention != "zdr", "disable_log_stats": True}
     rename = {"chunked_prefill": "enable_chunked_prefill"}
     kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
+    kwargs.update(host['engine_options'])
     if config.vision_enabled:
         kwargs["mm_processor_cache_gb"] = 0
     if config.mtp_enabled:

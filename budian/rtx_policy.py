@@ -60,4 +60,4 @@ def worker_capability():
         return None
     major, minor = torch.cuda.get_device_capability()
     cap = f"{major}.{minor}"
-    return cap if cap in {ADA, RTX_BLACKWELL} else None
+    return cap if cap == RTX_BLACKWELL else None

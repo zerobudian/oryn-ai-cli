@@ -14,20 +14,25 @@ from .optimization import resolve, selected_devices
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
+from .host_kv import plan as host_kv_plan, gpu_utilization
 
 _children = {}
 
 
-def command(config, report, execution=None):
+def command(config, report, execution=None, host=None):
     execution = execution or resolve(config, detect())
+    host = host_kv_plan(config) if host is None else host
+    utilization = gpu_utilization(config, execution.get('selected_gpus', []))
     cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
            "--model", config.repository.path, "--served-model-name", config.served_model_name,
            "--host", "127.0.0.1", "--port", str(config.backend_port),
            "--dtype", config.activation_dtype, "--max-model-len", str(config.max_model_len),
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
-           "--gpu-memory-utilization", str(config.gpu_memory_utilization),
+           "--gpu-memory-utilization", str(utilization),
            "--kv-cache-dtype", "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
            "--no-enable-log-requests"]
+    if host['enabled']:
+        cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
         cmd += ["--mm-processor-cache-gb", "0"]
     cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
@@ -112,6 +117,7 @@ def preflight(config):
     expected["execution_signature"] = execution["signature"]
     expected["protocol"] = resolve_protocol(config)
     expected["mtp_plan"] = mtp
+    expected['host_kv_plan'] = host_kv_plan(config)
     try:
         expected["local_safety"] = local_manifest(config)
         if config.safety_backend != "disabled" and expected["local_safety"]["sdk_version"] is None:

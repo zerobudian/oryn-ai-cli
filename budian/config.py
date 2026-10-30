@@ -53,6 +53,8 @@ class Config:
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
     mtp_profile_context_len: int | None = None
+    cpu_kv_cache_gib: float | None = 0
+    host_ram_reserve_gib: float = 8
     evidence_path: str = "evidence.json"
     state_dir: str = ".budian"
     safety_url: str | None = None
@@ -78,6 +80,14 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        for name in ('cpu_kv_cache_gib', 'host_ram_reserve_gib'):
+            value = getattr(self, name)
+            if value is None and name == 'cpu_kv_cache_gib':
+                continue
+            if type(value) not in {int, float} or not math.isfinite(value) or value < 0:
+                raise ValueError(f'{name} must be a finite nonnegative number')
+        if self.cpu_kv_cache_gib != 0 and self.retention == 'zdr':
+            raise ValueError('CPU KV offload requires explicit non-ZDR retention')
         if not isinstance(self.repository, Repository):
             raise ValueError("repository must be a Repository object")
         for obj, fields in ((self, ("host", "served_model_name", "api_key_env", "evidence_path", "state_dir", "retention", "kv_cache_dtype",
