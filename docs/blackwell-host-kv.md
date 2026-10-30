@@ -15,19 +15,29 @@ oryn host-kv-plan
 oryn start
 ```
 
-预算取 cgroup v2/主机实际内存约束、MemAvailable、/dev/shm 的最小可用容量：最多总 RAM 的一半，保留默认 8 GiB 主机余量，使用最多 80% 空闲 shm。低于 1 GiB 或固定值超限直接报错。原生 CPU 池使用 shm，不将 30+50GB 本地磁盘当成 RAM；容器 shm 太小须单独扩容。本轮不启用磁盘 KV 层。
+verified 模式需显式固定 CPU 池容量，以绑定验收证据；standard 可自动预算。
+
+预算取 cgroup v1/v2/主机实际内存约束、MemAvailable、/dev/shm 的最小可用容量：最多总 RAM 的一半，保留默认 8 GiB 主机余量，使用最多 80% 空闲 shm。低于 1 GiB 或固定值超限直接报错。原生 CPU 池使用 shm，不将 30+50GB 本地磁盘当成 RAM；容器 shm 太小须单独扩容。本轮不启用磁盘 KV 层。
 
 开启后启动 GPU 利用率上限同时受用户设定、90% 总显存、实际可用显存减 2 GiB 约束。服务每最多 5 秒监测一次 GPU/RAM 压力；低于 2 GiB 空闲、GPU 使用超过 90%、主机可用内存低于余量/10% 或监测失败时关闭新请求准入并返回 429。空闲后清理本地与 connector 缓存，不等 TTL。上游 LRU 正常处理池内逐块容量驱逐。
 
 这是启动预算加周期性准入保护，不是系统级显存硬配额；外部进程仍可能在两次检查间分配显存，不能保证永不 OOM。CPU 池是启动预分配，逻辑驱逐不等于归还已固定 RAM 给操作系统；主机压力持续时需停止/重启为更小的池。
 
-ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。现有缓存全局清理必须 reset_external=true 才能清 connector，且成功后轮换隔离盐，避免旧缓存继续使用。监控和日志不持久化用户提示或 KV。
+ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。GPU 周期 reset 不清 connector、不换盐；整代到期或压力清理使用 reset_external=true，成功后轮换盐，避免过期缓存继续复用。监控和日志不持久化用户提示或 KV。
 
-## 未实现：逐会话热/温分层 TTL
+## 经用户同意调整的交付方案：全局分层周期
 
-用户提出的精确策略仍是目标：每个 KV 会话 GPU 空闲 600 秒后降级 RAM、RAM 空闲 1800 秒后删除、命中迁回、运行时按实际压力逐个驱逐。**本轮不是该完整机制。** 原生 connector 是即时块存储与 LRU，并非按 10 分钟才迁移；项目现有 TTL 是全局排空/清理，不能冒充逐会话计时。这里没有加入无效 TTL 字段来宣称实现。
+为避免在通用网关越过 scheduler 直接释放在途块，采用有界池和全局缓存代次，不做逐会话精确迁移：
 
-要完整落地，需要 vLLM scheduler/connector 对逐块引用、异步传输完成、混合 attention/SSM 状态、会话生命周期的协议；不能在网关只更新一个“GPU/RAM”标签，或对在途块直接释放。拿到真实模型后才能验证各类状态是否都能复用。当前 CPU KV 功能默认关闭，精确 TTL 尚未完成，不建议把它当作完整热 KV 方案生产发布。
+1. CPU 副本由原生 connector 即时存储，不等 10 分钟才第一次复制，命中由上游回载。
+2. 每 600 秒到 GPU 周期边界，停止新请求进入过期代，等在途请求完成后只 reset GPU prefix，保留 CPU 池和同一会话的隔离盐，使后续请求仍能命中 CPU 副本。
+3. 整代缓存每 1800 秒到期，排空后 reset GPU＋external connector，成功后轮换隔离盐。GPU 清理不延长此期限。因此这是整代最多约 30 分钟的逻辑保留（在途可推迟），不是每条记录严格 GPU 10 分钟后再给 RAM 30 分钟。
+4. GPU/RAM 压力或监测失败优先于周期：立即停止新准入，排空后清理两层。不得释放正在读写的 KV。资源压力持续仍返回 429，不以清掉逻辑缓存伪称已归还预分配 RAM。
+5. reset HTTP 失败、success=false 或畸形正文都不能推进周期或盐；后续请求只能重试清理，不能绕开。并发在锁下管理，避免请求和回收竞态。
+
+可用 `gpu_kv_cycle_seconds` / `host_kv_cycle_seconds` 调整，均为正整数不超过一小时，CPU 周期不得短于 GPU。原 `cache_ttl_seconds` 继续用于不启用 CPU 卸载时的老单层路径。CPU 池启用后这些新周期控制其代次；相同 `X-Budian-Session` 才允许同用户前缀复用，不带会话标识则隔离。
+
+此改动实现了可在现有 vLLM 接口安全表达的逻辑回收，不声称硬件物理擦除、完整 decode 会话快照或在线可伸缩池。真实混合 attention/SSM、视觉与 MTP 的状态覆盖仍需实际权重/GPU 验收。服务时长、碎片和外部负载无法仅靠 CPU 测试保证；容量不足明确失败/限流，不承诺任意负载都能稳定运行。
 
 30 份 128K 不是承诺容量。缓存按全模型 KV/状态与量化实际字节计算，不按 A3B 激活参数估算；完整历史也可能只有部分前缀块命中。90/100GB RAM 和 32GB VRAM 未必足够。
 
@@ -48,8 +58,8 @@ ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。现有缓存�
 
 ## 本轮代码审计
 
-128 项 CPU 测试通过、零跳过；包含预算边界、ZDR 冲突、GPU reserve 计算、真实传递的 connector argv、运行期压力及外部缓存 reset 请求检查。原有 MTP 动态验证与其 3 组上游 CPU 数学检查继续通过。Ruff/字节码/源码契约通过，Bandit 无 HIGH，保留 12 LOW/3 MEDIUM 原始记录。
+133 项 CPU 测试通过、零跳过；包含预算边界、ZDR 冲突、GPU reserve 计算、真实传递的 connector argv、运行期压力及外部缓存 reset 请求检查。原有 MTP 动态验证与其 3 组上游 CPU 数学检查继续通过。Ruff/字节码/源码契约通过，Bandit 无 HIGH，保留 12 LOW/3 MEDIUM 原始记录。
 
-新增 subprocess 告警为固定 argv 的 nvidia-smi 调用（无 shell）；/dev/shm 告警对应只读容量检查，不是在公共目录创建不安全临时文件。其他既有告警处置见 audit.md。证据在 docs/audit-blackwell-host-kv/。测试使用 CPU、合成显卡容量和 mock transport，**没有执行真实 GPU→RAM→GPU KV 搬运**。
+新增 subprocess 告警为固定 argv 的 nvidia-smi 调用（无 shell）；/dev/shm 告警对应只读容量检查，不是在公共目录创建不安全临时文件。其他既有告警处置见 audit.md。证据在 docs/audit-0.3.8/。测试使用 CPU、合成显卡容量和 mock transport，**没有执行真实 GPU→RAM→GPU KV 搬运**。
 
-当前 PR 是部分实现：Blackwell 默认和受控原生卸载入口可审查，精确热温 TTL 与运行时可伸缩内存池仍缺失；不得据此称完整交付或未经 GPU 验收直接生产发布。
+本轮按用户同意的简化方案完成编码交付。测试还覆盖 GPU-only reset 保留 CPU 命名空间、两层 reset 轮换盐、清理失败重试、不在活跃请求期间 reset、非有限显存数据失败关闭准入。没有 GPU，不宣称 GPU 搬运、热命中收益或运行稳定性已实测。

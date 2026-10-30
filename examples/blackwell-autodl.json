@@ -57,5 +57,7 @@
   "mtp_profile_context_len": null,
   "cpu_kv_cache_gib": null,
   "host_ram_reserve_gib": 8,
-  "cache_pressure_threshold": 0.9
+  "cache_pressure_threshold": 0.9,
+  "gpu_kv_cycle_seconds": 600,
+  "host_kv_cycle_seconds": 1800
 }
