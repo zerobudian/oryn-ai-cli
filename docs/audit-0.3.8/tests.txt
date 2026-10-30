@@ -133,6 +133,6 @@ test_source_probe_does_not_confuse_old_flag_with_generic_mtp_support (test_specu
 test_native_dispatch_and_unquantized_fallback (test_vllm_plugin.PluginDispatchTests.test_native_dispatch_and_unquantized_fallback) ... ok
 
 ----------------------------------------------------------------------
-Ran 133 tests in 21.991s
+Ran 133 tests in 20.989s
 
 OK

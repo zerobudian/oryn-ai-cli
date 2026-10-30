@@ -117,6 +117,11 @@ class CacheCycleTests(unittest.TestCase):
         with patch('budian.host_kv.memory_snapshot',return_value=memory),patch.dict('os.environ',{},clear=True),patch('budian.host_kv.subprocess.run') as run:
             run.return_value.stdout='0, GPU-test-0, 32768, NaN\n'
             with self.assertRaises(ValueError): runtime_pressure(config)
+            run.return_value.stdout='partial driver output\n'
+            with self.assertRaises(ValueError): runtime_pressure(config)
+            run.return_value.stdout='0, GPU-test-0, 32768, 20000\n'
+            config.tensor_parallel_size=2
+            with self.assertRaises(ValueError): runtime_pressure(config)
 
 
 class TieredGatewayTests(unittest.IsolatedAsyncioTestCase):

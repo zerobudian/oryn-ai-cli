@@ -40,7 +40,11 @@ def memory_snapshot():
     for line in Path('/proc/meminfo').read_text().splitlines():
         key, value = line.split(':', 1)
         values[key] = int(value.strip().split()[0]) * 1024
+    if not {'MemTotal', 'MemAvailable'} <= values.keys():
+        raise ValueError('incomplete host memory telemetry')
     total, available = values['MemTotal'], values['MemAvailable']
+    if total <= 0 or not 0 <= available <= total:
+        raise ValueError('invalid host memory telemetry')
     # cgroup v2: the container limit, not the physical server's RAM, is authoritative.
     limit_path = Path('/sys/fs/cgroup/memory.max')
     if limit_path.exists():
@@ -101,11 +105,14 @@ def runtime_pressure(config):
     host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1
     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],
                             check=True, capture_output=True, text=True, timeout=2)
-    rows = [dict(index=int(r[0]), uuid=r[1].strip(), total_mib=float(r[2]), free_mib=float(r[3]))
-            for r in csv.reader(io.StringIO(result.stdout), skipinitialspace=True)]
+    try:
+        rows = [dict(index=int(r[0]), uuid=r[1].strip(), total_mib=float(r[2]), free_mib=float(r[3]))
+                for r in csv.reader(io.StringIO(result.stdout), skipinitialspace=True)]
+    except (IndexError, ValueError, csv.Error):
+        raise ValueError('incomplete GPU memory telemetry') from None
     import os
     devices = selected_devices({'gpus': rows, 'cuda_visible_devices': os.environ.get('CUDA_VISIBLE_DEVICES')})[:config.tensor_parallel_size]
-    if not devices:
+    if len(devices) != config.tensor_parallel_size:
         raise ValueError('cannot identify GPUs for runtime reserve guard')
     if any(not all(math.isfinite(g[k]) for k in ('free_mib', 'total_mib')) or
            g['total_mib'] <= 0 or not 0 <= g['free_mib'] <= g['total_mib'] for g in devices):

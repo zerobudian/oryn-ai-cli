@@ -1,6 +1,6 @@
 {
   "errors": [],
-  "generated_at": "2026-10-30T07:49:59Z",
+  "generated_at": "2026-10-30T07:56:21Z",
   "metrics": {
     "_totals": {
       "CONFIDENCE.HIGH": 14,
@@ -11,7 +11,7 @@
       "SEVERITY.LOW": 12,
       "SEVERITY.MEDIUM": 3,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 3347,
+      "loc": 3354,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -154,7 +154,7 @@
       "SEVERITY.LOW": 3,
       "SEVERITY.MEDIUM": 1,
       "SEVERITY.UNDEFINED": 0,
-      "loc": 99,
+      "loc": 106,
       "nosec": 0,
       "skipped_tests": 0
     },
@@ -480,7 +480,7 @@
       "test_name": "blacklist"
     },
     {
-      "code": "59     return {'total_bytes': total, 'available_bytes': available,\n60             'shm_free_bytes': shutil.disk_usage('/dev/shm').free}\n61 \n",
+      "code": "63     return {'total_bytes': total, 'available_bytes': available,\n64             'shm_free_bytes': shutil.disk_usage('/dev/shm').free}\n65 \n",
       "col_offset": 48,
       "end_col_offset": 58,
       "filename": "budian/host_kv.py",
@@ -491,16 +491,16 @@
       },
       "issue_severity": "MEDIUM",
       "issue_text": "Probable insecure usage of temp file/directory.",
-      "line_number": 60,
+      "line_number": 64,
       "line_range": [
-        60
+        64
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b108_hardcoded_tmp_directory.html",
       "test_id": "B108",
       "test_name": "hardcoded_tmp_directory"
     },
     {
-      "code": "101     host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1\n102     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],\n103                             check=True, capture_output=True, text=True, timeout=2)\n104     rows = [dict(index=int(r[0]), uuid=r[1].strip(), total_mib=float(r[2]), free_mib=float(r[3]))\n",
+      "code": "105     host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1\n106     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],\n107                             check=True, capture_output=True, text=True, timeout=2)\n108     try:\n",
       "col_offset": 13,
       "end_col_offset": 82,
       "filename": "budian/host_kv.py",
@@ -511,17 +511,17 @@
       },
       "issue_severity": "LOW",
       "issue_text": "Starting a process with a partial executable path",
-      "line_number": 102,
+      "line_number": 106,
       "line_range": [
-        102,
-        103
+        106,
+        107
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b607_start_process_with_partial_path.html",
       "test_id": "B607",
       "test_name": "start_process_with_partial_path"
     },
     {
-      "code": "101     host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1\n102     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],\n103                             check=True, capture_output=True, text=True, timeout=2)\n104     rows = [dict(index=int(r[0]), uuid=r[1].strip(), total_mib=float(r[2]), free_mib=float(r[3]))\n",
+      "code": "105     host = memory['available_bytes'] < config.host_ram_reserve_gib * GIB or memory['available_bytes'] < memory['total_bytes'] * .1\n106     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],\n107                             check=True, capture_output=True, text=True, timeout=2)\n108     try:\n",
       "col_offset": 13,
       "end_col_offset": 82,
       "filename": "budian/host_kv.py",
@@ -532,10 +532,10 @@
       },
       "issue_severity": "LOW",
       "issue_text": "subprocess call - check for execution of untrusted input.",
-      "line_number": 102,
+      "line_number": 106,
       "line_range": [
-        102,
-        103
+        106,
+        107
       ],
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b603_subprocess_without_shell_equals_true.html",
       "test_id": "B603",
