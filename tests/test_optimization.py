@@ -11,7 +11,7 @@ def gpu(index, cap, mib=24576, name="synthetic GPU"):
 
 class OptimizationTests(unittest.TestCase):
     def test_40_series_and_blackwell_families_are_distinct(self):
-        for cap, expected in [("8.9", "ada"), ("10.0", "blackwell_sm100"), ("12.0", "blackwell_sm120"), ("12.1", "blackwell_sm120")]:
+        for cap, expected in [("10.0", "blackwell_sm100"), ("12.0", "blackwell_sm120"), ("12.1", "blackwell_sm120")]:
             plan = resolve(Config(), {"gpus": [gpu(0, cap)]})
             self.assertEqual(plan["profile"], expected)
             self.assertEqual(plan["kernel_dispatch"], "rtx_gated_upstream_kernels" if cap in {"8.9", "12.0"} else "upstream_auto")
@@ -27,7 +27,7 @@ class OptimizationTests(unittest.TestCase):
 
     def test_visible_device_order_prevents_wrong_card_target(self):
         h = {"gpus": [gpu(0, "12.0"), gpu(1, "8.9")], "cuda_visible_devices": "1,0"}
-        self.assertEqual(resolve(Config(), h)["profile"], "ada")
+        self.assertEqual(resolve(Config(), h)["profile"], "portable")
         self.assertEqual(resolve(Config(tensor_parallel_size=2), h)["profile"], "portable")
         h["cuda_visible_devices"] = "GPU-test-1"
         self.assertEqual(selected_devices(h)[0]["index"], 1)

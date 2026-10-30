@@ -18,7 +18,7 @@ class RtxPolicyTests(unittest.TestCase):
                 ("12.0", 32, 4096), ("12.0", 48, 8192), ("12.0", 72, 8192), ("12.0", 96, 16384)]
         for cap, gib, budget in rows:
             device = gpu(0, cap, gib * 1024, "same modified GPU name")
-            plan = resolve(Config(), {"gpus": [device]})
+            plan = resolve(Config(performance_profile="ada" if cap == "8.9" else "auto"), {"gpus": [device]})
             self.assertEqual(plan["options"]["max_num_batched_tokens"], budget)
             self.assertEqual(plan["options"]["cudagraph_capture_sizes"], [1, 2, 4])
         reported = gpu(0, "12.0", 48 * 1024 - 512, "driver-reserved 48GB card")
@@ -40,7 +40,7 @@ class RtxPolicyTests(unittest.TestCase):
         self.assertEqual(resolve(c, {"gpus": [gpu(0, "12.0")]})["options"]["cudagraph_capture_sizes"], [1, 3, 4])
 
     def test_opt_out_restores_original_ada_settings(self):
-        c = Config(rtx_architecture_optimization=False)
+        c = Config(rtx_architecture_optimization=False, performance_profile="ada")
         plan = resolve(c, {"gpus": [gpu(0, "8.9", 48*1024)]})
         self.assertEqual(plan["options"], {"chunked_prefill": True, "max_num_batched_tokens": 4096})
         self.assertEqual(plan["kernel_dispatch"], "upstream_auto")

@@ -40,6 +40,8 @@ def resolve(config, hardware):
     automatic = next(iter(families)) if len(families) == 1 and len(devices) == config.tensor_parallel_size else "portable"
     requested = config.performance_profile
     profile = automatic if requested == "auto" else requested
+    if requested == 'auto' and profile == 'ada':
+        profile = 'portable'  # Blackwell is the maintained target; keep upstream compatibility.
     problems = []
     if requested not in {"auto", "portable"} and automatic != requested:
         problems.append("requested architecture profile does not match every selected GPU")

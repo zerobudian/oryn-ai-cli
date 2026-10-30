@@ -19,6 +19,7 @@ from .hardware import detect
 from .optimization import resolve
 from .rtx_policy import runtime_environment
 from .speculation import plan as speculation_plan
+from .host_kv import plan as host_kv_plan
 
 
 async def run(path):
@@ -51,13 +52,14 @@ async def _run(config, path):
     execution = resolve(config, detect())
     env.update(runtime_environment(config, execution))
     mtp = speculation_plan(config)
+    host = host_kv_plan(config)
     env.update(mtp["environment"])
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
-        state.write_text(json.dumps({"phase": phase, "mtp_plan": mtp}))
+        state.write_text(json.dumps({"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host}))
     server = None
     stopping = False
     loop = asyncio.get_running_loop()
@@ -78,7 +80,7 @@ async def _run(config, path):
     loop.add_signal_handler(signal.SIGINT, terminate)
     loop.add_signal_handler(signal.SIGHUP, terminate)
     try:
-        backend = subprocess.Popen(command(config, {}, execution), env=env, stdin=subprocess.DEVNULL,
+        backend = subprocess.Popen(command(config, {}, execution, host=host), env=env, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         health("loading")
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:

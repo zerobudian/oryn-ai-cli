@@ -4,9 +4,9 @@ A Budian project, powered by vLLM.
 
 **用更少的资源，理解真实的人，做好真实的事。**
 
-> **面向消费级与低成本云 GPU：Ada Lovelace × Blackwell 专项适配。**
+> **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> 针对 Ada Lovelace（SM89）与 Blackwell（SM120）提供 kernel 选择、批次与 CUDA Graph 调优策略，覆盖 RTX 4080／4080 SUPER、4090、5090、对应架构的扩容卡及云端实例，也包括 RTX Pro 5000／6000 Blackwell。其他架构兼容路径保留，具体性能收益待实测。见 [架构依据与实现](docs/rtx-architecture-optimization.md)。
+> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。发行权重面向 FP8 / FP4，BF16 仍用于敏感层和 KV。CPU KV 采用真实卸载、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收；见 [本轮说明与边界](docs/blackwell-host-kv.md)。
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
@@ -68,7 +68,7 @@ oryn stop
 | 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
 | 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
-| 面向消费级与低成本云 GPU | 针对 Ada Lovelace 与 Blackwell（SM120）提供架构专项适配与调优策略，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
+| 面向消费级与低成本云 GPU | 主力维护 Blackwell（SM120）架构专项适配与调优策略，Ada 默认回到上游路径，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
 | 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
 | 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
@@ -150,7 +150,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.7；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.8；详细记录也可查看仓库提交历史。
+
+0.3.8：按新目标主力维护 Blackwell，新增 CPU KV 原生卸载、自动容量预算、全局分层周期、压力保护与故障测试。周期策略经用户同意替代逐会话精确计时，见 [方案说明](docs/blackwell-host-kv.md)。
 
 0.3.7：开启 MTP 时默认使用原生自适应验证，提供固定验证关闭选项、V2/完整 CUDA Graph 配置、成本采样上下文、状态与证据绑定。见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)；CPU 检查不等于 GPU/模型验收。
 

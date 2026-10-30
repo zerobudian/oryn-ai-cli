@@ -13,6 +13,7 @@ from pathlib import Path
 import secrets
 import stat
 import time
+import subprocess
 
 import httpx
 from fastapi import FastAPI, Request
@@ -20,6 +21,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 from .compatibility import normalize, FIELDS
 from .responses import to_chat, from_chat, stream_from_chat
+from .host_kv import runtime_pressure, CacheCycles
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -79,6 +81,13 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                headers={"Authorization": f"Bearer {backend_key}"},
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
     caching = config.retention != "zdr"
+    resources_blocked = config.cpu_kv_cache_gib != 0
+    cycles = CacheCycles(epoch, config.gpu_kv_cycle_seconds, config.host_kv_cycle_seconds) if resources_blocked else None
+
+    def cleanup_scope():
+        if cycles is not None:
+            return cycles.due(clock(), pressure_pending)
+        return 'all' if pressure_pending or clock() - epoch >= config.cache_ttl_seconds else None
 
     async def clear_multimodal():
         nonlocal mm_dirty
@@ -88,9 +97,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 response.raise_for_status()
         mm_dirty = False
 
-    async def reset():
+    async def reset(scope='all'):
         nonlocal epoch, salt_secret, pressure_pending
-        response = await client.post("/reset_prefix_cache", timeout=config.cache_reset_timeout_seconds)
+        route = '/reset_prefix_cache?reset_external=true' if cycles is not None and scope == 'all' else '/reset_prefix_cache'
+        response = await client.post(route, timeout=config.cache_reset_timeout_seconds)
         response.raise_for_status()
         try:
             result = response.json()
@@ -101,14 +111,24 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         await clear_multimodal()
         # New salts make expired state unreachable even if an upstream cache
         # family is not covered by reset_prefix_cache.
-        salt_secret = secrets.token_bytes(32)
+        if scope == 'all':
+            salt_secret = secrets.token_bytes(32)
+        if cycles is not None:
+            cycles.complete(scope, clock())
         pressure_pending = False
         epoch = clock()
 
     async def sweep():
-        nonlocal pressure_pending
+        nonlocal pressure_pending, resources_blocked
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
+            if config.cpu_kv_cache_gib != 0:
+                try:
+                    resources_blocked = await asyncio.to_thread(runtime_pressure, config)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    resources_blocked = True
+                if resources_blocked:
+                    pressure_pending = True
             if caching:
                 try:
                     metrics = await client.get("/metrics", timeout=2)
@@ -122,9 +142,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                         await clear_multimodal()
                     except httpx.HTTPError:
                         pass
-                if caching and active == 0 and (pressure_pending or clock() - epoch >= config.cache_ttl_seconds):
+                scope = cleanup_scope()
+                if caching and active == 0 and scope:
                     try:
-                        await reset()
+                        await reset(scope)
                     except httpx.HTTPError:
                         pass  # Expired admission stays closed until a reset succeeds.
 
@@ -147,6 +168,9 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     async def health():
         try:
             r = await client.get("/health", timeout=5)
+            if cycles is not None:
+                ready = r.status_code == 200 and not resources_blocked
+                return JSONResponse({'ready': ready, 'reserve_guard_blocked': resources_blocked}, status_code=200 if ready else 503)
             return JSONResponse({"ready": r.status_code == 200}, status_code=200 if r.status_code == 200 else 503)
         except httpx.HTTPError:
             return error("backend unavailable", 503, "server_error")
@@ -201,6 +225,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if type(body.get("stream", False)) is not bool:
             return error("stream must be boolean", 400)
         cost = body.get("n", 1)
+        if resources_blocked:
+            return error('GPU/RAM reserve guard unavailable or under pressure', 429, 'rate_limit_error')
         if type(cost) is not int or not 1 <= cost <= config.max_num_seqs:
             return error("n exceeds configured sequence capacity", 400)
         if "best_of" in body and (type(body["best_of"]) is not int or body["best_of"] != cost):
@@ -274,11 +300,12 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     await clear_multimodal()
                 except httpx.HTTPError:
                     return error("multimodal cache reset unavailable", 503, "server_error")
-            if caching and (pressure_pending or clock() - epoch >= config.cache_ttl_seconds):
+            scope = cleanup_scope()
+            if caching and scope:
                 if active:
                     return error("cache expiry is draining active requests", 429, "rate_limit_error")
                 try:
-                    await reset()
+                    await reset(scope)
                 except httpx.HTTPError:
                     return error("cache reset unavailable", 503, "server_error")
             if caching:

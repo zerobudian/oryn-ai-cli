@@ -18,6 +18,7 @@ from .optimization import resolve, tuning_grid
 from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
 from .speculation import plan as speculation_plan, installed_support
+from .host_kv import plan as host_kv_plan
 
 
 def serve(args):
@@ -126,6 +127,7 @@ def main():
     sub.add_parser("safety-download")
     sub.add_parser("optimization-plan")
     sub.add_parser("mtp-plan", help="show native MTP verification configuration without loading a GPU")
+    sub.add_parser('host-kv-plan', help='plan RAM/cgroup/shm-bounded native CPU KV pool')
     sub.add_parser("tuning-grid")
     cfg = sub.add_parser("config", help="show or update validated configuration")
     cfg_sub = cfg.add_subparsers(dest="config_action", required=True)
@@ -268,6 +270,8 @@ def main():
             output(resolve(config, detect()))
         elif args.action == "mtp-plan":
             output({**speculation_plan(config), "installed_source_support": installed_support(), "gpu_verified": False})
+        elif args.action == 'host-kv-plan':
+            output(host_kv_plan(config))
         elif args.action == "tuning-grid":
             output(tuning_grid(config, detect()))
         elif args.action == "preflight":
