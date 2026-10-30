@@ -4,8 +4,8 @@
   "files": [
     {
       "path": ".github/workflows/cpu-audit.yml",
-      "sha256": "ebafc6b498132bb2f8642b1805a640d7f38b922d498deaef9eccb4ebfff8dd56",
-      "bytes": 2006
+      "sha256": "036e5c0e5a6517aa99f7517a0eddbad3280c08f6824fc0c234a0672c65fdac45",
+      "bytes": 2481
     },
     {
       "path": "LICENSE",
@@ -361,6 +361,11 @@
       "path": "tools/validate_gpu.py",
       "sha256": "65ccf0cceae47177568e192dd7da9abafcc62148b497b7867378a272335eb038",
       "bytes": 8370
+    },
+    {
+      "path": "tools/validate_installed.py",
+      "sha256": "aad774f3f9c1afad42b677b73385acef175df60f217deab7e65f61b6ccabdc3b",
+      "bytes": 6128
     },
     {
       "path": "tools/validate_local_middleware.py",

@@ -42,6 +42,13 @@ jobs:
         run: |
           python -m pip wheel . --no-deps --no-build-isolation --wheel-dir dist
           python -c "import setuptools.build_meta as b; b.build_sdist('dist')"
+      - name: Verify installed Linux distribution outside checkout
+        run: |
+          python -m venv --system-site-packages /tmp/oryn-linux-install
+          /tmp/oryn-linux-install/bin/python -m pip install --no-deps --force-reinstall dist/*.whl
+          cd /tmp
+          /tmp/oryn-linux-install/bin/python "$GITHUB_WORKSPACE/tools/validate_installed.py" \
+            --project-root "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/audit-results/linux-install.json"
       - name: Print audit results
         if: always()
         run: |

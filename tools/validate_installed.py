@@ -1,0 +1,107 @@
+"""Check installed distribution, CLI behavior, code bytes and license preservation."""
+
+
+def main():
+    import asyncio
+    import hashlib
+    import importlib.metadata
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    import tarfile
+    import tempfile
+    import zipfile
+
+    import httpx
+
+    import argparse
+    import tomllib
+    parser = argparse.ArgumentParser(description='Validate installed Linux wheel outside its checkout; no GPU required')
+    parser.add_argument('--project-root', required=True)
+    parser.add_argument('--output', required=True)
+    args = parser.parse_args()
+    project = Path(args.project_root).resolve()
+    output = Path(args.output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    version = tomllib.loads((project / 'pyproject.toml').read_text())['project']['version']
+    checks = []
+
+
+    def check(name, value):
+        if not value:
+            raise AssertionError(name)
+        checks.append(name)
+
+
+    def cli(*args):
+        return subprocess.run([sys.executable, '-m', 'budian.cli', *args],
+                              capture_output=True, text=True, timeout=30)
+
+
+    async def cache_auth():
+        from fastapi import FastAPI
+        from budian.backend_cache import BackendCacheMiddleware
+        app = FastAPI()
+        app.add_middleware(BackendCacheMiddleware)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://local') as client:
+            return (await client.post('/reset_prefix_cache')).status_code == 401
+
+
+    import budian
+    check('installed version', importlib.metadata.version('oryn-ai-cli') == budian.__version__ == version)
+    check('imports isolated installed package', not Path(budian.__file__).is_relative_to(project))
+    installed = Path(budian.__file__).parent
+    sources = list((project/'budian').glob('*.py'))
+    check('all installed Python modules match checkout', all((installed/p.name).read_bytes() == p.read_bytes() for p in sources))
+    plugins = [p for p in importlib.metadata.entry_points(group='vllm.general_plugins') if p.name == 'budian_mx']
+    check('one importable plugin entry point', len(plugins) == 1 and plugins[0].value == 'budian.vllm_plugin:register')
+    check('legacy and Oryn entry points retained', all(importlib.metadata.entry_points(group='console_scripts',name=n)
+          for n in ('oryn','oryn-bench','oryn-eval','budian','budian-bench','budian-eval')))
+    check('new installed cache bridge denies missing backend key', asyncio.run(cache_auth()))
+    from budian.config import Config
+    try:
+        Config(temperature=10**400).validate()
+    except ValueError:
+        check('installed numeric validation rejects huge integer', True)
+    else:
+        raise AssertionError('numeric validation')
+    with tempfile.TemporaryDirectory() as directory:
+        os.chdir(directory)
+        check('CLI help outside checkout', cli('--help').returncode == 0)
+        check('blank model init', cli('init').returncode == 0)
+        config_path = Path('budian.json')
+        initial = config_path.read_bytes()
+        config = json.loads(initial)
+        check('no guessed model sources', all(config['repository'][k] == '' for k in ('repo_id','revision','path','modelscope_repo_id','modelscope_revision')))
+        check('ZDR default and CPU offload disabled', config['retention'] == 'zdr' and config['cpu_kv_cache_gib'] == 0)
+        result = cli('config','set','temperature',str(10**400))
+        check('CLI huge integer is structured error without traceback', result.returncode == 2 and 'error' in json.loads(result.stderr) and 'Traceback' not in result.stderr)
+        check('invalid setting preserves config bytes', config_path.read_bytes() == initial)
+        result = cli('download')
+        check('blank source download fails without substitution', result.returncode == 2 and 'empty' in json.loads(result.stderr)['error'])
+        check('native MTP default configured only when enabled', json.loads(cli('mtp-plan').stdout)['mode'] == 'disabled')
+        check('CPU KV planning default disabled', json.loads(cli('host-kv-plan').stdout)['enabled'] is False)
+        check('stop idle service is harmless', cli('stop').returncode == 0)
+    os.chdir(project.parent)
+    wheel = project / f'dist/oryn_ai_cli-{version}-py3-none-any.whl'
+    sdist = project / f'dist/oryn_ai_cli-{version}.tar.gz'
+    with zipfile.ZipFile(wheel) as archive:
+        check('wheel contains exact current code', all(archive.read('budian/'+p.name) == p.read_bytes() for p in sources))
+        check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
+        check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
+    with tarfile.open(sdist) as archive:
+        check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
+        check('sdist includes strict build and cache validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+name).read() == (project/'tools'/name).read_bytes() for name in ('build.py','restore_sources.py','validate_cache_cpu.py')))
+    result = subprocess.run([sys.executable,'-m','pip','check'],capture_output=True,text=True,timeout=30)
+    check('installed dependency metadata consistent', result.returncode == 0)
+    report = {'version':version,'checks':checks,'passed':len(checks),'code_modules_compared':len(sources),
+              'artifacts':{p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in (wheel,sdist)},
+              'scope':'isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution'}
+    output.write_text(json.dumps(report,indent=2)+'\n')
+    print(json.dumps({'checks_passed':len(checks),'modules_compared':len(sources)}))
+
+
+if __name__ == '__main__':
+    main()
