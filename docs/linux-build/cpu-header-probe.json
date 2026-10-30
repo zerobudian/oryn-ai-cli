@@ -1,0 +1,13 @@
+{
+  "command": [
+    "g++",
+    "-fsyntax-only",
+    "-x",
+    "c++",
+    "-"
+  ],
+  "source": "#include <numa.h>\nint main() { return 0; }\n",
+  "returncode": 1,
+  "stderr": "<stdin>:1:10: fatal error: numa.h: No such file or directory\ncompilation terminated.\n",
+  "scope": "required Linux CPU development header probe, not a model/kernel test"
+}
