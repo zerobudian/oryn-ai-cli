@@ -6,6 +6,7 @@ import math
 import os
 import subprocess
 import sys
+from .optimization import architecture
 
 
 def detect():
@@ -60,7 +61,14 @@ def recommend(report, hardware, config):
         budget = min(gpu["free_mib"] * 2**20, gpu["total_mib"] * 2**20 * config.gpu_memory_utilization) * 0.8
         remaining = budget - report["weight_bytes"]
         cap = max(0, min(config.max_model_len, int(remaining / (kv_per_token * config.max_num_seqs)))) if kv_per_token else None
-        result["gpu_recommendations"].append({"gpu": gpu["name"], "estimated_context_at_requested_concurrency": cap,
+        row = {"gpu": gpu["name"], "estimated_context_at_requested_concurrency": cap,
             "requested_concurrency": config.max_num_seqs, "weights_fit_lower_bound": remaining > 0,
-            "precision": "preserve checkpoint format until kernels and quality are verified"})
+            "precision": "preserve checkpoint format until kernels and quality are verified"}
+        if architecture(gpu).startswith("blackwell"):
+            row.update(precision="prefer NVFP4; fallback to standard FP4/MXFP4 with a separately exported checkpoint",
+                       weight_format_preference=["NVFP4", "FP4"],
+                       nvfp4_validation="not_tested_excluded",
+                       preference_note="user-selected recommendation, not a measured advantage; estimates use the current checkpoint only",
+                       fallback_policy="select a compatible standard FP4/MXFP4 checkpoint explicitly; no automatic conversion or model substitution")
+        result["gpu_recommendations"].append(row)
     return result

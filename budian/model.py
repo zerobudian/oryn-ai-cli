@@ -32,6 +32,73 @@ def json_object(data):
     return value
 
 
+def native_loading(directory, config=None):
+    """Recognize declared native NVFP4 exports; never infer from tensor names."""
+    if not str(directory).strip():
+        return None
+    root = Path(directory)
+    if config is None:
+        path = root / "config.json"
+        if not path.is_file():
+            return None
+        config = json_object(path.read_text())
+    quant = config.get("quantization_config")
+    if quant is None:
+        text = config.get("text_config", {})
+        quant = text.get("quantization_config") if isinstance(text, dict) else None
+    if quant is None:
+        quant = config.get("compression_config")
+    embedded = quant is not None
+    source = "config.json"
+    method = quant.get("quant_method") if isinstance(quant, dict) else None
+    method = method.lower() if isinstance(method, str) else None
+    embedded_recipe = quant.get("quantization", quant) if isinstance(quant, dict) else {}
+    mixed = (isinstance(method, str) and method.startswith("modelopt") and
+             isinstance(embedded_recipe, dict) and
+             (method == "modelopt_mixed" or str(embedded_recipe.get("quant_algo", "")).upper() == "MIXED_PRECISION"))
+    # Legacy ModelOpt exports keep the recipe only in this sidecar. A mixed
+    # embedded config may also delegate its per-layer map to the sidecar.
+    sidecar = root / "hf_quant_config.json"
+    if sidecar.is_file() and (not embedded or mixed and "quantized_layers" not in embedded_recipe):
+        candidate = json_object(sidecar.read_text())
+        producer = candidate.get("producer")
+        if isinstance(producer, dict) and producer.get("name") == "modelopt":
+            quant, method, source = candidate, "modelopt", sidecar.name
+    if not isinstance(quant, dict):
+        return None
+    recipe = quant.get("quantization", quant)
+    if not isinstance(recipe, dict):
+        return None
+    algo = recipe.get("quant_algo")
+    algo = algo.upper() if isinstance(algo, str) else None
+    loader = None
+    if isinstance(method, str) and method.startswith("modelopt"):
+        if algo in {"NVFP4", "W4A16_NVFP4"}:
+            loader = "modelopt_fp4"
+        elif algo == "MIXED_PRECISION":
+            layers = recipe.get("quantized_layers")
+            if isinstance(layers, dict) and any(isinstance(v, dict) and
+                    isinstance(v.get("quant_algo"), str) and v["quant_algo"].upper() in {"NVFP4", "W4A16_NVFP4"}
+                    for v in layers.values()):
+                loader = "modelopt_mixed"
+    elif method == "compressed-tensors":
+        if quant.get("format") == "nvfp4-pack-quantized":
+            loader = "compressed-tensors"
+        groups = quant.get("config_groups", {})
+        for group in groups.values() if isinstance(groups, dict) else ():
+            weight = group.get("weights") if isinstance(group, dict) else None
+            if isinstance(weight, dict) and all(weight.get(k) == v for k, v in {
+                    "type": "float", "num_bits": 4, "strategy": "tensor_group",
+                    "group_size": 16, "symmetric": True}.items()):
+                loader = "compressed-tensors"
+                break
+    if loader is None:
+        return None
+    return {"format": "NVFP4", "loader": loader, "source": source,
+            "explicit_loader_required": not embedded,
+            "validation_scope": "excluded", "status": "reserved_unverified"}
+
+
 def digest(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -156,6 +223,7 @@ def inspect_model(directory, full_hash=False):
         "architectures": config.get("architectures", []),
         "model_type": config.get("model_type"), "text_config": text_config,
         "quantization_config": config.get("quantization_config", text_config.get("quantization_config")),
+        "native_loading": native_loading(root, config),
         "adapter_config": json_object(adapter.read_text()) if adapter.exists() else None,
         "unmerged_adapter_tensors": [n for n in tensors if "lora_" in n.lower()],
         "weight_bytes": sum(x["bytes"] for x in manifest.values()),

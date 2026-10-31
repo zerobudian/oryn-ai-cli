@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from .hardware import detect
-from .model import inspect_model
+from .model import inspect_model, native_loading
 from .optimization import resolve, selected_devices
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
@@ -77,7 +77,11 @@ def command(config, report, execution=None, host=None):
             cmd += [flag, *map(str, value)]
         else:
             cmd += [flag, str(value)]
-    # No --quantization override: the real checkpoint config selects the loader.
+    native = report.get("native_loading") if "native_loading" in report else native_loading(config.repository.path)
+    if native and native["explicit_loader_required"]:
+        # Sidecar-only ModelOpt exports need a loader hint. It comes from the
+        # actual producer/algorithm metadata, never a generic FP4 override.
+        cmd += ["--quantization", native["loader"]]
     return cmd
 
 
@@ -144,6 +148,9 @@ def preflight(config):
         expected["local_safety"] = {"backend": config.safety_backend, "unavailable": True}
         problems.append(str(e))
     evidence_problems = []
+    native = report.get("native_loading")
+    if native:
+        evidence_problems.append("NVFP4 is reserved native-loader compatibility, excluded from the FP8/FP4 release validation matrix")
     if evidence.get("environment") != expected:
         evidence_problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]

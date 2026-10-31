@@ -1,0 +1,24 @@
+{
+  "baseline": "725c11cee2b9a70bf8955b361ddd67531eda4e30",
+  "recommendation_order": [
+    "NVFP4",
+    "standard FP4/MXFP4"
+  ],
+  "basis": "user preference; no measured advantage claimed",
+  "nvfp4_test_scope": "excluded",
+  "nvfp4_data_branch_runtime_validation": "not_performed",
+  "new_nvfp4_tests_added": false,
+  "existing_test_files_unchanged": true,
+  "native_source_changed": false,
+  "review_method": "manual static review; existing CPU software regressions only",
+  "files": {
+    "budian/model.py": "b7a731ff305cd8d82eb89d92f2cd9f5c53223fc677f3b432c24909b982d12f45",
+    "budian/hardware.py": "b420e8049e77f7ecad6f5339b07df042ab51a132402243f625e7a8e740af73fc",
+    "budian/runtime.py": "df2cf874b12941a19415e89d54eceb1921b2187d571e66f5ab672d507d27cc87",
+    "budian/worker.py": "ebf4b8d40d3df30b4311d417734ded7c7fd565d3e94c6fea5640c98a33357e8c",
+    "budian/conversion.py": "fc05964b54bf1d49e227c0aa0f10bd16a09ffe9411e8cd40fd26c9fca266f5e6",
+    "tools/validate_gpu.py": "2ade29e2286ec91a7fb80aebfbb746f243ae4fc7911ec3421b03b4a30c2d8d48",
+    "docs/nvfp4-compatibility.md": "30b0802a3bde75dead74f2f69c5790105efb5fe00041196b23835832e0e7fb12",
+    "docs/review-0.3.11.md": "4088d0a72461f615388c4047c51235fd745c81bbdb86ccb44cd318c75456e8de"
+  }
+}
