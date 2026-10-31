@@ -10,6 +10,8 @@ A Budian project, powered by vLLM.
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
+> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。测试矩阵仍为既定 FP8／FP4（现有 MX 路径）权重 × BF16／FP8 KV，共四组；见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
+
 ## 项目宗旨
 
 Oryn AI CLI 希望让本地 AI 更容易运行、更方便接入，也更值得信任。我们以 vLLM 为基础，围绕实际模型、已有微调结果和手里的显卡，把模型加载、精度配置、接口与服务管理整理成一套容易使用的命令行工具。
@@ -130,7 +132,7 @@ MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-ve
 
 ## 审计、构建和恢复
 
-当前软件版本 **0.3.10**：[本轮全代码复审](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。精度目标保留 FP8／FP4 权重与独立 BF16／FP8 KV；真实模型/GPU 验收尚未进行。
+当前软件版本 **0.3.11**：[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。Blackwell 优先推荐 NVFP4，标准 FP4 回退；NVFP4 未测试，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
@@ -154,7 +156,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.10；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.11；详细记录也可查看仓库提交历史。
+
+0.3.11：Blackwell 推荐顺序为 NVFP4 优先、标准 FP4／MXFP4 回退；预留 NVFP4 原生加载、sidecar 元数据识别及必要 loader 参数，保留原生缩放和打包。NVFP4 不进入测试与验收范围，GPU 验测工具明确排除；原有四组精度、MX 插件、MTP 默认和上游源码不变。
 
 0.3.10：复审全部自有代码，修复 MX 溢出产物发布、其他 FP8 格式缺少缩放时被误转型、重复 serve 覆盖配置、状态/进程清理、错误评测成功、缓存 readiness、非法 Unicode 和 Responses strict 边界；增加可重跑的 1,200 组请求组合检查及三份上游归档校验。见 [本轮报告](docs/review-0.3.10.md)。
 

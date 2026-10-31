@@ -1,0 +1,52 @@
+# NVFP4 优先推荐与原生加载兼容（0.3.11）
+
+NVFP4 是可选的原生检查点加载路径，状态为 **reserved_unverified**。当前不确定最终是否交付 NVFP4 权重；本轮只预留代码接入，不将它列为发行验收承诺，不执行 NVFP4 模型、数值、质量、128K、MTP 或性能测试。
+
+## 推荐顺序
+
+按用户最新要求，Blackwell **优先推荐 NVFP4，标准 FP4／MXFP4 作为回退**。`oryn recommend` 在 Blackwell 条目中输出此顺序，并明确标注 NVFP4 未测试；其他架构的推荐保持原样。这是产品选择，不表示 NVFP4 已证实更快、更省显存或质量更好。
+
+NVFP4 产物尚未提供、导出不匹配或后端不可用时，选择另行导出的标准 FP4 检查点继续使用原有路径。**不自动改写量化配置，不把 NVFP4 文件按 MXFP4 解码，也不下载其他模型替代。** 当前服务始终加载明确指定的检查点；不实现加载失败后自动切换仓库或在线重新量化。容量估算使用当前检查点实际大小，不将推荐顺序虚构为另一版本的显存预测。
+
+## 测试范围保持四组
+
+| 既定权重路径 | KV |
+|---|---|
+| FP8（现有标准路径） | BF16 |
+| FP8（现有标准路径） | FP8 |
+| FP4／MXFP4（现有标准路径） | BF16 |
+| FP4／MXFP4（现有标准路径） | FP8 |
+
+NVFP4 不计入上表的 FP4 验收行，也不追加两组 NVFP4 × KV 组合。软件的既有 CPU 回归、语法和静态审查不等于对 NVFP4 格式或模型的测试认证。最终真实权重和 GPU 的四组验收仍待执行。
+
+## 加载方式
+
+使用**已合并、已导出且带原生量化元数据**的本地检查点，无需修改核心代码或增加配置开关：
+
+```bash
+oryn config set repository.provider local
+oryn config set repository.path /absolute/path/to/merged-nvfp4-export
+oryn inspect --full-hash --output inventory.json
+oryn preflight
+oryn serve /absolute/path/to/merged-nvfp4-export --served-model-name oryn
+```
+
+inspect 输出 `native_loading`，说明识别的格式、原生 loader、元数据来源及未验证状态；服务 status 同样保留该标记。standard 模式允许尝试加载并发出未验证警告；verified 模式明确拒绝把范围外的 NVFP4 当作本项目已验收版本。`tools/validate_gpu.py` 对识别到的 NVFP4 输出 outside_validation_scope、real_forward=false 并退出，不进行试载或 forward。
+
+当前接入保存的 vLLM 快照中以下原生加载方式：
+
+- **ModelOpt NVFP4 / W4A16_NVFP4**：读取 config.json 或带 modelopt producer 标记的 hf_quant_config.json。仅有 sidecar 时，根据实际算法补充 `--quantization modelopt_fp4`；已有嵌入元数据时保留上游自动识别。
+- **ModelOpt MIXED_PRECISION**：在原生逐层配置明确含 NVFP4 时标记为范围外，保留 modelopt_mixed 原生加载；sidecar-only 导出使用对应 loader，不把混合检查点强制作为全 NVFP4。
+- **compressed-tensors**：识别原生 nvfp4-pack-quantized 声明，或 float/4-bit/tensor_group/group_size=16/symmetric 的权重配置，交回原生 compressed-tensors 加载器。
+
+识别来自元数据，不能证明权重、scales、形状和模块映射正确。缺少或冲突的导出信息不会凭文件名、模型名或“都是 4bit”而补全；其余格式继续由上游检查。实际 NVIDIA kernel、激活精度、后端与形状支持由所装 vLLM 和依赖决定，保留手动 backend 覆盖及其他显卡兼容路径。没有 NVFP4 提速或可加载保证。
+
+## 精度与微调边界
+
+NVFP4 与 MXFP4 的缩放、分组和序列化不同。NVFP4 使用自己的原生缩放与打包信息，不使用本项目 MXFP4 的 E8M0/32 编码器；也不能将 NVFP4 权重格式视为 FP8 KV。KV 参数仍独立配置，新增路径不更改原有四组配置。
+
+本项目不新增 NVFP4 量化/反量化、LoRA 合并或格式互转。`convert` 遇到已识别的 NVFP4 原生检查点会拒绝用 MX 配方处理；`budian_mx` 仍只接受 MXFP4/MXFP8 路由。应在受支持的高精度/FP8 基座合并 Q/K/V/O、FFN、MTP 更新，再由对应导出工具生成真实 NVFP4 产物。未合并 adapter 依旧不能作为主模型直接启动。
+
+主模型的 URL、Repo ID 继续预留为空，不为了此推荐顺序下载其他人的模型。完整 vLLM 源码不作修改。
+
+依据为固定快照 ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 的 [ModelOpt 文档](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/docs/features/quantization/modelopt.md)、[ModelOpt 实现](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/modelopt.py)和 [compressed-tensors 实现](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors.py)。源码阅读不等于 NVFP4 运行验测。

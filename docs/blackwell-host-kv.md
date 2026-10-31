@@ -4,6 +4,8 @@
 
 模型路线：官方 Qwen FP8 基座、BF16 LoRA；先 Q/K/V/O、FFN，最后 MTP。发行权重目标为 FP8 与 FP4，不发行完整 BF16 模型版；BF16 仍保留用于 LoRA、敏感层、激活或 KV。不能删除这些 BF16 数学路径。FP4 QAT 产物究竟是 MXFP4、NVFP4 或其他 scale/packing 必须按最终权重确认，不靠文件名转换。训练、视觉/长上下文验收及公网试用属于用户/zcode 后续工作，当前没有真实模型 URL。
 
+0.3.11 按最新要求优先推荐 NVFP4，标准 FP4／MXFP4 为回退选项；NVFP4 仍未测试，不扩大下文四组验收范围。回退使用独立检查点，不自动重新量化或混用格式。
+
 ## 已编码：原生 CPU KV 缓存池
 
 本轮接入 vLLM OffloadingConnector，真正传入 CPU 池容量与 LRU/offload_prompt_only=false；上游执行块传输和命中回载。本轮没有 GPU，尚未证明该路径在私有混合状态架构/MTP/量化组合上运行成功。
@@ -44,6 +46,8 @@ ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。GPU 周期 re
 30 份 128K 不是承诺容量。缓存按全模型 KV/状态与量化实际字节计算，不按 A3B 激活参数估算；完整历史也可能只有部分前缀块命中。90/100GB RAM 和 32GB VRAM 未必足够。
 
 ## 四轮验收矩阵（均未执行）
+
+本表 FP4 指既定标准／MXFP4 路径。NVFP4 仅作 [预留加载兼容](nvfp4-compatibility.md)，按用户要求不纳入本表，也不追加测试轮次。
 
 | 权重 | KV | 必测 |
 |---|---|---|

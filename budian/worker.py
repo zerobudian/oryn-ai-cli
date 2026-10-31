@@ -20,6 +20,7 @@ from .optimization import resolve
 from .rtx_policy import runtime_environment
 from .speculation import plan as speculation_plan
 from .host_kv import plan as host_kv_plan
+from .model import native_loading
 
 
 async def run(path):
@@ -53,13 +54,17 @@ async def _run(config, path):
     env.update(runtime_environment(config, execution))
     mtp = speculation_plan(config)
     host = host_kv_plan(config)
+    native = native_loading(config.repository.path)
     env.update(mtp["environment"])
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
-        write_metadata(state, {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host})
+        metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host}
+        if native:
+            metadata["native_loading"] = native
+        write_metadata(state, metadata)
     server = None
     stopping = False
     loop = asyncio.get_running_loop()

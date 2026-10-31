@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from budian.config import load
 from budian.hardware import detect
-from budian.model import inspect_model
+from budian.model import inspect_model, native_loading
 from budian.optimization import resolve
 from budian.rtx_policy import runtime_environment
 from budian.speculation import plan as speculation_plan
@@ -111,6 +111,14 @@ def main():
         p.error("--output-tokens must be positive and within configured max_output_tokens")
     if not Path(a.cases).is_file():
         p.error("--cases must name an existing local JSONL file")
+    native = native_loading(config.repository.path)
+    if native:
+        target = Path(a.output)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({"status": "outside_validation_scope", "real_forward": False,
+            "native_loading": native,
+            "reason": "NVFP4 is compatibility-only; acceptance remains FP8/FP4 weights with BF16/FP8 KV"}, indent=2))
+        raise SystemExit(2)
     hardware = detect()
     plan = resolve(config, hardware)
     report = {"hardware": hardware, "execution": plan, "mtp_plan": speculation_plan(config), "status": "blocked", "real_forward": False}

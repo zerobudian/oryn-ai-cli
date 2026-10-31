@@ -4,6 +4,8 @@
 
 0.3.10 补充：所有 F8/F4 低精度源均须使用受支持的显式反量化，不能直接转型来忽略缩放；FNUZ/E8M0/F4 的头部可识别不代表已实现其任意转换。MX roundtrip 必须有限，误差在 FP64 计算，非有限产物不发布，manifest 不允许 Infinity/NaN。完整 BF16 模型不是发行目标，但转换参考和敏感层所需 BF16/F32 路径保留。
 
+0.3.11 只新增 [NVFP4 原生加载兼容](nvfp4-compatibility.md)，不新增转换器。已识别的 NVFP4 源不能交给 MX convert 处理，NVFP4 不属于当前测试/验收矩阵。
+
 ## 使用顺序
 
 1. 将配置 repository.path 指向真实基础/已合并模型。

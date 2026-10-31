@@ -301,6 +301,8 @@ def convert(base, recipe, destination, adapter_paths=()):
     if destination.exists() or destination.is_relative_to(base) or any(destination.is_relative_to(Path(p).resolve()) for p in adapter_paths):
         raise ValueError("destination must be a new directory outside the inputs")
     report = inspect_model(base, full_hash=True)
+    if report.get("native_loading"):
+        raise ValueError("NVFP4 native checkpoints are loading-only compatibility; use the original export, not the MX converter")
     if report["adapter_config"] is not None or report["unmerged_adapter_tensors"]:
         raise ValueError("base must be a base/merged checkpoint; pass adapters separately")
     adapter_hashes = [adapter_fingerprint(p) for p in adapter_paths]

@@ -1,0 +1,2 @@
+a7ee956898abbdbca4bc63b2286230d69a311b907f8aeb501c11178ec626dba2  oryn_ai_cli-0.3.11-py3-none-any.whl
+121b69edc08b8e894da77253235acfd1546d378f22276243cf7a932da8dbc9b0  oryn_ai_cli-0.3.11.tar.gz
