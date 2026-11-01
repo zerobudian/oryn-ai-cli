@@ -84,6 +84,33 @@ class HostKVTests(unittest.TestCase):
 
 
 class HostKVGatewayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_initial_reserve_probe_allows_requests_without_waiting_for_sweep(self):
+        import httpx
+        from budian.gateway import create_app
+        c = Config(retention='kv', cpu_kv_cache_gib=8)
+        with patch.dict('os.environ', {'BUDIAN_API_KEY': 'fixture'}), \
+             patch('budian.gateway.runtime_pressure', return_value=False) as probe:
+            app = create_app(c, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url='http://test',
+                    headers={'Authorization': 'Bearer fixture'}) as client:
+                probe.assert_called_once_with(c)
+                result = await client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'text'}]})
+                self.assertEqual(result.status_code, 200)
+
+    async def test_failed_initial_reserve_probe_keeps_admission_closed(self):
+        import httpx
+        from budian.gateway import create_app
+        c = Config(retention='kv', cpu_kv_cache_gib=8)
+        with patch.dict('os.environ', {'BUDIAN_API_KEY': 'fixture'}), \
+             patch('budian.gateway.runtime_pressure', side_effect=ValueError('no telemetry')):
+            app = create_app(c, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url='http://test',
+                    headers={'Authorization': 'Bearer fixture'}) as client:
+                result = await client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'text'}]})
+                self.assertEqual(result.status_code, 429)
+
     async def test_pressure_closes_admission_and_clears_external_connector(self):
         import asyncio
         import httpx

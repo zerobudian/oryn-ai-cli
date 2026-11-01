@@ -87,6 +87,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     epoch = clock()
     pressure_pending = False
     mm_dirty = False
+    mm_used = False
     lock = asyncio.Lock()
     salt_secret = secrets.token_bytes(32)
     public_key = os.environ.get(config.api_key_env)
@@ -105,12 +106,23 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         return 'all' if pressure_pending or clock() - epoch >= config.cache_ttl_seconds else None
 
     async def clear_multimodal():
-        nonlocal mm_dirty
+        nonlocal mm_dirty, mm_used
         if config.vision_enabled:
             for route in ("/reset_mm_cache", "/reset_encoder_cache"):
                 response = await client.post(route, timeout=config.cache_reset_timeout_seconds)
                 response.raise_for_status()
         mm_dirty = False
+        mm_used = False
+
+    async def probe_resources():
+        nonlocal pressure_pending, resources_blocked
+        if config.cpu_kv_cache_gib != 0:
+            try:
+                resources_blocked = await asyncio.to_thread(runtime_pressure, config)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                resources_blocked = True
+            if resources_blocked:
+                pressure_pending = True
 
     async def reset(scope='all'):
         nonlocal epoch, salt_secret, pressure_pending
@@ -134,16 +146,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         epoch = clock()
 
     async def sweep():
-        nonlocal pressure_pending, resources_blocked
+        nonlocal pressure_pending
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
-            if config.cpu_kv_cache_gib != 0:
-                try:
-                    resources_blocked = await asyncio.to_thread(runtime_pressure, config)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    resources_blocked = True
-                if resources_blocked:
-                    pressure_pending = True
+            await probe_resources()
             if caching:
                 try:
                     metrics = await client.get("/metrics", timeout=2)
@@ -166,15 +172,20 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
 
     @asynccontextmanager
     async def lifespan(app):
-        task = asyncio.create_task(sweep())
+        task = None
         try:
+            # Establish the reserve guard before accepting traffic instead of
+            # returning 429 until the first periodic check five seconds later.
+            await probe_resources()
+            task = asyncio.create_task(sweep())
             yield
         finally:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
             await client.aclose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -204,7 +215,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         nonlocal active, mm_dirty
         async with lock:
             active -= cost
-            if active == 0 and config.vision_enabled and not caching:
+            if active == 0 and mm_used and not caching:
                 mm_dirty = True
                 try:
                     await clear_multimodal()
@@ -214,7 +225,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     @app.post("/v1/chat/completions")
     @app.post("/v1/completions")
     async def completion(request: Request):
-        nonlocal active
+        nonlocal active, mm_used
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         data = bytearray()
@@ -332,6 +343,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 if isinstance(message.get("content"), list):
                     for part in message["content"]:
                         if part["type"] == "image_url":
+                            mm_used = True
                             part["uuid"] = hmac.new(body["cache_salt"].encode(), part["image_url"]["url"].encode(), hashlib.sha256).hexdigest() if caching else secrets.token_hex(32)
             active += cost
         upstream = None

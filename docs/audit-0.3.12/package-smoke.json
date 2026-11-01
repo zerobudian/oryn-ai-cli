@@ -1,0 +1,41 @@
+{
+  "version": "0.3.12",
+  "checks": [
+    "installed version",
+    "imports isolated installed package",
+    "all installed Python modules match checkout",
+    "one importable plugin entry point",
+    "legacy and Oryn entry points retained",
+    "new installed cache bridge denies missing backend key",
+    "installed numeric validation rejects huge integer",
+    "CLI help outside checkout",
+    "blank model init",
+    "no guessed model sources",
+    "ZDR default and CPU offload disabled",
+    "CLI huge integer is structured error without traceback",
+    "invalid setting preserves config bytes",
+    "blank source download fails without substitution",
+    "native MTP default configured only when enabled",
+    "CPU KV planning default disabled",
+    "stop idle service is harmless",
+    "wheel contains exact current code",
+    "wheel original Apache license preserved",
+    "wheel upstream local decision license preserved",
+    "sdist contains exact current code",
+    "sdist includes strict build and cache validation tools",
+    "installed dependency metadata consistent"
+  ],
+  "passed": 23,
+  "code_modules_compared": 28,
+  "artifacts": {
+    "oryn_ai_cli-0.3.12-py3-none-any.whl": {
+      "bytes": 111247,
+      "sha256": "55b94493ec628b4f9add6e33ca650c482dee2690ba7572b7575f4215d9117349"
+    },
+    "oryn_ai_cli-0.3.12.tar.gz": {
+      "bytes": 430948,
+      "sha256": "b4493237cd7f5d0c88c91d2a607da4defc1e6abac6692eec42ab1dfc996f73a2"
+    }
+  },
+  "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution"
+}

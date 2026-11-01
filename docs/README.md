@@ -1,6 +1,6 @@
 # Oryn 项目文档
 
-当前软件版本 **0.3.11**。项目宗旨与“30 秒快速启动”以根目录 [README](../README.md) 为入口。
+当前软件版本 **0.3.12**。项目宗旨与“30 秒快速启动”以根目录 [README](../README.md) 为入口。
 
 ## 当前使用与设计
 
@@ -13,6 +13,7 @@
 | [NVFP4 推荐与兼容](nvfp4-compatibility.md) | NVFP4 优先、标准 FP4 回退；不纳入四组测试与验收范围 |
 | [架构与边界](architecture.md) | 控制层、真实模型映射及容量计算原则 |
 | [Blackwell 与 CPU KV](blackwell-host-kv.md) | 维护目标、固定池、全局回收、2GiB 准入保护及四轮验收 |
+| [AutoDL 5090 优化](autodl-5090-optimization.md) | 32GB/90GB 基准、CUDA 上限、ZDR 热路径和分块统计的 CPU 证据 |
 | [架构专项依据](rtx-architecture-optimization.md) | NVIDIA 文档、SM120 选择条件及 Ada 历史策略 |
 | [MTP 自适应验证](mtp-adaptive-verification.md) | 默认 AV、固定路径、V2/CUDA Graph 与证据 |
 | [API 与留存](getting-started.md#兼容-api缓存与本地决策) | OpenAI 子集、ZDR、429、决策超时放行 |
@@ -23,11 +24,12 @@
 
 ## 当前审计与交付
 
+- [0.3.12 部署优化与审查](autodl-5090-optimization.md)：本轮改动、CPU 实测口径和 CUDA 检查边界。
 - [0.3.11 推荐与加载接入审查](review-0.3.11.md)：新增代码的静态审查与原有软件回归；NVFP4 本身未测试。
 - [0.3.10 全代码复审](review-0.3.10.md)：本轮修复、原始证据、范围和未验证项。
 - [0.3.9 优化与性能判断](review-0.3.9.md)：实际改动、生效条件以及为什么没有提速百分比。
 - [Linux 构建记录](linux-build.md)：0.3.9 的原生 vLLM 编译尝试；当时 CUDA 预检阻塞，CPU 编译未完成。0.3.10 Python 包另有本轮安装检查，不把旧记录当新版本二进制。
 - [告警人工处置](audit.md)：Bandit 原始记录与处置依据。
-- 交付包在 `delivery/0.3.11/`，既有版本包原样保留；构建/审计工具在 `tools/`，CI 在 `.github/workflows/cpu-audit.yml`。
+- 交付包在 `delivery/0.3.12/`，既有版本包原样保留；构建/审计工具在 `tools/`，CI 在 `.github/workflows/cpu-audit.yml`。
 
 `docs/audit-*/`、旧版本交付说明、`validation.md` 和早期报告保留当时事实，日期与版本不同，不代表当前默认配置或 GPU 验收。尚无主模型权重和 GPU 实测，不能依据任一 CPU 报告推断吞吐、128K 稳定性或量化质量通过。

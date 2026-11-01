@@ -1,0 +1,23 @@
+{
+  "retrieved_at": "2026-11-01T08:25:52.907083+00:00",
+  "sources": [
+    {
+      "url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "sha256": "320829e71146ccdbaf8c6c39b84c1b568aa90b19441c0e3905d7cb4251d9a401",
+      "bytes": 26365
+    },
+    {
+      "url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "sha256": "afd34cde1e0b9e8d35bb61bb6fd0b415b5b5996b9024238ee84f8ecd3b1a872f",
+      "bytes": 31791
+    },
+    {
+      "url": "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html",
+      "resolved_url": "https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html",
+      "sha256": "b07e04eedefee03faf62d1a27141f0cc80cc44655769280b2099c7dd8269f2ee",
+      "bytes": 28913
+    }
+  ]
+}

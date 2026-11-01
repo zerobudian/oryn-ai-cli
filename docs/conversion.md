@@ -51,3 +51,5 @@ modules_to_save 使用 `replacement: {"adapter":0,"tensor":"ACTUAL_TENSOR"}`，�
 - 插件面向 upstream-lock.json 的 vLLM 快照；其私有内部 API 变化后须重跑 source-contract 并复核。MXFP4 linear、未知模块类型与不匹配 dtype 明确报错。实际 kernel 的硬件/shape 限制由上游选择器继续检查。
 
 内存按单张量处理，但单个 fused expert 张量仍可能很大，且 FP32 合并和误差计算需要多个工作缓冲；这不是低内存保证。转换成功不证明 LoRA 语义映射、模型 forward、质量或 GPU 加速正确。原始权重始终保留，可再次生成 BF16/F32 产物作为其他 GPU 的兼容路线。
+
+0.3.12 将 roundtrip 误差统计的 FP64 向量缓冲按最多 1,048,576 元素分块；保留 FP64 相减及稳定的平方和汇总，不改 MX 编码或权重结果。源张量、量化/重建张量仍需相应内存，不能据此保证任意 fused expert 在 90GB RAM 内转换成功。独立 CPU 合成比较及重跑工具见 [优化记录](autodl-5090-optimization.md)。

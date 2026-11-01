@@ -42,6 +42,7 @@
   "shutdown_timeout_seconds": 30,
   "performance_profile": "blackwell_sm120",
   "activation_dtype": "bfloat16",
+  "cuda_runtime_ceiling": "13.0",
   "chunked_prefill": null,
   "max_num_batched_tokens": null,
   "enforce_eager": null,

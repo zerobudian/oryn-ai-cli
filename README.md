@@ -12,6 +12,8 @@ A Budian project, powered by vLLM.
 
 > **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。测试矩阵仍为既定 FP8／FP4（现有 MX 路径）权重 × BF16／FP8 KV，共四组；见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
 
+> **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
+
 ## 项目宗旨
 
 Oryn AI CLI 希望让本地 AI 更容易运行、更方便接入，也更值得信任。我们以 vLLM 为基础，围绕实际模型、已有微调结果和手里的显卡，把模型加载、精度配置、接口与服务管理整理成一套容易使用的命令行工具。
@@ -132,7 +134,7 @@ MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-ve
 
 ## 审计、构建和恢复
 
-当前软件版本 **0.3.11**：[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。Blackwell 优先推荐 NVFP4，标准 FP4 回退；NVFP4 未测试，现有四组精度验收目标保持不变。
+当前软件版本 **0.3.12**：[本轮优化与 CPU 证据](docs/autodl-5090-optimization.md)、[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
@@ -156,7 +158,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.3.11；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.3.12；详细记录也可查看仓库提交历史。
+
+0.3.12：面向 5090 云实例，去除纯文本请求多余的视觉 ZDR reset，CPU KV 在启动时立即建立资源准入状态，MX 转换误差统计分块以减少 FP64 临时内存；增加 SM120 CUDA 版本计划和受约束编译预检。编码和内核选择顺序不变，不宣称 GPU 加速，NVFP4 仍不参与验测。
 
 0.3.11：Blackwell 推荐顺序为 NVFP4 优先、标准 FP4／MXFP4 回退；预留 NVFP4 原生加载、sidecar 元数据识别及必要 loader 参数，保留原生缩放和打包。NVFP4 不进入测试与验收范围，GPU 验测工具明确排除；原有四组精度、MX 插件、MTP 默认和上游源码不变。
 

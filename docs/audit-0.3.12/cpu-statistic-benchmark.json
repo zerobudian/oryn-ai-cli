@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "mode": "previous",
+      "elements": 20000000,
+      "metrics": {
+        "max_abs": 0.125,
+        "rmse": 0.125
+      },
+      "elapsed_s": 0.2221417459999202,
+      "process_peak_rss_bytes": 868302848
+    },
+    {
+      "mode": "chunked",
+      "elements": 20000000,
+      "metrics": {
+        "max_abs": 0.125,
+        "rmse": 0.125
+      },
+      "elapsed_s": 0.12064615600002071,
+      "process_peak_rss_bytes": 433750016
+    }
+  ],
+  "metrics_match": true,
+  "scope": "separate Linux CPU processes, one constant synthetic tensor pair; RSS includes imports and inputs; no full conversion, model, NVFP4, GPU, kernel or throughput validation"
+}
