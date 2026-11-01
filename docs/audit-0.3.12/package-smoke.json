@@ -33,8 +33,8 @@
       "sha256": "55b94493ec628b4f9add6e33ca650c482dee2690ba7572b7575f4215d9117349"
     },
     "oryn_ai_cli-0.3.12.tar.gz": {
-      "bytes": 430948,
-      "sha256": "b4493237cd7f5d0c88c91d2a607da4defc1e6abac6692eec42ab1dfc996f73a2"
+      "bytes": 432017,
+      "sha256": "c9b473144268f3390836802cefa13f9cbc1b7052b94dfa375b4069bcb483279c"
     }
   },
   "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution"
