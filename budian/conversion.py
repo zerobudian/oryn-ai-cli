@@ -16,6 +16,28 @@ from .config import finite_number
 FORMATS = {"BF16", "F32", "preserve", "MXFP4", "MXFP8"}
 
 
+def roundtrip_error(source, reconstructed, chunk_elements=1 << 20):
+    """Bound FP64 statistic buffers independently of a fused expert's size."""
+    import torch
+    if (source.shape != reconstructed.shape or not source.numel() or
+            type(chunk_elements) is not int or chunk_elements < 1):
+        raise ValueError("invalid roundtrip statistic shape or chunk size")
+    elements = source.numel()
+    original, actual = source.reshape(-1), reconstructed.reshape(-1)
+    maximum, squares = 0., []
+    for start in range(0, elements, chunk_elements):
+        stop = min(start + chunk_elements, elements)
+        difference = actual[start:stop].double() - original[start:stop].double()
+        if not torch.isfinite(difference).all():
+            raise ValueError("nonfinite MX roundtrip")
+        maximum = max(maximum, difference.abs().max().item())
+        squares.append(difference.square().sum().item())
+    mean_square = math.fsum(squares) / elements
+    if not math.isfinite(mean_square):
+        raise ValueError("nonfinite MX roundtrip statistics")
+    return {"max_abs": maximum, "rmse": math.sqrt(mean_square)}
+
+
 def inventory(root):
     tensors = {}
     for path in sorted(Path(root).glob("*.safetensors")):
@@ -356,11 +378,7 @@ def convert(base, recipe, destination, adapter_paths=()):
             if target in {"MXFP4", "MXFP8"}:
                 quantized, scales = quantize_mx(value, target)
                 reconstructed = dequantize_mx(quantized, scales, target)
-                if not torch.isfinite(reconstructed).all():
-                    raise ValueError(f"nonfinite MX roundtrip: {name}")
-                # Subtraction in FP32 can overflow for finite operands.
-                difference = reconstructed.double() - value.double()
-                errors[name] = {"max_abs": difference.abs().max().item(), "rmse": difference.double().square().mean().sqrt().item()}
+                errors[name] = roundtrip_error(value, reconstructed)
                 converted = {output: quantized, output[:-7] + ".weight_scale": scales}
             else:
                 converted[output] = value.to({"BF16": torch.bfloat16, "F32": torch.float32}.get(target, value.dtype)).contiguous()

@@ -18,6 +18,7 @@ from budian.optimization import resolve
 from budian.rtx_policy import runtime_environment
 from budian.speculation import plan as speculation_plan
 from budian.host_kv import plan as host_kv_plan, gpu_utilization
+from budian.cuda_compat import plan as cuda_plan
 
 
 def audit_model(model):
@@ -121,10 +122,12 @@ def main():
         raise SystemExit(2)
     hardware = detect()
     plan = resolve(config, hardware)
-    report = {"hardware": hardware, "execution": plan, "mtp_plan": speculation_plan(config), "status": "blocked", "real_forward": False}
+    cuda = cuda_plan(config, hardware)
+    report = {"hardware": hardware, "execution": plan, "cuda_version_policy": cuda,
+              "mtp_plan": speculation_plan(config), "status": "blocked", "real_forward": False}
     target = Path(a.output)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not hardware["gpus"] or not hardware["packages"].get("vllm") or not (hardware.get("cuda_runtime") or {}).get("available") or plan["problems"]:
+    if not hardware["gpus"] or not hardware["packages"].get("vllm") or not (hardware.get("cuda_runtime") or {}).get("available") or plan["problems"] or cuda['problems']:
         report["reason"] = "matching NVIDIA GPU, CUDA PyTorch, vLLM and compatible profile required"
         target.write_text(json.dumps(report, indent=2))
         raise SystemExit(2)

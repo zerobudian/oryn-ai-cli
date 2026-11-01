@@ -221,6 +221,63 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.url.path for r in seen].count("/reset_encoder_cache"), 2)
         self.assertEqual([r.url.path for r in seen].count("/reset_mm_cache"), 2)
 
+    async def test_zdr_text_requests_do_not_reset_unused_vision_caches(self):
+        self.config.vision_enabled = True
+        app = create_app(self.config, "private", httpx.MockTransport(
+            lambda request: (self.seen.append(request) or httpx.Response(200, json={}))))
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test",
+                headers={"Authorization": "Bearer test-key"}) as client:
+            for _ in range(3):
+                result = await client.post('/v1/chat/completions', json={"messages": [{"role": "user", "content": "text"}]})
+                self.assertEqual(result.status_code, 200)
+        self.assertEqual([r.url.path for r in self.seen], ['/v1/chat/completions'] * 3)
+
+    async def test_zdr_mixed_requests_clear_vision_only_after_all_requests_drain(self):
+        entered, finish = asyncio.Event(), asyncio.Event()
+        seen = []
+        async def handler(request):
+            seen.append(request.url.path)
+            if request.url.path.endswith('completions') and isinstance(json.loads(request.content)['messages'][0]['content'], list):
+                entered.set()
+                await finish.wait()
+            return httpx.Response(200, json={})
+        app = create_app(Config(vision_enabled=True, max_num_seqs=2), 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            image = {'messages': [{'role': 'user', 'content': [{'type': 'image_url',
+                'image_url': {'url': 'data:image/png;base64,AAAA'}}]}]}
+            task = asyncio.create_task(client.post('/v1/chat/completions', json=image))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                result = await client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'text'}]})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(seen, ['/v1/chat/completions'] * 2)
+            finally:
+                finish.set()
+                await task
+            self.assertEqual(seen[-2:], ['/reset_mm_cache', '/reset_encoder_cache'])
+
+    async def test_failed_vision_clear_still_blocks_text_until_a_successful_retry(self):
+        failed, generated = [True], []
+        def handler(request):
+            if request.url.path.endswith('completions'):
+                generated.append(True)
+            status = 500 if request.url.path == '/reset_mm_cache' and failed[0] else 200
+            return httpx.Response(status, json={})
+        app = create_app(Config(vision_enabled=True), 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            image = {'messages': [{'role': 'user', 'content': [{'type': 'image_url',
+                'image_url': {'url': 'data:image/png;base64,AAAA'}}]}]}
+            self.assertEqual((await client.post('/v1/chat/completions', json=image)).status_code, 200)
+            text = {'messages': [{'role': 'user', 'content': 'text'}]}
+            self.assertEqual((await client.post('/v1/chat/completions', json=text)).status_code, 503)
+            self.assertEqual(len(generated), 1)
+            failed[0] = False
+            self.assertEqual((await client.post('/v1/chat/completions', json=text)).status_code, 200)
+            self.assertEqual(len(generated), 2)
+
     async def test_completion_endpoint_rejects_unvalidated_messages(self):
         r = await self.client.post("/v1/completions", json={"prompt": "test", "messages": {"malformed": True}})
         self.assertEqual(r.status_code, 400)

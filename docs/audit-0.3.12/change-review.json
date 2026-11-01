@@ -1,0 +1,22 @@
+{
+  "baseline": "ef8da50034952ee598d6fc16a6beced4a127d6bc",
+  "unchanged_function_bodies": [
+    "quantize_mx",
+    "dequantize_mx",
+    "merge_update"
+  ],
+  "nvfp4_validation": "excluded; no NVFP4 tests added",
+  "method": "manual change review, AST comparison of unchanged math and CPU regressions",
+  "files": {
+    "budian/gateway.py": "128e6c8669c576473699c43d0409db75fd1b1f031b34b98592738b7ecf6aa548",
+    "budian/conversion.py": "58462b63d577b7380e4b9d93def30992deff3fb987a2078c56cea3c6e713b01d",
+    "budian/cuda_compat.py": "3980b7d7e6a843258a53eb3a2fd26c8c4ab228eeba00014161a63ae99be7e2cd",
+    "budian/config.py": "ee87a251fa4aae107bd0bb665f6fb7c1f9a7f9341325caf0503e841b402b398d",
+    "budian/runtime.py": "d80b3e28e791733e169a400e01cfbbda54dc2f874564223cd934e0c9b8e08063",
+    "budian/worker.py": "fe24590738cbfa3081d14774337d38233b775e87ad875c0c75d99959740c9a89",
+    "budian/cli.py": "f664d1de2b03721117de813d3f9b52b4bec21c20aed7b901fa4968523b7bd4db",
+    "tools/vllm_build.py": "7baa4c351adbc1d804876480d986d7c989fe77b644ae6e010d1679645a2953fd",
+    "tools/validate_gpu.py": "58ac6c4635520844cc9908e86c2e781bc249f92e240c2a25c20ca44219f65781",
+    "tools/benchmark_conversion_stats.py": "127fac3dd4de4c2c4a9dc62c099466ed9735e4d4e3497cbb38cf6857ef6d559b"
+  }
+}

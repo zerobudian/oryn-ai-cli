@@ -1,4 +1,4 @@
-# 全部配置参考（0.3.10）
+# 全部配置参考（0.3.12）
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
@@ -69,6 +69,7 @@
 | `performance_profile` | `"auto"` | auto / portable / ada / blackwell_sm100 / blackwell_sm120；Ada auto 走 portable。 |
 | `rtx_architecture_optimization` | `true` | 开启合适 SM120 budian_mx 层的专项选择；portable 时关闭。 |
 | `activation_dtype` | `"bfloat16"` | 激活 dtype，bfloat16/auto/half/float32；不是整模型权重精度开关。 |
+| `cuda_runtime_ceiling` | `"13.0"` | SM120 的 PyTorch CUDA 运行时上限；默认保守解释 CUDA≤13 为 13.0，补丁版本按同一主/小版本处理；显式 `13.x` 允许整个 13 系列。其他架构不新增此门禁。 |
 | `chunked_prefill` | `null` | null 沿用自动候选/上游；可显式 bool。 |
 | `max_num_batched_tokens` | `null` | null 自动；显式 1..131072，须覆盖序列数和相应 prefill 条件。 |
 | `enforce_eager` | `null` | null 自动；true 不能与 adaptive MTP 同时启用。 |

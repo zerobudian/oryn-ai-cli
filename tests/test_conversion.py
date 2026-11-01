@@ -16,6 +16,31 @@ class ConversionTests(unittest.TestCase):
         import torch
         self.torch = torch
 
+    def test_chunked_mx_metrics_match_full_fp64_reference_across_boundaries(self):
+        from budian.conversion import quantize_mx, dequantize_mx, roundtrip_error
+        t = self.torch
+        source = t.linspace(-13, 13, 192).reshape(3, 64)
+        for kind in ('MXFP4', 'MXFP8'):
+            quantized, scales = quantize_mx(source, kind)
+            reconstructed = dequantize_mx(quantized, scales, kind)
+            difference = reconstructed.double() - source.double()
+            for chunk in (1, 31, 64, 1000):
+                result = roundtrip_error(source, reconstructed, chunk)
+                self.assertEqual(result['max_abs'], difference.abs().max().item())
+                self.assertAlmostEqual(result['rmse'], difference.square().mean().sqrt().item(), places=14)
+
+    def test_chunked_mx_metrics_reject_nonfinite_values_in_late_chunks(self):
+        from budian.conversion import roundtrip_error
+        t = self.torch
+        source = t.zeros(64)
+        reconstructed = source.clone()
+        reconstructed[-1] = float('inf')
+        with self.assertRaisesRegex(ValueError, 'nonfinite MX roundtrip'):
+            roundtrip_error(source, reconstructed, 7)
+        for chunk in (0, True, -1):
+            with self.assertRaises(ValueError):
+                roundtrip_error(source, source, chunk)
+
     def test_mxfp4_known_codes_and_even_ties(self):
         from budian.conversion import quantize_mx, dequantize_mx
         t = self.torch

@@ -76,6 +76,7 @@ class Config:
     performance_profile: str = "auto"
     rtx_architecture_optimization: bool = True
     activation_dtype: str = "bfloat16"
+    cuda_runtime_ceiling: str = "13.0"
     chunked_prefill: bool | None = None
     max_num_batched_tokens: int | None = None
     enforce_eager: bool | None = None
@@ -90,6 +91,8 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        from .cuda_compat import version
+        version(self.cuda_runtime_ceiling, ceiling=True)
         for name in ('gpu_kv_cycle_seconds', 'host_kv_cycle_seconds'):
             if type(getattr(self, name)) is not int or not 1 <= getattr(self, name) <= 3600:
                 raise ValueError(f'{name} must be an integer in 1..3600')

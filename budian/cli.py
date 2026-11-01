@@ -19,6 +19,7 @@ from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan
+from .cuda_compat import plan as cuda_plan
 
 
 def serve(args):
@@ -129,6 +130,7 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init")
     sub.add_parser("gpu")
+    sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
     sub.add_parser("optimization-plan")
@@ -243,6 +245,11 @@ def main():
                 config.validate()
                 config.save(args.config)
             output(asdict(config))
+        elif args.action == "cuda-plan":
+            report = cuda_plan(config, detect())
+            output(report)
+            if report['problems']:
+                sys.exit(2)
         elif args.action == "inspect":
             report = inspect_model(config.repository.path, args.full_hash)
             if args.output:

@@ -16,6 +16,7 @@ from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
+from .cuda_compat import plan as cuda_plan
 
 _children = {}
 
@@ -91,6 +92,8 @@ def preflight(config):
     execution = resolve(config, hardware)
     visible = selected_devices(hardware)
     problems = list(execution["problems"])
+    cuda = cuda_plan(config, hardware)
+    problems.extend(cuda['problems'])
     mtp = speculation_plan(config)
     if mtp["mode"] == "adaptive" and not installed_support():
         problems.append("installed vLLM lacks inspected native MTP adaptive verification support; upgrade vLLM or disable mtp_adaptive_verification")
@@ -137,6 +140,8 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    if cuda['applicable']:
+        expected['cuda_version_policy'] = cuda
     expected["protocol"] = resolve_protocol(config)
     expected["mtp_plan"] = mtp
     expected['host_kv_plan'] = host_kv_plan(config)
@@ -184,7 +189,8 @@ def preflight(config):
     return {"ready": not problems, "problems": problems, "warnings": evidence_problems if config.verification_mode == "standard" else [],
             "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
             "expected_environment": expected,
-            "command": command(config, report, execution), "hardware": hardware, "execution": execution}
+            "command": command(config, report, execution), "hardware": hardware, "execution": execution,
+            "cuda_version_policy": cuda}
 
 
 def start(config, config_path):
