@@ -21,6 +21,10 @@ class GpuHarnessTests(unittest.TestCase):
         self.assertEqual(kwargs["dtype"], "bfloat16")
         self.assertEqual(kwargs["kv_cache_dtype"], "auto")
         self.assertEqual(kwargs["mm_processor_cache_gb"], 0)
+        self.assertEqual(kwargs['limit_mm_per_prompt'], {'image': config.vision_max_images})
+        from budian.runtime import command
+        argv=command(config,{},plan)
+        self.assertEqual(json.loads(argv[argv.index('--limit-mm-per-prompt')+1]),kwargs['limit_mm_per_prompt'])
         self.assertEqual(kwargs["cudagraph_capture_sizes"], [3, 6, 12])
         self.assertTrue(kwargs["enable_chunked_prefill"])
         self.assertFalse(kwargs["enable_prefix_caching"])
@@ -33,7 +37,7 @@ class GpuHarnessTests(unittest.TestCase):
         config = Config(performance_profile="portable", activation_dtype="half", kv_cache_dtype="fp8")
         kwargs = engine_kwargs(config, resolve(config, {"gpus": [gpu(0, "8.0")]}))
         self.assertEqual(kwargs["kv_cache_dtype"], "fp8")
-        for name in ("cudagraph_capture_sizes", "enable_chunked_prefill", "speculative_config", "mm_processor_cache_gb"):
+        for name in ("cudagraph_capture_sizes", "enable_chunked_prefill", "speculative_config", "mm_processor_cache_gb", "limit_mm_per_prompt"):
             self.assertNotIn(name, kwargs)
 
     def test_acceptance_cases_check_exact_context_and_reject_images(self):

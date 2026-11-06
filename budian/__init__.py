@@ -1,2 +1,2 @@
 """Oryn AI CLI: compatible internal namespace, explicit model conversions."""
-__version__ = "0.4.0"
+__version__ = "0.5.0"

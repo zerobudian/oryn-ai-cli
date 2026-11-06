@@ -57,7 +57,7 @@ def command(config, report, execution=None, host=None, config_path=None):
     if host['enabled']:
         cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
-        cmd += ["--mm-processor-cache-gb", "0"]
+        cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
     cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
     if config.mtp_enabled:
         mtp = speculation_plan(config)
@@ -153,6 +153,9 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    if config.vision_enabled:
+        expected['vision_limits'] = {name: getattr(config, name) for name in
+                                     ('vision_max_images', 'vision_max_image_bytes')}
     if cuda['applicable']:
         expected['cuda_version_policy'] = cuda
     expected["protocol"] = resolve_protocol(config)

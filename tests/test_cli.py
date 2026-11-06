@@ -32,12 +32,13 @@ class CliTests(unittest.TestCase):
             model.mkdir()
             path=root/'apple.json'
             fake={'ready':True,'verification_status':'unverified','warnings':[]}
-            argv=['oryn','serve',str(model),'--config',str(path),'--backend','mlx','--max-model-len','8192']
+            argv=['oryn','serve',str(model),'--config',str(path),'--backend','mlx','--max-model-len','8192','--enable-vision']
             with patch('sys.argv',argv), patch.dict(os.environ,{'BUDIAN_API_KEY':'fixture-key'}), \
                  patch('budian.cli.preflight',return_value=fake), patch('budian.worker.run',new_callable=AsyncMock), patch('builtins.print'):
                 main()
             saved=json.loads(path.read_text())
             self.assertEqual(saved['inference_backend'],'mlx')
+            self.assertTrue(saved['vision_enabled'])
             self.assertEqual(saved['max_num_seqs'],1)
             self.assertEqual(saved['activation_dtype'],'auto')
             self.assertFalse(saved['enable_auto_tool_choice'])

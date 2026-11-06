@@ -1,7 +1,5 @@
 """Authenticated admission control and retention boundary in front of loopback vLLM."""
 import asyncio
-import base64
-import binascii
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
@@ -22,6 +20,7 @@ from starlette.requests import ClientDisconnect
 from .compatibility import normalize, FIELDS
 from .responses import to_chat, from_chat, stream_from_chat
 from .host_kv import runtime_pressure, CacheCycles
+from .vision import validate_inline, ImageInputError, update_ascii
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -274,6 +273,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             messages = body.get("messages")
             if not isinstance(messages, list) or not messages or any(not isinstance(m, dict) for m in messages):
                 return error("messages must be a nonempty array of objects", 400)
+            image_count = 0
+            validated_images = {}
             for message in messages:
                 if not isinstance(message.get("role"), str) or message["role"] not in {"system", "developer", "user", "assistant", "tool", "function"}:
                     return error("invalid message role", 400)
@@ -293,13 +294,16 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                             url = image.get("url", "") if isinstance(image, dict) else ""
                             if not config.vision_enabled:
                                 return error("vision is not validated for this checkpoint", 400)
-                            if not isinstance(url, str) or not url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,")):
-                                return error("images must be inline Base64 PNG/JPEG/WebP", 400)
+                            image_count += 1
+                            if image_count > config.vision_max_images:
+                                return error('request exceeds configured image count', 413)
                             try:
-                                if not base64.b64decode(url.split(",", 1)[1], validate=True):
-                                    raise ValueError()
-                            except (ValueError, binascii.Error):
-                                return error("invalid image Base64", 400)
+                                if not isinstance(url, str):
+                                    raise ImageInputError('images must be inline Base64 PNG/JPEG/WebP')
+                                if url not in validated_images:
+                                    validated_images[url] = validate_inline(url, config.vision_max_image_bytes)
+                            except ImageInputError as exc:
+                                return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
         # No client control over cache namespace, routing or engine-only extensions.
@@ -344,7 +348,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     for part in message["content"]:
                         if part["type"] == "image_url":
                             mm_used = True
-                            part["uuid"] = hmac.new(body["cache_salt"].encode(), part["image_url"]["url"].encode(), hashlib.sha256).hexdigest() if caching else secrets.token_hex(32)
+                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching else secrets.token_hex(32)
             active += cost
         upstream = None
         handed_off = False

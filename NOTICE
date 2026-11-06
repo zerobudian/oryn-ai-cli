@@ -23,3 +23,7 @@ Their licenses remain with those packages; MLX-LM's license is also preserved
 at budian/licenses/MLX-LM-MIT.txt. No Apple endorsement is implied.
 The optional vLLM source patch and its modifications are described in
 upstream/patches/README.md; the original archived snapshot is unchanged.
+
+The optional Apple vision backend calls MLX-VLM 0.7.12 (MIT), currently
+Neywa-Labs/mlx-vlm, formerly Blaizzy/mlx-vlm. The original license is preserved
+at budian/licenses/MLX-VLM-MIT.txt. No model weights are included.
