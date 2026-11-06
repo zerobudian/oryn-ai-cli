@@ -14,7 +14,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
-> **Apple Silicon 图文后端：共享 CLI/API，文本走 MLX-LM、图片走 MLX-VLM。** 已通过随机小模型的真实 MLX CPU 图文烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/MTP/保留 KV 暂不支持；见 [Apple 使用](docs/apple-silicon.md) 和 [图片优化](docs/vision-optimization.md)。SM120 的 [MTP 上游补丁](upstream/patches/README.md) 仍默认关闭。
+> **Apple Silicon 图文后端：共享 CLI/API，文本走 MLX-LM、图片走 MLX-VLM。** 已通过随机小模型的真实 MLX CPU 图文烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/MTP/保留 KV 暂不支持；见 [Apple 使用](docs/apple-silicon.md) 和 [图片优化](docs/vision-optimization.md)。SM120 的 [置信度 D2H 实验补丁](upstream/patches/README.md) 仍默认关闭。
 
 ## 项目宗旨
 
@@ -67,6 +67,8 @@ oryn stop
 默认 `verification_mode=standard`：检查真实依赖、GPU、模型/adapter/context 和参数兼容性；缺少人工质量/性能凭证只报告未验证，不阻止启动。`verified` 模式保留严格的指纹、逐张量精度与验收证据门禁。standard 可启动不代表模型质量或 kernel 已经验证。
 
 ## 主要特性
+
+默认提供 [自适应准入](docs/adaptive-serving.md)：并发、token 预约、有限公平排队、动态 429 与 KV 压力联动。128K 是总上下文硬上限，实际受模型与引擎限制；不静默截短，不承诺任意负载全部生成成功。`--no-adaptive-admission` 恢复静态路径。SM120 的 CPU MTP 优化有精确源哈希门禁，实验 GPU D2H 仍关闭。
 
 | 你想做的事 | Oryn 提供什么 |
 |---|---|
@@ -124,7 +126,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 ## 缓存、决策和硬件
 
-默认 ZDR，另有仅 KV、日志+KV；TTL 默认 900 秒、上限 3600 秒，按全局缓存周期排空后清理。压力监测读取 vLLM KV pool gauge，原生驱逐继续负责在途负载。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
+默认 ZDR，另有仅 KV、日志+KV；TTL 默认 900 秒、上限 3600 秒，按全局缓存周期排空后清理。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。物理资源压力/到期仍安全排空。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
 
 这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 
@@ -136,7 +138,7 @@ MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-ve
 
 ## 审计、构建和恢复
 
-当前软件版本 **0.5.0**：[本轮计划](docs/vision-optimization-plan.md)、[实现与审查](docs/review-0.5.0.md)、[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
+当前软件版本 **0.6.0**：[本轮计划](docs/adaptive-serving-plan.md)、[实现与审查](docs/review-0.6.0.md)、[自适应服务](docs/adaptive-serving.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
@@ -160,7 +162,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.5.0；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.6.0；详细记录也可查看仓库提交历史。
+
+0.6.0：统一自适应并发/token 预约、有限公平队列、动态 Retry-After、长 prefill 限额、KV/物理资源联动和鉴权数值状态；128K 硬边界不静默截断。新增可逆上游 CPU MTP 单步数学优化与哈希门禁，保留实验 D2H 关闭。修复请求总期限、流中失败标识、Apple 原生超时与图片分配异常清理；保存最近就绪配置并可恢复至新文件。CPU 回放/烟测不代替 GPU 性能、模型质量或 128K 验收。
 
 0.5.0：补齐 Apple MLX-VLM 图片后端；分块 Base64 校验、请求内重复图解码复用、单次 processor 与扩展 token 预算、原生视觉 prefill、图片/帧/像素限制及 ZDR 清理。修复 processor 参数兼容和流式交接取消问题。NVIDIA 图片数量预算同步；未验证 GPU 吞吐或真实视觉质量。
 

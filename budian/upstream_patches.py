@@ -9,14 +9,16 @@ import stat
 import tempfile
 
 
-def manifest():
-    return json.loads((Path(__file__).parent / 'patches/mtp-sm120.json').read_text())
+def manifest(name='mtp-sm120'):
+    if name not in {'mtp-sm120', 'av-cpu-costs'}:
+        raise ValueError('unknown upstream patch name')
+    return json.loads((Path(__file__).parent / f'patches/{name}.json').read_text())
 
 
-def apply(root, action='check'):
+def apply(root, action='check', name='mtp-sm120'):
     if action not in {'check', 'apply', 'revert'}:
         raise ValueError('invalid patch action')
-    spec = manifest()
+    spec = manifest(name)
     root = Path(root).resolve(strict=True)
     path = root / spec['path']
     if path.is_symlink() or not path.resolve().is_relative_to(root):

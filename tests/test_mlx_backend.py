@@ -2,6 +2,7 @@
 import asyncio
 import json
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,27 @@ class FixtureEngine(Engine):
 
 
 class MlxAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_http_deadline_returns_504_while_native_thread_still_owns_guard(self):
+        original = self.engine._responses
+        first = [True]
+        def delayed(body, maximum, job):
+            if first[0]:
+                first[0] = False
+                time.sleep(1.3)
+            yield from original(body, maximum, job)
+        self.engine._responses = delayed
+        self.config.request_timeout_seconds = 1
+        response = await asyncio.wait_for(self.client.post('/v1/completions', json={'prompt':'fixture'}), 2)
+        self.assertEqual(response.status_code, 504)
+        self.assertTrue(self.engine.guard.locked())
+        self.assertEqual((await self.client.post('/v1/completions', json={'prompt':'fixture'})).status_code, 429)
+        for _ in range(40):
+            if not self.engine.guard.locked():
+                break
+            await asyncio.sleep(.02)
+        self.assertFalse(self.engine.guard.locked())
+        self.assertEqual((await self.client.post('/v1/completions', json={'prompt':'fixture'})).status_code, 200)
+
     async def asyncSetUp(self):
         self.config = apple_config()
         self.engine = FixtureEngine(self.config, {})

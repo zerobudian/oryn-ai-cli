@@ -22,6 +22,21 @@ def image_url(size=(8,8), color=(12,34,56), format='PNG'):
 
 
 class ImageValidationTests(unittest.TestCase):
+    def test_codec_allocation_failure_closes_materialized_image(self):
+        data = io.BytesIO()
+        Image.new('RGBA', (8, 8), (1, 2, 3, 4)).save(data, format='PNG')
+        url = 'data:image/png;base64,' + base64.b64encode(data.getvalue()).decode()
+        images = []
+        def fail_conversion(image, *args, **kwargs):
+            images.append(image)
+            raise MemoryError('synthetic codec allocation failure')
+        with patch.object(Image.Image, 'convert', fail_conversion):
+            with self.assertRaises(MemoryError):
+                decode_image(url, Config())
+        self.assertEqual(len(images), 1)
+        with self.assertRaises(ValueError):
+            images[0].getpixel((0, 0))
+
     def test_chunk_boundaries_padding_and_limits_match_valid_reference(self):
         for size in (1,2,3,BASE64_CHUNK-1,BASE64_CHUNK,BASE64_CHUNK+1):
             data=b'x'*size

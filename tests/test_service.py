@@ -15,6 +15,32 @@ import httpx
 
 from budian.config import Config, load
 from budian.runtime import start, status, stop, write_metadata
+from budian.recovery import save_ready, read_ready, restore
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_last_ready_is_hashed_private_config_and_restore_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            c = Config(state_dir=directory)
+            with patch.dict(os.environ, BUDIAN_API_KEY='secret-must-not-be-persisted'):
+                save_ready(c, {'signature':'test-signature','selected_gpus':[]})
+            raw = (root/'last-ready.json').read_text()
+            self.assertNotIn('secret-must-not-be-persisted', raw)
+            restored, record = read_ready(c)
+            self.assertEqual(restored.max_model_len, c.max_model_len)
+            self.assertFalse(record['hardware_performance_verified'])
+            output = root/'restored.json'
+            self.assertFalse(restore(c, output)['service_restarted'])
+            before = output.read_bytes()
+            with self.assertRaises(FileExistsError):
+                restore(c, output)
+            self.assertEqual(output.read_bytes(), before)
+            value = json.loads(raw)
+            value['config']['max_model_len'] = 1
+            (root/'last-ready.json').write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+                read_ready(c)
 
 
 FAKE_BACKEND = '''
@@ -134,7 +160,8 @@ class ProcessTests(unittest.TestCase):
             (root / "vllm/entrypoints/openai/api_server.py").write_text(FAKE_BACKEND)
             c = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / "state"),
                        mtp_enabled=mtp, mtp_draft_tokens=4 if mtp else 1,
-                       max_num_seqs=1, load_timeout_seconds=15, shutdown_timeout_seconds=3)
+                       max_num_seqs=1, load_timeout_seconds=15, shutdown_timeout_seconds=3,
+                       admission_queue_timeout_seconds=.05)
             while c.port == c.backend_port:
                 c.backend_port = free_port()
             path = root / "config.json"

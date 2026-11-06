@@ -146,6 +146,12 @@ class Job:
 
     async def next(self):
         while True:
+            now = time.monotonic()
+            if now >= self.deadline:
+                self.cancel(now)
+                return ('error', ('MLX request deadline exceeded', 504))
+            if self.stopped.is_set() and not self.future.done():
+                return ('error', ('MLX generation cancelled; native cleanup may still be pending', 503))
             try:
                 return await asyncio.to_thread(self.output.get, True, .1)
             except queue.Empty:
@@ -240,7 +246,8 @@ class Engine:
         if body.get('seed') is not None:
             self.core.random.seed(body['seed'])
         def progress(*args):
-            if job.stopped.is_set():
+            if job.stopped.is_set() or time.monotonic() >= job.deadline:
+                job.cancel()
                 raise CancelledGeneration()
         return stream_generate(self.model, self.tokenizer, prompt, max_tokens=maximum,
                                sampler=make_sampler(temp=body.get('temperature', self.config.temperature),
@@ -261,7 +268,8 @@ class Engine:
             iterator = self._responses(body, maximum, job)
             filtering = StopFilter(stops)
             for index, item in enumerate(iterator):
-                if job.stopped.is_set():
+                if job.stopped.is_set() or time.monotonic() >= job.deadline:
+                    job.cancel()
                     break
                 if index % 16 == 0:
                     self._check_memory()
@@ -368,6 +376,8 @@ def create_app(config, backend_key, engine):
                 while not watcher_stop.is_set() and not job.stopped.is_set() and not job.future.done():
                     if await request.is_disconnected():
                         job.cancel()
+                        return
+                    if watcher_stop.is_set():
                         return
                     await asyncio.sleep(.05)
             watcher = asyncio.create_task(watch_disconnect())

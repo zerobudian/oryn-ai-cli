@@ -48,6 +48,20 @@ class Config:
     reasoning_parser: str | None = "auto"
     max_model_len: int = 32768
     max_num_seqs: int = 4
+    adaptive_admission: bool = True
+    admission_queue_size: int = 32
+    admission_queue_timeout_seconds: float = 30
+    admission_token_budget: int | None = None
+    admission_token_counting: str = 'auto'
+    admission_cooldown_seconds: float = 5
+    admission_metrics_stale_seconds: float = 15
+    admission_kv_high_watermark: float = .9
+    admission_kv_low_watermark: float = .65
+    admission_target_ttft_seconds: float = 5
+    admission_long_prompt_tokens: int = 8192
+    admission_long_concurrency: int = 1
+    admission_aging_seconds: float = 10
+    admission_tokenize_timeout_seconds: float = 2
     tensor_parallel_size: int = 1
     gpu_memory_utilization: float = 0.85
     kv_cache_dtype: str = "auto"
@@ -69,6 +83,7 @@ class Config:
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
     mtp_nonblocking_confidence_copy: bool = False
+    mtp_cpu_cost_optimization: bool = True
     mtp_profile_context_len: int | None = None
     cpu_kv_cache_gib: float | None = 0
     host_ram_reserve_gib: float = 8
@@ -102,6 +117,27 @@ class Config:
     def validate(self):
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
+        if type(self.adaptive_admission) is not bool:
+            raise ValueError('adaptive_admission must be boolean')
+        if not isinstance(self.admission_token_counting, str) or self.admission_token_counting not in {'auto', 'exact', 'estimate'}:
+            raise ValueError('admission_token_counting must be auto, exact or estimate')
+        if (not all(finite_number(v) for v in (self.admission_kv_low_watermark, self.admission_kv_high_watermark)) or
+                not 0 <= self.admission_kv_low_watermark < self.admission_kv_high_watermark <= 1):
+            raise ValueError('admission KV watermarks require 0 <= low < high <= 1')
+        for name, low, high in (('admission_queue_size', 0, 1024), ('admission_long_prompt_tokens', 1, 131072),
+                                ('admission_long_concurrency', 1, 64)):
+            value = getattr(self, name)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f'{name} must be an integer in {low}..{high}')
+        for name, high in (('admission_queue_timeout_seconds', 3600), ('admission_cooldown_seconds', 300),
+                           ('admission_metrics_stale_seconds', 600), ('admission_target_ttft_seconds', 3600),
+                           ('admission_aging_seconds', 3600), ('admission_tokenize_timeout_seconds', 30)):
+            value = getattr(self, name)
+            if not finite_number(value) or not 0 < value <= high:
+                raise ValueError(f'{name} must be finite and in (0, {high}]')
+        if self.admission_token_budget is not None and (type(self.admission_token_budget) is not int or
+                not 1 <= self.admission_token_budget <= 131072 * 64):
+            raise ValueError('admission_token_budget must be 1..8388608 or null')
         for name, maximum in (('vision_max_images', 64), ('vision_max_image_bytes', 256 * 1024 * 1024),
                               ('vision_max_image_pixels', 1_000_000_000), ('vision_max_total_pixels', 2_000_000_000)):
             value = getattr(self, name)
@@ -115,8 +151,9 @@ class Config:
             raise ValueError('mlx_cache_limit_mib must be an integer in 0..65536')
         if type(self.mlx_prefill_step_size) is not int or not 1 <= self.mlx_prefill_step_size <= 8192:
             raise ValueError('mlx_prefill_step_size must be an integer in 1..8192')
-        if type(self.mtp_nonblocking_confidence_copy) is not bool:
-            raise ValueError('mtp_nonblocking_confidence_copy must be boolean')
+        for name in ('mtp_nonblocking_confidence_copy', 'mtp_cpu_cost_optimization'):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f'{name} must be boolean')
         if self.mtp_nonblocking_confidence_copy and not (self.mtp_enabled and self.mtp_adaptive_verification):
             raise ValueError('nonblocking confidence copy requires enabled adaptive MTP')
         for name in ('gpu_kv_cycle_seconds', 'host_kv_cycle_seconds'):
@@ -178,7 +215,7 @@ class Config:
                 raise ValueError(f"repository.{name} must map file names to lowercase SHA256 values")
         if not 1 <= self.max_model_len <= 131072:
             raise ValueError("max_model_len must be 1..131072")
-        if not 1 <= self.max_num_seqs <= 64 or self.tensor_parallel_size < 1:
+        if not 1 <= self.max_num_seqs <= 64 or not 1 <= self.tensor_parallel_size <= 1024:
             raise ValueError("invalid concurrency / tensor parallel size")
         if not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
@@ -194,7 +231,8 @@ class Config:
             raise ValueError("cache_pressure_threshold must be (0, 1]")
         if not all(1 <= x <= 65535 for x in (self.port, self.backend_port)) or self.port == self.backend_port:
             raise ValueError("invalid or conflicting ports")
-        if self.request_timeout_seconds < 1 or self.max_body_bytes < 1024 or self.max_output_tokens < 1:
+        if (not 1 <= self.request_timeout_seconds <= 86400 or not 1024 <= self.max_body_bytes <= 1024**3
+                or not 1 <= self.max_output_tokens <= 131072):
             raise ValueError("invalid request limits")
         if not finite_number(self.temperature) or not finite_number(self.top_p) or not 0 <= self.temperature <= 2 or not 0 < self.top_p <= 1:
             raise ValueError("invalid sampling defaults")

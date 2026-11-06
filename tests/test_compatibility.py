@@ -56,6 +56,8 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_gateway_accepts_sdk_extras_and_reports_normalization(self):
         captured = []
         def handler(request):
+            if request.url.path == '/tokenize':
+                return httpx.Response(404)
             captured.append(json.loads(request.content))
             return httpx.Response(200, json={"choices": []})
         with patch.dict(os.environ, {"BUDIAN_API_KEY": "test"}):

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "path": "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+  "original_sha256": "d91b0b67474b17e2c2b579291182d70a26b3573ecc4b0756f1bb3018d936c3a6",
+  "patched_sha256": "4b09b8c7f7738beefc666bf60ab26ddb0cfe8568228c84bf1a5f45f59e7578eb",
+  "default_enabled": false,
+  "target": "CPU cost-selection arithmetic only; automatic method binding reserved for all-SM120 adaptive MTP cohort",
+  "replacements": [
+    {
+      "before": "        survival_probability = np.cumprod(stale_confidences.astype(np.float64), axis=1)",
+      "after": "        if self.num_speculative_steps == 1:\n            survival_probability = stale_confidences.astype(np.float64)\n        else:\n            survival_probability = np.cumprod(stale_confidences.astype(np.float64), axis=1)"
+    },
+    {
+      "before": "        return sum(num_non_draft_tokens_per_req.values()) + draft_budget",
+      "after": "        return num_non_draft_tokens_total + draft_budget"
+    }
+  ]
+}

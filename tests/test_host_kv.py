@@ -87,7 +87,7 @@ class HostKVGatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_initial_reserve_probe_allows_requests_without_waiting_for_sweep(self):
         import httpx
         from budian.gateway import create_app
-        c = Config(retention='kv', cpu_kv_cache_gib=8)
+        c = Config(adaptive_admission=False, retention='kv', cpu_kv_cache_gib=8)
         with patch.dict('os.environ', {'BUDIAN_API_KEY': 'fixture'}), \
              patch('budian.gateway.runtime_pressure', return_value=False) as probe:
             app = create_app(c, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
@@ -101,7 +101,7 @@ class HostKVGatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_initial_reserve_probe_keeps_admission_closed(self):
         import httpx
         from budian.gateway import create_app
-        c = Config(retention='kv', cpu_kv_cache_gib=8)
+        c = Config(adaptive_admission=False, retention='kv', cpu_kv_cache_gib=8)
         with patch.dict('os.environ', {'BUDIAN_API_KEY': 'fixture'}), \
              patch('budian.gateway.runtime_pressure', side_effect=ValueError('no telemetry')):
             app = create_app(c, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
@@ -119,7 +119,7 @@ class HostKVGatewayTests(unittest.IsolatedAsyncioTestCase):
         async def handler(request):
             seen.append(request)
             return httpx.Response(200,json={'success':True})
-        config=Config(retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
+        config=Config(adaptive_admission=False, retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
         with patch.dict('os.environ',{'BUDIAN_API_KEY':'fixture'}), patch('budian.gateway.runtime_pressure',return_value=True):
             app=create_app(config,'backend',httpx.MockTransport(handler))
             async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',headers={'Authorization':'Bearer fixture'}) as client:
@@ -148,7 +148,7 @@ class CacheCycleTests(unittest.TestCase):
         for kwargs in ({'gpu_kv_cycle_seconds':True},{'host_kv_cycle_seconds':0},
                        {'gpu_kv_cycle_seconds':1000,'host_kv_cycle_seconds':900}):
             with self.assertRaises(ValueError): Config(**kwargs).validate()
-        config=Config(retention='kv',cpu_kv_cache_gib=8)
+        config=Config(adaptive_admission=False, retention='kv',cpu_kv_cache_gib=8)
         memory={'total_bytes':100*GIB,'available_bytes':50*GIB,'shm_free_bytes':80*GIB}
         with patch('budian.host_kv.memory_snapshot',return_value=memory),patch.dict('os.environ',{},clear=True),patch('budian.host_kv.subprocess.run') as run:
             run.return_value.stdout='0, GPU-test-0, 32768, NaN\n'
@@ -173,7 +173,7 @@ class TieredGatewayTests(unittest.IsolatedAsyncioTestCase):
             if request.url.path=='/reset_prefix_cache':
                 return httpx.Response(200,json={'success':reset_ok[0]})
             return httpx.Response(200,json={'choices':[{'message':{'content':'fixture'}}]})
-        config=Config(retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
+        config=Config(adaptive_admission=False, retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
         with patch.dict('os.environ',{'BUDIAN_API_KEY':'fixture'}),patch('budian.gateway.runtime_pressure',return_value=False):
             app=create_app(config,'backend',httpx.MockTransport(handler),clock=lambda:now[0])
             async with app.router.lifespan_context(app),httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',headers={'Authorization':'Bearer fixture','X-Budian-Session':'one'}) as client:
@@ -212,7 +212,7 @@ class TieredGatewayTests(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await finish.wait()
             return httpx.Response(200,json={'choices':[]})
-        config=Config(retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
+        config=Config(adaptive_admission=False, retention='kv',cpu_kv_cache_gib=8,cache_ttl_seconds=1)
         with patch.dict('os.environ',{'BUDIAN_API_KEY':'fixture'}),patch('budian.gateway.runtime_pressure',return_value=False):
             app=create_app(config,'backend',httpx.MockTransport(handler),clock=lambda:now[0])
             async with app.router.lifespan_context(app),httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',headers={'Authorization':'Bearer fixture'}) as client:

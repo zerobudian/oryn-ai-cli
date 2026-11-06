@@ -46,6 +46,18 @@ def source_contract(root):
     routers = (root / "vllm/entrypoints/launchers/api_server/routers.py").read_text()
     results.append({"symbol": "cache handlers require development mode upstream; private cache bridge is necessary",
                     "matched": "if envs.VLLM_SERVER_DEV_MODE:" in routers and "register_vllm_dev_api_routers(app)" in routers})
+    tokenize = (root / 'vllm/entrypoints/serve/tokenize/serving.py').read_text()
+    results.append({'symbol': 'tokenize renders actual chat/tools with cache bypass and returns count/context',
+                    'matched': all(x in tokenize for x in ('preprocess_chat(', 'tool_dicts=tool_dicts',
+                                  'skip_mm_cache=True', 'count=len(input_ids)', 'max_model_len=self.model_config.max_model_len'))})
+    pool = (root / 'vllm/v1/core/block_pool.py').read_text()
+    results.append({'symbol': 'native free-block LRU preserves active refcounts and owns eviction',
+                    'matched': all(x in pool for x in ('if block.ref_cnt == 0:', 'self.free_block_queue.remove(block)',
+                                  'self._maybe_evict_cached_block(block)', 'blocks_to_evict_last.append(block)'))})
+    av = (root / 'vllm/v1/worker/gpu/spec_decode/adaptive_verification.py').read_text()
+    results.append({'symbol': 'CPU single-step AV optimization exact original file hash',
+                    'matched': hashlib.sha256(av.encode()).hexdigest() == json.loads(
+                        (Path(__file__).resolve().parents[1] / 'budian/patches/av-cpu-costs.json').read_text())['original_sha256']})
     return results
 
 

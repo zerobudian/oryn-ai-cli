@@ -21,6 +21,9 @@ from .compatibility import normalize, FIELDS
 from .responses import to_chat, from_chat, stream_from_chat
 from .host_kv import runtime_pressure, CacheCycles
 from .vision import validate_inline, ImageInputError, update_ascii
+from .admission import Admission, AdmissionError, metric_values
+from .request_budget import prompt_budget, StreamTiming, SSEGate
+from .backends import selected
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -33,12 +36,55 @@ class ManagedStreamingResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await asyncio.shield(self.cleanup())
+            async def finish():
+                try:
+                    close = getattr(self.body_iterator, 'aclose', None)
+                    if close is not None:
+                        await close()
+                finally:
+                    await self.cleanup()
+            # Retain ownership even if another disconnect cancels the caller.
+            self.cleanup_task = asyncio.create_task(finish())
+            await asyncio.shield(self.cleanup_task)
 
 
-def error(message, status, kind="invalid_request_error"):
-    return JSONResponse({"error": {"message": message, "type": kind, "param": None, "code": str(status)}},
-                        status_code=status, headers={"Retry-After": "1"} if status == 429 else None)
+def error(message, status, kind="invalid_request_error", *, retry_after=1, code=None):
+    return JSONResponse({"error": {"message": message, "type": kind, "param": None, "code": code or str(status)}},
+                        status_code=status, headers={"Retry-After": str(retry_after)} if status == 429 else None)
+
+
+class IngressLimit:
+    """Bound body readers and slow response writers before allocating payloads."""
+    def __init__(self, app, *, limit, key, state, reject, timeout):
+        self.app, self.limit, self.key, self.reject = app, limit, ('Bearer '+key).encode(), reject
+        self.active = 0
+        self.timeout = timeout
+        state.ingress = self
+
+    async def __call__(self, scope, receive, send):
+        paths = {'/v1/chat/completions', '/v1/completions', '/v1/responses'}
+        if scope['type'] != 'http' or scope.get('method') != 'POST' or scope.get('path') not in paths:
+            await self.app(scope, receive, send)
+            return
+        auth = next((value for name, value in scope.get('headers', []) if name.lower() == b'authorization'), b'')
+        if not hmac.compare_digest(auth, self.key):
+            await error('invalid API key', 401, 'authentication_error')(scope, receive, send)
+            return
+        # No await between checking/incrementing: one event loop per gateway.
+        if self.active >= self.limit:
+            await self.reject()(scope, receive, send)
+            return
+        self.active += 1
+        deadline = time.monotonic() + self.timeout
+        async def bounded_send(message):
+            # Permit a small terminal-error write window, but never let an
+            # unresponsive reader retain an ingress slot indefinitely.
+            async with asyncio.timeout(max(.1, deadline - time.monotonic())):
+                await send(message)
+        try:
+            await self.app(scope, receive, bounded_send)
+        finally:
+            self.active -= 1
 
 
 def invalid_constant(value):
@@ -88,6 +134,13 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     mm_dirty = False
     mm_used = False
     lock = asyncio.Lock()
+    admission = Admission(config, clock())
+    changed = asyncio.Event()
+    preparing = 0
+    last_pressure_clear = float('-inf')
+    cache_counts = {'resets': 0, 'failed_resets': 0}
+    pending_cleanups = set()
+    maintenance_failed = False
     salt_secret = secrets.token_bytes(32)
     public_key = os.environ.get(config.api_key_env)
     if not public_key:
@@ -97,7 +150,27 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
     caching = config.retention != "zdr"
     resources_blocked = config.cpu_kv_cache_gib != 0
+    resource_signal = 'unavailable' if config.adaptive_admission else 'disabled'
     cycles = CacheCycles(epoch, config.gpu_kv_cycle_seconds, config.host_kv_cycle_seconds) if resources_blocked else None
+
+    def notify():
+        nonlocal changed
+        changed.set()
+        changed = asyncio.Event()
+
+    async def owned_cleanup(awaitable):
+        nonlocal maintenance_failed
+        task = asyncio.create_task(awaitable)
+        pending_cleanups.add(task)
+        def finished(done):
+            nonlocal maintenance_failed
+            pending_cleanups.discard(done)
+            if done.cancelled() or done.exception() is not None:
+                maintenance_failed = True
+                cache_counts['cleanup_failures'] = cache_counts.get('cleanup_failures', 0) + 1
+            notify()
+        task.add_done_callback(finished)
+        await asyncio.shield(task)
 
     def cleanup_scope():
         if cycles is not None:
@@ -114,17 +187,29 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         mm_used = False
 
     async def probe_resources():
-        nonlocal pressure_pending, resources_blocked
-        if config.cpu_kv_cache_gib != 0:
+        nonlocal pressure_pending, resources_blocked, resource_signal
+        required = config.cpu_kv_cache_gib != 0
+        if required or config.adaptive_admission and selected(config) == 'vllm':
             try:
                 resources_blocked = await asyncio.to_thread(runtime_pressure, config)
+                resource_signal = 'pressured' if resources_blocked else 'available'
             except (OSError, ValueError, subprocess.SubprocessError):
-                resources_blocked = True
+                resource_signal = 'unavailable_hold_previous'
+                if required:
+                    resources_blocked = True
             if resources_blocked:
-                pressure_pending = True
+                if clock() - last_pressure_clear >= max(30, config.admission_cooldown_seconds):
+                    pressure_pending = True
 
     async def reset(scope='all'):
-        nonlocal epoch, salt_secret, pressure_pending
+        try:
+            await perform_reset(scope)
+        except httpx.HTTPError:
+            cache_counts['failed_resets'] += 1
+            raise
+
+    async def perform_reset(scope='all'):
+        nonlocal epoch, salt_secret, pressure_pending, last_pressure_clear
         route = '/reset_prefix_cache?reset_external=true' if cycles is not None and scope == 'all' else '/reset_prefix_cache'
         response = await client.post(route, timeout=config.cache_reset_timeout_seconds)
         response.raise_for_status()
@@ -143,20 +228,41 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             cycles.complete(scope, clock())
         pressure_pending = False
         epoch = clock()
+        last_pressure_clear = epoch
+        cache_counts['resets'] += 1
 
     async def sweep():
-        nonlocal pressure_pending
+        nonlocal pressure_pending, last_pressure_clear
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
             await probe_resources()
-            if caching:
+            if caching or config.adaptive_admission:
                 try:
-                    metrics = await client.get("/metrics", timeout=2)
-                    if metrics.status_code == 200 and cache_pressure(metrics.text, config.cache_pressure_threshold):
-                        pressure_pending = True
-                except httpx.HTTPError:
+                    async with client.stream('GET', '/metrics', timeout=2) as metrics:
+                        data = bytearray()
+                        if metrics.status_code == 200:
+                            async for chunk in metrics.aiter_bytes():
+                                data.extend(chunk)
+                                if len(data) > 1024 * 1024:
+                                    raise ValueError('metrics response exceeds limit')
+                            text = data.decode('utf-8')
+                            values = metric_values(text)
+                            async with lock:
+                                admission.observe(values, clock(), resources_blocked)
+                                # Repeated high samples must not continually wipe hot prefixes.
+                                high = caching and cache_pressure(text, config.cache_pressure_threshold)
+                                if high and config.adaptive_admission:
+                                    cache_counts['native_lru_pressure_samples'] = cache_counts.get('native_lru_pressure_samples', 0) + 1
+                                if (high and not config.adaptive_admission and
+                                        clock() - last_pressure_clear >= max(30, config.admission_cooldown_seconds)):
+                                    pressure_pending = True
+                                    last_pressure_clear = clock()
+                                notify()
+                except (httpx.HTTPError, ValueError, UnicodeError):
                     pass  # Native vLLM eviction remains authoritative when metrics are unavailable.
             async with lock:
+                if resources_blocked:
+                    admission.observe({}, clock(), resource_pressure=True)
                 if active == 0 and mm_dirty:
                     try:
                         await clear_multimodal()
@@ -168,6 +274,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                         await reset(scope)
                     except httpx.HTTPError:
                         pass  # Expired admission stays closed until a reset succeeds.
+                notify()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -188,12 +295,22 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             await client.aclose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.admission = admission
+    app.state.admission_lock = lock
+    if config.adaptive_admission:
+        def reject_ingress():
+            admission.counts['rejected_ingress'] += 1
+            return error('request ingress capacity reached', 429, 'rate_limit_error',
+                         retry_after=admission.retry_after(), code='ingress_capacity')
+        app.add_middleware(IngressLimit, limit=config.max_num_seqs+config.admission_queue_size,
+                           key=public_key, state=app.state, reject=reject_ingress,
+                           timeout=config.request_timeout_seconds)
 
     @app.get("/health")
     async def health():
         try:
             r = await client.get("/health", timeout=5)
-            maintenance = mm_dirty or bool(caching and cleanup_scope())
+            maintenance = maintenance_failed or mm_dirty or bool(caching and cleanup_scope())
             ready = r.status_code == 200 and not resources_blocked and not maintenance
             return JSONResponse({'ready': ready, 'reserve_guard_blocked': resources_blocked,
                                  'cache_maintenance_pending': maintenance}, status_code=200 if ready else 503)
@@ -204,29 +321,115 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         return hmac.compare_digest(request.headers.get("authorization", "").encode(),
                                    f"Bearer {public_key}".encode())
 
+    def state_snapshot():
+        value = admission.snapshot(clock())
+        if not config.adaptive_admission:
+            value.update(active_sequences=active, reserved_tokens=None, reason='static_legacy', waiting_requests=0)
+        return value
+
+    @app.get('/v1/oryn/status')
+    async def admission_status(request: Request):
+        if not authorized(request):
+            return error('invalid API key', 401, 'authentication_error')
+        async with lock:
+            return {**state_snapshot(), 'preparing_requests': preparing,
+                    'ingress_requests': getattr(getattr(app.state, 'ingress', None), 'active', 0),
+                    'ingress_limit': getattr(getattr(app.state, 'ingress', None), 'limit', None),
+                    'resource_signal': resource_signal,
+                    'pending_cleanups': len(pending_cleanups), 'maintenance_failed': maintenance_failed,
+                    'reserve_guard_blocked': resources_blocked, 'cache_maintenance_pending': bool(caching and cleanup_scope()),
+                    'cache_counters': dict(cache_counts), 'trace_storage': 'bounded_memory_only'}
+
+    @app.get('/metrics')
+    async def admission_metrics(request: Request):
+        if not authorized(request):
+            return error('invalid API key', 401, 'authentication_error')
+        async with lock:
+            snapshot = state_snapshot()
+            names = ('concurrency_limit', 'hard_concurrency_limit', 'active_sequences', 'waiting_requests',
+                     'reserved_tokens', 'token_budget', 'hard_token_budget')
+            lines = [f'oryn_{name} {snapshot[name]}' for name in names if snapshot[name] is not None]
+            lines += [f'oryn_requests_{name}_total {value}' for name, value in snapshot['counts'].items()]
+            lines += [f'oryn_cache_{name}_total {value}' for name, value in cache_counts.items()]
+        return Response('\n'.join(lines)+'\n', media_type='text/plain')
+
     @app.get("/v1/models")
     async def models(request: Request):
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian"}]}
 
-    async def release(cost=1):
+    async def release(cost=1, ticket=None, outcome='completed'):
         nonlocal active, mm_dirty
         async with lock:
             active -= cost
+            if ticket is not None:
+                admission.finish(ticket, clock(), outcome)
             if active == 0 and mm_used and not caching:
                 mm_dirty = True
                 try:
                     await clear_multimodal()
                 except httpx.HTTPError:
                     pass  # Next admission retries; no further work proceeds on a failed clear.
+            notify()
+
+    async def acquire(request, cost, tokens, budget, deadline):
+        nonlocal active
+        async with lock:
+            ticket = admission.enqueue(cost, tokens, budget.count, not budget.exact, clock())
+        queue_deadline = min(deadline, time.monotonic() + config.admission_queue_timeout_seconds)
+        try:
+            while True:
+                async with lock:
+                    if maintenance_failed:
+                        raise httpx.HTTPError('admission cleanup failed; restart required')
+                    scope = cleanup_scope() if caching else None
+                    if (not resources_blocked and not (scope and active) and admission.can_start(ticket, clock())):
+                        if mm_dirty:
+                            await clear_multimodal()
+                        if scope:
+                            await reset(scope)
+                        if admission.start(ticket, clock()):
+                            active += cost
+                            notify()
+                            return ticket
+                    wake = changed
+                    retry = admission.retry_after()
+                remaining = queue_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AdmissionError('admission_queue_timeout', retry)
+                if await request.is_disconnected():
+                    raise ClientDisconnect()
+                try:
+                    await asyncio.wait_for(wake.wait(), min(.1, remaining))
+                except TimeoutError:
+                    pass
+        except BaseException as exc:
+            reason = ('queue_timeout' if isinstance(exc, AdmissionError) else
+                      'queue_failed' if isinstance(exc, httpx.HTTPError) else 'cancelled_queue')
+            async def remove_waiter():
+                async with lock:
+                    admission.cancel_wait(ticket, reason)
+                    notify()
+            await owned_cleanup(remove_waiter())
+            raise
 
     @app.post("/v1/chat/completions")
     @app.post("/v1/completions")
     async def completion(request: Request):
-        nonlocal active, mm_used
+        deadline = time.monotonic() + config.request_timeout_seconds
+        try:
+            async with asyncio.timeout(config.request_timeout_seconds):
+                return await complete(request, deadline)
+        except TimeoutError:
+            return error('request deadline exceeded', 504, 'server_error', code='request_deadline_exceeded')
+
+    async def complete(request, deadline):
+        nonlocal active, mm_used, preparing
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
+        if maintenance_failed:
+            return error('admission cleanup failed; restart required', 503, 'server_error')
         data = bytearray()
         try:
             async for chunk in request.stream():
@@ -251,7 +454,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if type(body.get("stream", False)) is not bool:
             return error("stream must be boolean", 400)
         cost = body.get("n", 1)
-        if resources_blocked:
+        if resources_blocked and not config.adaptive_admission:
             return error('GPU/RAM reserve guard unavailable or under pressure', 429, 'rate_limit_error')
         if type(cost) is not int or not 1 <= cost <= config.max_num_seqs:
             return error("n exceeds configured sequence capacity", 400)
@@ -312,8 +515,33 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         body.setdefault("model", config.served_model_name)
         body.setdefault("temperature", config.temperature)
         body.setdefault("top_p", config.top_p)
-        if not {"max_tokens", "max_completion_tokens"} & body.keys():
+        explicit_output = bool({"max_tokens", "max_completion_tokens"} & body.keys())
+        if not explicit_output:
             body["max_tokens"] = config.max_output_tokens
+        budget, ticket = None, None
+        if config.adaptive_admission:
+            async with lock:
+                if preparing >= config.max_num_seqs + config.admission_queue_size:
+                    return error('preprocessing capacity reached', 429, 'rate_limit_error',
+                                 retry_after=admission.retry_after(), code='preprocessing_capacity')
+                preparing += 1
+            try:
+                budget = await prompt_budget(body, config, client)
+            finally:
+                # This scalar decrement is atomic within the event loop and
+                # must not wait for cache-maintenance I/O under the main lock.
+                preparing -= 1
+            output = body.get('max_completion_tokens', body.get('max_tokens'))
+            if budget.exact:
+                if not explicit_output and budget.count < budget.context_limit:
+                    output = body['max_tokens'] = min(output, budget.context_limit - budget.count)
+                if budget.count + output > budget.context_limit:
+                    return error('prompt plus output exceeds the supported context length', 400,
+                                 code='context_length_exceeded')
+            elif output > budget.context_limit:
+                if explicit_output:
+                    return error('output budget exceeds the supported context length', 400, code='context_length_exceeded')
+                output = body['max_tokens'] = budget.context_limit
         session = None
         if caching:
             # Session IDs are namespaces within the authenticated deployment, not identities.
@@ -321,38 +549,41 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             session = request.headers.get("x-budian-session", secrets.token_hex(32))
             if len(session) > 256:
                 return error("session header too long", 400)
-        if lock.locked():
+        if not config.adaptive_admission and lock.locked():
             return error("cache maintenance in progress", 429, "rate_limit_error")
-        async with lock:
-            if active + cost > config.max_num_seqs:
-                return error("concurrency limit reached", 429, "rate_limit_error")
-            if mm_dirty:
-                try:
-                    await clear_multimodal()
-                except httpx.HTTPError:
-                    return error("multimodal cache reset unavailable", 503, "server_error")
-            scope = cleanup_scope()
-            if caching and scope:
-                if active:
-                    return error("cache expiry is draining active requests", 429, "rate_limit_error")
-                try:
-                    await reset(scope)
-                except httpx.HTTPError:
-                    return error("cache reset unavailable", 503, "server_error")
-            if caching:
-                body["cache_salt"] = hmac.new(salt_secret, session.encode(), hashlib.sha256).hexdigest()
-            # Never trust client-supplied multimodal cache UUIDs. Namespaces
-            # include the session epoch, or are random for each ZDR request.
-            for message in body.get("messages", []):
-                if isinstance(message.get("content"), list):
-                    for part in message["content"]:
-                        if part["type"] == "image_url":
-                            mm_used = True
-                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching else secrets.token_hex(32)
-            active += cost
+        if config.adaptive_admission:
+            try:
+                tokens = min(budget.context_limit, budget.count + output) * cost
+                ticket = await acquire(request, cost, tokens, budget, deadline)
+            except AdmissionError as exc:
+                return error(exc.reason, 429, 'rate_limit_error', retry_after=exc.retry_after, code=exc.reason)
+            except ClientDisconnect:
+                return error('client disconnected while queued', 499, 'request_cancelled')
+            except httpx.HTTPError:
+                return error('cache maintenance unavailable', 503, 'server_error')
+        else:
+            async with lock:
+                if active + cost > config.max_num_seqs:
+                    return error("concurrency limit reached", 429, "rate_limit_error")
+                if mm_dirty:
+                    try:
+                        await clear_multimodal()
+                    except httpx.HTTPError:
+                        return error("multimodal cache reset unavailable", 503, "server_error")
+                scope = cleanup_scope()
+                if caching and scope:
+                    if active:
+                        return error("cache expiry is draining active requests", 429, "rate_limit_error")
+                    try:
+                        await reset(scope)
+                    except httpx.HTTPError:
+                        return error("cache reset unavailable", 503, "server_error")
+                active += cost
+        # No await between reservation and installing its finalizer.
         upstream = None
         handed_off = False
         finalized = False
+        outcome = 'failed'
         async def finalize():
             nonlocal finalized
             if finalized:
@@ -362,8 +593,55 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 if upstream is not None:
                     await upstream.aclose()
             finally:
-                await release(cost)
+                await release(cost, ticket, outcome)
+
+        async def backend_io(awaitable):
+            """Watch disconnect only after the request body has been consumed."""
+            stopped = asyncio.Event()
+            operation = asyncio.ensure_future(awaitable)
+            async def disconnected():
+                while not stopped.is_set():
+                    if await request.is_disconnected():
+                        return
+                    if stopped.is_set():
+                        return
+                    await asyncio.sleep(.05)
+            watcher = asyncio.create_task(disconnected())
+            try:
+                try:
+                    done, _ = await asyncio.wait({operation, watcher}, return_when=asyncio.FIRST_COMPLETED)
+                    if operation not in done:
+                        raise ClientDisconnect()
+                    result = await operation
+                finally:
+                    stopped.set()
+                    watcher.cancel()
+                    if not operation.done():
+                        operation.cancel()
+                    await asyncio.gather(watcher, operation, return_exceptions=True)
+            except BaseException:
+                # A completed send may own a response before the caller gets
+                # its return value; cancellation during watcher cleanup must
+                # close that untransferred response as well.
+                if operation.done() and not operation.cancelled():
+                    try:
+                        candidate = operation.result()
+                    except (Exception, asyncio.CancelledError):
+                        candidate = None
+                    if isinstance(candidate, httpx.Response):
+                        await asyncio.shield(candidate.aclose())
+                raise
+            return result
+
         try:
+            if caching:
+                body["cache_salt"] = hmac.new(salt_secret, session.encode(), hashlib.sha256).hexdigest()
+            for message in body.get("messages", []):
+                if isinstance(message.get("content"), list):
+                    for part in message["content"]:
+                        if part["type"] == "image_url":
+                            mm_used = True
+                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching else secrets.token_hex(32)
             if config.retention == "logs_and_kv":
                 path = Path(config.state_dir) / "requests.jsonl"
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -374,26 +652,78 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 os.fchmod(fd, 0o600)
                 with os.fdopen(fd, "a") as f:
                     f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
-            upstream = await client.send(client.build_request("POST", request.url.path, json=body), stream=True)
+            started_io = time.monotonic()
+            upstream = await backend_io(client.send(client.build_request("POST", request.url.path, json=body), stream=True))
             if upstream.status_code >= 400:
                 code = upstream.status_code if upstream.status_code in {400, 403, 404, 413, 429, 503, 504} else 502
+                if code == 429:
+                    async with lock:
+                        admission.observe({'num_requests_waiting': config.max_num_seqs + 1}, clock())
+                    return error('backend temporarily overloaded', 429, 'rate_limit_error',
+                                 retry_after=admission.retry_after(), code='backend_overloaded')
                 return error("backend rejected request", code, "server_error" if code >= 500 else "invalid_request_error")
             response_headers = {"Cache-Control": "no-store"}
             if normalized:
                 response_headers["X-Budian-Compatibility"] = "normalized"
+            if budget is not None:
+                response_headers['X-Oryn-Token-Budget'] = 'exact' if budget.exact else 'estimated'
             if upstream.headers.get("x-budian-safety") in {"allow", "incomplete-allow"}:
                 response_headers["X-Budian-Safety"] = upstream.headers["x-budian-safety"]
             if body.get("stream"):
                 async def chunks():
+                    nonlocal outcome
+                    timing = StreamTiming(cost)
+                    gate = SSEGate()
                     try:
-                        async for chunk in upstream.aiter_bytes():
-                            yield chunk
+                        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                            async for chunk in upstream.aiter_bytes():
+                                if timing.feed(chunk):
+                                    async with lock:
+                                        admission.first_token(time.monotonic() - started_io, clock())
+                                relayed = gate.feed(chunk)
+                                if relayed:
+                                    yield relayed
+                                if gate.saw_done:
+                                    break
+                        if timing.error:
+                            outcome = 'failed'
+                        elif timing.terminal:
+                            outcome = 'completed'
+                        elif timing.disabled:
+                            # Large valid SDK packets still pass through unchanged.
+                            outcome = 'stream_terminal_unobserved'
+                        else:
+                            outcome = 'failed'
+                            yield b'data: {"error":{"message":"upstream stream ended without a terminal result","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                            return
+                        yield b'data: [DONE]\n\n'
+                    except (TimeoutError, httpx.TimeoutException):
+                        outcome = 'failed'
+                        yield b'data: {"error":{"message":"request deadline exceeded","type":"server_error","code":"504"}}\n\ndata: [DONE]\n\n'
                     except httpx.HTTPError:
+                        outcome = 'failed'
                         yield b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                    except Exception:
+                        outcome = 'failed'
+                        yield b'data: {"error":{"message":"upstream stream failed","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                 handed_off = True
+                outcome = 'cancelled'
                 return ManagedStreamingResponse(chunks(), cleanup=finalize, media_type="text/event-stream", headers=response_headers)
-            content = await upstream.aread()
+            content = await backend_io(upstream.aread())
+            try:
+                result = json.loads(content)
+                if not isinstance(result, dict) or result.get('error'):
+                    return error('invalid upstream response', 502, 'server_error')
+            except (ValueError, RecursionError):
+                return error('invalid upstream response', 502, 'server_error')
+            outcome = 'completed'
             return Response(content, media_type="application/json", headers=response_headers)
+        except ClientDisconnect:
+            outcome = 'cancelled'
+            return error('client disconnected', 499, 'request_cancelled')
+        except asyncio.CancelledError:
+            outcome = 'cancelled'
+            raise
         except httpx.TimeoutException:
             return error("backend timed out", 504, "server_error")
         except (httpx.HTTPError, ValueError, OSError):
@@ -404,6 +734,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
 
     @app.post("/v1/responses")
     async def responses(request: Request):
+        deadline = time.monotonic() + config.request_timeout_seconds
+        try:
+            async with asyncio.timeout(config.request_timeout_seconds):
+                return await respond(request, deadline)
+        except TimeoutError:
+            return error('request deadline exceeded', 504, 'server_error', code='request_deadline_exceeded')
+
+    async def respond(request, deadline):
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         data = bytearray()
@@ -417,7 +755,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             body = to_chat(raw, config.api_compatibility)
             if body.get("n", 1) != 1:
                 raise ValueError("Responses supports one output sequence")
-            serialized = json.dumps(body).encode()
+            serialized = json.dumps(body, ensure_ascii=False).encode()
         except (ValueError, TypeError, KeyError, RecursionError, ClientDisconnect):
             return error("invalid stateless Responses input; supply full input without previous_response_id/background", 400)
         consumed = False
@@ -428,7 +766,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 return {"type": "http.request", "body": serialized, "more_body": False}
             return await request.receive()
         scope = {**request.scope, "path": "/v1/chat/completions", "raw_path": b"/v1/chat/completions"}
-        result = await completion(Request(scope, receive))
+        result = await complete(Request(scope, receive), deadline)
         if result.status_code >= 400:
             return result
         headers = {k: v for k, v in result.headers.items() if k.lower() not in {"content-type", "content-length"}}

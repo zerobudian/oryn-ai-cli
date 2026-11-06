@@ -1,4 +1,4 @@
-# 全部配置参考（0.5.0）
+# 全部配置参考（0.6.0）
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
@@ -47,6 +47,21 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `reasoning_parser` | `"auto"` | auto 识别 think 标记；null 关闭，或显式 parser 名。 |
 | `max_model_len` | `32768` | 总上下文上限 1..131072，必须由模型和容量支持。 |
 | `max_num_seqs` | `4` | 序列并发容量 1..64；请求 n 按序列计费。 |
+| `adaptive_admission` | `true` | 统一自适应准入；false 恢复旧静态立即拒绝路径，不热改引擎。 |
+| `admission_queue_size` | `32` | 最多等待请求数，整数 0..1024；0 不排队。 |
+| `admission_queue_timeout_seconds` | `30` | 等待预算 (0,3600] 秒，同时受请求总期限约束。 |
+| `admission_token_budget` | `null` | null 使用 max_model_len × max_num_seqs；显式 1..8388608，仅逻辑预约，非显存容量。 |
+| `admission_token_counting` | `"auto"` | auto 短文本估计、长文本/工具尝试真实 tokenize；exact 对适用文本总尝试，estimate 避免往返。图片/Apple 最终由原后端处理。 |
+| `admission_cooldown_seconds` | `5` | (0,300] 秒；限制调整频率，收缩快、恢复需连续低压窗口。 |
+| `admission_metrics_stale_seconds` | `15` | (0,600] 秒；过期保留已收缩限额，不凭缺失指标恢复容量。 |
+| `admission_kv_high_watermark` | `0.9` | 原生 KV pool 高水位，必须 low < high <=1。 |
+| `admission_kv_low_watermark` | `0.65` | 原生 KV pool 低水位，必须 0<=low<high。 |
+| `admission_target_ttft_seconds` | `5` | (0,3600] 秒；已观测到真实生成内容后的后端首 token EWMA 参考，不是性能保证。 |
+| `admission_long_prompt_tokens` | `8192` | 长请求估计/实际输入分界，1..131072；图片采用保守预算。 |
+| `admission_long_concurrency` | `1` | 同时接纳的长请求数，1..64，仍受总并发限制。 |
+| `admission_aging_seconds` | `10` | (0,3600] 秒；达到后为最早请求保留下一次容量，防止长期饥饿。 |
+| `admission_tokenize_timeout_seconds` | `2` | (0,30] 秒；文本精确计数失败回退明确标记的估计，不重复视觉处理。 |
+| `mtp_cpu_cost_optimization` | `true` | 全 SM120 + 单步 adaptive MTP + 专项策略及精确源哈希时，绑定 CPU 单步累乘/总量复用优化；未知版本回退。不会开启实验 D2H。 |
 | `tensor_parallel_size` | `1` | TP GPU 数量，正整数。 |
 | `gpu_memory_utilization` | `0.85` | 用户启动显存比例 (0,1)；CPU KV 模式还受额外余量限制。 |
 | `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
@@ -119,3 +134,11 @@ oryn host-kv-plan
 `/health` 是 readiness：后端不可达、资源保护未通过或缓存清理待完成时返回 503。并发/排空导致的新请求超限返回 429；清理失败返回 503 并等待重试，失败不会延长缓存期限或提前换盐。
 
 完整步骤见 [安装与运行](getting-started.md)，各功能验收边界见 [文档索引](README.md)。
+
+## 自适应与恢复补充
+
+配置总字段以 Config/Repository 为准，所有新增项见上表。`max_model_len` 包含输入和输出，最大 131072；实际模型限制仍优先。`request_timeout_seconds` 为 1..86400，`max_output_tokens` 为 1..131072，`max_body_bytes` 为 1024..1073741824，`tensor_parallel_size` 为 1..1024；容量与硬件实际支持仍需预检。超大 JSON 整数在保存前拒绝，避免转换成 deadline 时溢出。
+
+CLI 可覆盖 `--adaptive-admission` / `--no-adaptive-admission`、`--admission-queue-size`、`--admission-queue-timeout-seconds`、`--admission-token-budget`、`--admission-long-prompt-tokens`、`--admission-long-concurrency` 和 `--mtp-cpu-cost-optimization` / `--no-mtp-cpu-cost-optimization`；其他字段可用 config set。手动配置优先，运行中的引擎不热改参数，需重启采用新配置。
+
+`oryn admission-plan` 展示策略；鉴权 GET /v1/oryn/status 和 /metrics 查看在内存中的数值状态。`oryn restore-ready-config --output recovered.json` 从最近就绪记录输出新文件，不覆盖、不重启，也不声称该配置质量或性能已验收。完整语义见 [自适应服务](adaptive-serving.md)。

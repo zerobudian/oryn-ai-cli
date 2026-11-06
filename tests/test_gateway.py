@@ -17,7 +17,8 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {"BUDIAN_API_KEY": "test-key"})
         self.env.start()
-        self.config = Config(state_dir=self.temp.name)
+        # Preserve the old static path as an explicit compatibility baseline.
+        self.config = Config(state_dir=self.temp.name, adaptive_admission=False)
         self.seen = []
         async def handler(request):
             self.seen.append(request)
@@ -265,7 +266,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await finish.wait()
             return httpx.Response(200, json={})
-        app = create_app(Config(vision_enabled=True, max_num_seqs=2), 'private', httpx.MockTransport(handler))
+        app = create_app(Config(vision_enabled=True, max_num_seqs=2, adaptive_admission=False), 'private', httpx.MockTransport(handler))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
                                      headers={'Authorization': 'Bearer test-key'}) as client:
             image = {'messages': [{'role': 'user', 'content': [{'type': 'image_url',

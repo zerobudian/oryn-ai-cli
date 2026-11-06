@@ -1,6 +1,6 @@
 # 可选 vLLM 上游执行补丁
 
-固定原始来源：vllm-project/vllm `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`，Apache-2.0。原始完整归档和其中的所有架构/第三方源码保持不变。这里只提供单文件、可逆的实验补丁；没有发布到 vLLM 官方仓库。
+固定原始来源：vllm-project/vllm `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`，Apache-2.0。原始完整归档和其中的所有架构/第三方源码保持不变。提供单文件可逆补丁与有哈希门禁的 CPU 方法适配，没有发布到 vLLM 官方仓库。
 
 ## 0001：SM120 MTP 置信度非阻塞 D2H
 
@@ -33,3 +33,22 @@ python tools/apply_upstream_patches.py --source /path/to/unpacked-vllm --revert
 不传架构列表继续保留上游构建目标；示例 12.0 只表示当前单卡构建选择，不删除其他架构源码。工具先验证原始/补丁后文件哈希，拒绝未知修改；应用与撤销幂等，原子替换单个文件。正在运行的 Python 已加载代码不会随源文件撤销而热更新，必须停止并重启。
 
 可读 diff：[0001](0001-sm120-mtp-nonblocking-confidence-copy.patch)。机器可读前后哈希和上下文：budian/patches/mtp-sm120.json。CPU 状态机回归检查未完成 event 无等待、GPU 置信度更新、请求 reset 不丢失、槽位不提前切换，以及关闭开关与原函数行为一致；这不证明实际 CUDA stream/event 顺序、硬件收益或真实模型表现。
+
+## 0002：单步 MTP 的 CPU 工作量优化
+
+固定上游 `AdaptiveVerificationManager.get_num_tokens` 每步对置信度做 FP64 累乘。只有一步时，累乘就是该步的 FP64 值，可以省去这次 NumPy 操作；末尾的非草稿 token 总量也已经算过，不必再次遍历字典求和。多步保留原累乘，所有 dtype、置信度排序、费用表、预算选择与返回值不改。实际固定源码与适配方法的 120 组 CPU 数值/批次预算对照、单步逐值检查及 CPU 测量保存在 `docs/audit-0.6.0/`。
+
+Oryn 默认仅在全 SM120、开启 adaptive MTP、draft 上限为 1、专项策略与 `mtp_cpu_cost_optimization=true` 时尝试绑定 CPU 方法。先核对整个上游文件 SHA256，再确认原方法未被其他适配改写；未知文件、缺少接口、其他 GPU 或多步配置回退原方法。可用 `--no-mtp-cpu-cost-optimization` 关闭并重启。适配不写安装目录、不改 CUDA kernel，选择/回退原因保存在注册配置类的 `oryn_av_cpu_policy` 属性中。
+
+初次“省去显式 cast”候选没有一致的 CPU 收益，因此没有保留该候选。最终 CPU 小测仍有负载/批次差异；不声称所有配置都最快，更不能外推 Decode、MTP 或 GPU 吞吐加速。CPU 分支与实验 D2H 分支是独立开关，D2H 仍默认 false。
+
+如需审阅或在独立 SM120 源码树构建，可实际应用同一改动：
+
+```bash
+python tools/apply_upstream_patches.py --patch av-cpu-costs --source /path/to/separate-vllm
+python tools/apply_upstream_patches.py --patch av-cpu-costs --source /path/to/separate-vllm --apply
+# 停止服务；撤销后重新构建/安装或改回原版 wheel
+python tools/apply_upstream_patches.py --patch av-cpu-costs --source /path/to/separate-vllm --revert
+```
+
+可读 diff：[CPU 成本选择](av-cpu-costs.patch)；机器清单 `budian/patches/av-cpu-costs.json`。两个文件补丁碰到同一源文件，工具不会把未知组合强行叠加；用不同 checkout，或在显式采用 0001 的精确源文件上使用已兼容该哈希的 CPU 运行时适配。手工应用 0002 后，关闭运行时开关不能撤销磁盘源码，必须显式 revert 并重启/重装。源码补丁为单目标构建提供，不自动改写其他显卡的安装。
