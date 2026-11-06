@@ -1,0 +1,27 @@
+"""Check by default; explicitly apply/revert the pinned experimental MTP patch."""
+from pathlib import Path
+import argparse
+import json
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from budian.upstream_patches import apply
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', required=True)
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument('--apply', action='store_true')
+    actions.add_argument('--revert', action='store_true')
+    parser.add_argument('--output')
+    args = parser.parse_args()
+    report = apply(args.source, 'apply' if args.apply else 'revert' if args.revert else 'check')
+    content = json.dumps(report, indent=2)+'\n'
+    if args.output:
+        Path(args.output).write_text(content)
+    print(content, end='')
+
+
+if __name__ == '__main__':
+    main()

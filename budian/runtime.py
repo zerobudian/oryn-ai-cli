@@ -2,6 +2,7 @@ import fcntl
 import importlib.metadata
 import json
 import os
+import platform
 from pathlib import Path
 import signal
 import subprocess
@@ -17,6 +18,8 @@ from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
 from .cuda_compat import plan as cuda_plan
+from .backends import selected
+from .upstream_patches import policy as patch_policy
 
 _children = {}
 
@@ -36,7 +39,10 @@ def write_metadata(path, value):
             temporary.unlink(missing_ok=True)
 
 
-def command(config, report, execution=None, host=None):
+def command(config, report, execution=None, host=None, config_path=None):
+    if selected(config) == 'mlx':
+        return [sys.executable, '-m', 'budian.mlx_backend', '--config',
+                str(Path(config_path).resolve()) if config_path else '<saved-config-path>']
     execution = execution or resolve(config, detect())
     host = host_kv_plan(config) if host is None else host
     utilization = gpu_utilization(config, execution.get('selected_gpus', []))
@@ -87,6 +93,11 @@ def command(config, report, execution=None, host=None):
 
 
 def preflight(config):
+    if selected(config) == 'mlx':
+        from .apple import preflight as apple_preflight
+        report = apple_preflight(config)
+        report['command'] = command(config, {})
+        return report
     report = inspect_model(config.repository.path, full_hash=True)
     hardware = detect()
     execution = resolve(config, hardware)
@@ -94,6 +105,8 @@ def preflight(config):
     problems = list(execution["problems"])
     cuda = cuda_plan(config, hardware)
     problems.extend(cuda['problems'])
+    patched = patch_policy(config, hardware)
+    problems.extend(patched['problems'])
     mtp = speculation_plan(config)
     if mtp["mode"] == "adaptive" and not installed_support():
         problems.append("installed vLLM lacks inspected native MTP adaptive verification support; upgrade vLLM or disable mtp_adaptive_verification")
@@ -144,6 +157,8 @@ def preflight(config):
         expected['cuda_version_policy'] = cuda
     expected["protocol"] = resolve_protocol(config)
     expected["mtp_plan"] = mtp
+    if config.mtp_nonblocking_confidence_copy:
+        expected['upstream_patch_policy'] = patched
     expected['host_kv_plan'] = host_kv_plan(config)
     try:
         expected["local_safety"] = local_manifest(config)
@@ -163,6 +178,8 @@ def preflight(config):
         checks += ["mtp_weights_loaded", "mtp_quality", "mtp_decode_benchmark"]
         if mtp["mode"] == "adaptive":
             checks += ["mtp_adaptive_kernel_execution", "mtp_adaptive_quality", "mtp_adaptive_benchmark"]
+        if config.mtp_nonblocking_confidence_copy:
+            checks += ['mtp_nonblocking_d2h_stability', 'mtp_nonblocking_d2h_benchmark']
     if config.kv_cache_dtype != "auto":
         checks += ["kv_scale_quality"]
     if config.retention != "zdr":
@@ -234,6 +251,17 @@ def start(config, config_path):
 def process_ticks(pid):
     if type(pid) is not int or pid <= 0:
         return None
+    if platform.system() == 'Darwin':
+        try:
+            import psutil
+            process = psutil.Process(pid)
+            if process.status() == psutil.STATUS_ZOMBIE:
+                return None
+            return str(int(process.create_time() * 1_000_000))
+        except ImportError:
+            return None
+        except (psutil.Error, OSError):
+            return None
     try:
         parts = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
         return None if parts[0] == "Z" else parts[19]
@@ -277,7 +305,7 @@ def claim_service(config):
             raise ValueError("service already running")
         ticks = process_ticks(pid)
         if ticks is None:
-            raise ValueError("cannot identify Linux supervisor process")
+            raise ValueError("cannot establish supervisor process identity on this platform")
         write_metadata(state / "service.json", {"pid": pid, "start_ticks": ticks})
         write_metadata(state / "health.json", {"phase": "starting"})
 

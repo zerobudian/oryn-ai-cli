@@ -17,3 +17,9 @@ in the full delivery backup; they are not relicensed as Budian-owned code.
 
 This project is not an official release of NVIDIA, vLLM, Qwen, OpenJev, or
 Mapika. Their names are used to identify compatibility and attribution.
+
+The Apple adapter uses optional MLX/MLX-LM dependencies under MIT terms.
+Their licenses remain with those packages; MLX-LM's license is also preserved
+at budian/licenses/MLX-LM-MIT.txt. No Apple endorsement is implied.
+The optional vLLM source patch and its modifications are described in
+upstream/patches/README.md; the original archived snapshot is unchanged.

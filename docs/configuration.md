@@ -1,4 +1,4 @@
-# 全部配置参考（0.3.12）
+# 全部配置参考（0.4.0）
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
@@ -23,6 +23,16 @@
 | `repository.connectivity_timeout_seconds` | `3.0` | 两站探测的 HTTP 操作超时，范围 (0,30] 秒，非严格总墙钟预算。 |
 
 ## 服务与推理字段
+
+Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=auto、enable_auto_tool_choice=false；其余默认值继续以 Config 的跨平台基础值为准。既有配置不自动覆盖，约束见 [Apple 说明](apple-silicon.md)。
+
+| 新增字段 | 默认值 | 含义与约束 |
+|---|---|---|
+| `inference_backend` | `"auto"` | auto 在 Darwin arm64 选择 mlx，其他环境保留 vllm；可显式选择 vllm/mlx，无跨后端静默回退。 |
+| `mlx_memory_limit_gib` | `null` | MLX 分配指导值；自动取推荐工作集、物理/可用统一内存扣除 reserve 的最小值。手动值必须有限且不超该预算。 |
+| `mlx_cache_limit_mib` | `256` | MLX 空闲分配器缓存，整数 0..65536；不是 prompt KV 容量。 |
+| `mlx_prefill_step_size` | `512` | MLX prefill 分块，整数 1..8192；候选值，非实测最优。 |
+| `mtp_nonblocking_confidence_copy` | `false` | 实验上游补丁开关；须开启 adaptive MTP、全 SM120、已安装精确匹配补丁的 vLLM；无 GPU 验收，默认不启用。 |
 
 | 字段 | 默认值 | 含义与约束 |
 |---|---|---|

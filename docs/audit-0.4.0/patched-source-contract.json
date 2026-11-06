@@ -1,0 +1,92 @@
+[
+  {
+    "symbol": "ModelOptMxFp8Config",
+    "expected": [
+      "is_checkpoint_mxfp8_serialized",
+      "kv_cache_quant_algo",
+      "exclude_modules"
+    ],
+    "actual": [
+      "is_checkpoint_mxfp8_serialized",
+      "kv_cache_quant_algo",
+      "exclude_modules"
+    ],
+    "matched": true
+  },
+  {
+    "symbol": "ModelOptMxFp8FusedMoE",
+    "expected": [
+      "quant_config",
+      "moe_config"
+    ],
+    "actual": [
+      "quant_config",
+      "moe_config"
+    ],
+    "matched": true
+  },
+  {
+    "symbol": "build_linear_method",
+    "expected": [
+      "config",
+      "algo",
+      "prefix"
+    ],
+    "actual": [
+      "config",
+      "algo",
+      "prefix"
+    ],
+    "matched": true
+  },
+  {
+    "symbol": "ModelOptLinearMethod",
+    "expected": [
+      "spec",
+      "ctx",
+      "format_scheme"
+    ],
+    "actual": [
+      "spec",
+      "ctx",
+      "format_scheme"
+    ],
+    "matched": true
+  },
+  {
+    "symbol": "Mxfp4MoEMethod",
+    "expected": [
+      "moe",
+      "activation_key"
+    ],
+    "actual": [
+      "moe",
+      "activation_key"
+    ],
+    "matched": true
+  },
+  {
+    "symbol": "prefix reset response success boolean",
+    "matched": true
+  },
+  {
+    "symbol": "MXFP4 selection attributes before weight allocation",
+    "matched": true
+  },
+  {
+    "symbol": "cudagraph capture size CLI",
+    "matched": true
+  },
+  {
+    "symbol": "linear loader-v2 registration",
+    "matched": true
+  },
+  {
+    "symbol": "generic MTP adaptive verification flag and online estimator",
+    "matched": true
+  },
+  {
+    "symbol": "cache handlers require development mode upstream; private cache bridge is necessary",
+    "matched": true
+  }
+]

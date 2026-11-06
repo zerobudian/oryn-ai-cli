@@ -19,6 +19,8 @@ from budian.rtx_policy import runtime_environment
 from budian.speculation import plan as speculation_plan
 from budian.host_kv import plan as host_kv_plan, gpu_utilization
 from budian.cuda_compat import plan as cuda_plan
+from budian.upstream_patches import policy as patch_policy
+from budian.backends import selected
 
 
 def audit_model(model):
@@ -120,14 +122,22 @@ def main():
             "native_loading": native,
             "reason": "NVFP4 is compatibility-only; acceptance remains FP8/FP4 weights with BF16/FP8 KV"}, indent=2))
         raise SystemExit(2)
+    if selected(config) != 'vllm':
+        target = Path(a.output)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({'status': 'blocked', 'real_forward': False,
+                                     'reason': 'CUDA harness requires the vLLM backend; MLX has independent validation'}, indent=2))
+        raise SystemExit(2)
     hardware = detect()
     plan = resolve(config, hardware)
     cuda = cuda_plan(config, hardware)
+    patched = patch_policy(config, hardware)
     report = {"hardware": hardware, "execution": plan, "cuda_version_policy": cuda,
               "mtp_plan": speculation_plan(config), "status": "blocked", "real_forward": False}
     target = Path(a.output)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not hardware["gpus"] or not hardware["packages"].get("vllm") or not (hardware.get("cuda_runtime") or {}).get("available") or plan["problems"] or cuda['problems']:
+    report['upstream_patch_policy'] = patched
+    if not hardware["gpus"] or not hardware["packages"].get("vllm") or not (hardware.get("cuda_runtime") or {}).get("available") or plan["problems"] or cuda['problems'] or patched['problems']:
         report["reason"] = "matching NVIDIA GPU, CUDA PyTorch, vLLM and compatible profile required"
         target.write_text(json.dumps(report, indent=2))
         raise SystemExit(2)
@@ -135,6 +145,7 @@ def main():
     os.environ.update(VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1", VLLM_LOGGING_LEVEL="ERROR")
     os.environ.update(runtime_environment(config, plan))
     os.environ.update(speculation_plan(config)["environment"])
+    os.environ['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
     try:
         inventory = inspect_model(config.repository.path, full_hash=True)
         if inventory["adapter_config"] is not None or inventory["unmerged_adapter_tensors"]:

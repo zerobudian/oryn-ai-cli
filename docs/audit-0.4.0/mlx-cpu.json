@@ -1,0 +1,21 @@
+{
+  "status": "passed",
+  "checks": [
+    "real local tiny-weight load, tokenizer, generation and usage",
+    "stream/nonstream greedy content and token counts agree",
+    "actual tokenizer context overflow is rejected",
+    "engine remains usable after rejected context",
+    "job cleanup and no request-log file"
+  ],
+  "packages": {
+    "mlx": "0.32.4",
+    "mlx-lm": "0.32.2",
+    "transformers": "5.22.1",
+    "psutil": "7.2.2"
+  },
+  "real_forward": true,
+  "device": "CPU",
+  "metal_execution": false,
+  "private_model_execution": false,
+  "scope": "random tiny Llama checkpoint and synthetic tokenizer, direct real MLX CPU generation; no model quality, Apple Metal, CUDA, NVFP4, MTP, vision, throughput or 128K validation"
+}

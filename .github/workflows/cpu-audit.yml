@@ -61,3 +61,21 @@ jobs:
           path: |
             audit-results/
             dist/
+  mlx-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated CPU-only MLX API environment
+        run: |
+          python -m pip install . 'mlx[cpu]==0.32.4' 'mlx-lm==0.32.2' 'transformers>=5.7,<6' 'psutil>=7.2,<8'
+      - name: Validate real MLX CPU loading and generation with random tiny weights
+        run: python tools/validate_mlx_cpu.py --output audit-results/mlx-cpu.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mlx-cpu-contract
+          path: audit-results/

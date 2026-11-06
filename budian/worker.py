@@ -22,6 +22,8 @@ from .speculation import plan as speculation_plan
 from .host_kv import plan as host_kv_plan
 from .model import native_loading
 from .cuda_compat import plan as cuda_plan
+from .backends import selected
+from .upstream_patches import policy as patch_policy
 
 
 async def run(path):
@@ -51,12 +53,26 @@ async def _run(config, path):
     env = dict(os.environ, VLLM_API_KEY=backend_key, VLLM_LOGGING_LEVEL="ERROR", DO_NOT_TRACK="1",
                VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1", VLLM_SERVER_DEV_MODE="0")
     # Respect an inherited explicit opt-out; never modify the parent environment.
-    hardware = detect()
-    execution = resolve(config, hardware)
-    cuda = cuda_plan(config, hardware)
-    if cuda['problems']:
-        raise ValueError('; '.join(cuda['problems']))
-    env.update(runtime_environment(config, execution))
+    engine = selected(config)
+    if engine == 'mlx':
+        from .apple import preflight as apple_preflight
+        from .model import inspect_model
+        apple = apple_preflight(config, report=inspect_model(config.repository.path))
+        if apple['problems']:
+            raise ValueError('; '.join(apple['problems']))
+        execution = apple['execution']
+        env.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
+    else:
+        hardware = detect()
+        execution = resolve(config, hardware)
+        cuda = cuda_plan(config, hardware)
+        if cuda['problems']:
+            raise ValueError('; '.join(cuda['problems']))
+        patch = patch_policy(config, hardware)
+        if patch['problems']:
+            raise ValueError('; '.join(patch['problems']))
+        env.update(runtime_environment(config, execution))
+    env['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
     mtp = speculation_plan(config)
     host = host_kv_plan(config)
     native = native_loading(config.repository.path)
@@ -66,12 +82,13 @@ async def _run(config, path):
     backend = None
     state = Path(config.state_dir) / "health.json"
     def health(phase):
-        metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host}
+        metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine}
         if native:
             metadata["native_loading"] = native
         write_metadata(state, metadata)
     server = None
     stopping = False
+    backend_unhealthy = False
     loop = asyncio.get_running_loop()
     def signal_backend(sig):
         if backend is None:
@@ -90,7 +107,7 @@ async def _run(config, path):
     loop.add_signal_handler(signal.SIGINT, terminate)
     loop.add_signal_handler(signal.SIGHUP, terminate)
     try:
-        backend = subprocess.Popen(command(config, {}, execution, host=host), env=env, stdin=subprocess.DEVNULL,
+        backend = subprocess.Popen(command(config, {}, execution, host=host, config_path=path), env=env, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         health("loading")
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
@@ -116,17 +133,33 @@ async def _run(config, path):
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, access_log=False,
                                              log_level="critical", timeout_graceful_shutdown=config.shutdown_timeout_seconds))
         async def watch():
-            while backend.poll() is None:
-                if server.started:
-                    health("ready")
-                await asyncio.sleep(1)
-            health("backend_failed")
-            server.should_exit = True
+            nonlocal backend_unhealthy
+            monitor = httpx.AsyncClient(trust_env=False, headers={'Authorization': f'Bearer {backend_key}'}) if engine == 'mlx' else None
+            failures = 0
+            try:
+                while backend.poll() is None:
+                    if monitor is not None:
+                        try:
+                            response = await monitor.get(f'http://127.0.0.1:{config.backend_port}/health', timeout=2)
+                            failures = 0 if response.status_code == 200 else 3
+                        except httpx.HTTPError:
+                            failures += 1
+                        if failures >= 3:
+                            backend_unhealthy = True
+                            break
+                    if server.started:
+                        health("ready")
+                    await asyncio.sleep(1)
+                health("backend_failed")
+                server.should_exit = True
+            finally:
+                if monitor is not None:
+                    await monitor.aclose()
         watcher = asyncio.create_task(watch())
         health("binding")
         try:
             await server.serve()
-            if backend.poll() is not None and not stopping:
+            if (backend_unhealthy or backend.poll() is not None) and not stopping:
                 raise ValueError("inference backend exited while serving")
         finally:
             watcher.cancel()
