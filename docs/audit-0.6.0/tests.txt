@@ -1,0 +1,292 @@
+test_backend_failure_is_not_overload_and_retry_hint_adapts (test_adaptive_gateway.AdaptiveGatewayTests.test_backend_failure_is_not_overload_and_retry_hint_adapts) ... ok
+test_backend_limit_is_authoritative_and_images_skip_tokenize (test_adaptive_gateway.AdaptiveGatewayTests.test_backend_limit_is_authoritative_and_images_skip_tokenize) ... ok
+test_cancel_during_preprocessor_finally_cannot_leak_capacity (test_adaptive_gateway.AdaptiveGatewayTests.test_cancel_during_preprocessor_finally_cannot_leak_capacity) ... ok
+test_chat_and_responses_body_reading_share_total_deadline (test_adaptive_gateway.AdaptiveGatewayTests.test_chat_and_responses_body_reading_share_total_deadline) ... ok
+test_completed_backend_response_is_closed_if_cancelled_during_handoff (test_adaptive_gateway.AdaptiveGatewayTests.test_completed_backend_response_is_closed_if_cancelled_during_handoff) ... ok
+test_exact_context_limit_includes_output_and_defaults_only_can_shrink (test_adaptive_gateway.AdaptiveGatewayTests.test_exact_context_limit_includes_output_and_defaults_only_can_shrink) ... ok
+test_high_native_kv_usage_shrinks_admission_without_wiping_hot_prefixes (test_adaptive_gateway.AdaptiveGatewayTests.test_high_native_kv_usage_shrinks_admission_without_wiping_hot_prefixes) ... ok
+test_hung_backend_has_total_deadline_and_releases_logical_reservation (test_adaptive_gateway.AdaptiveGatewayTests.test_hung_backend_has_total_deadline_and_releases_logical_reservation) ... ok
+test_incomplete_stream_emits_explicit_error_and_releases_budget (test_adaptive_gateway.AdaptiveGatewayTests.test_incomplete_stream_emits_explicit_error_and_releases_budget) ... ok
+test_ingress_rejects_before_reading_another_body_and_recovers_after_cancel (test_adaptive_gateway.AdaptiveGatewayTests.test_ingress_rejects_before_reading_another_body_and_recovers_after_cancel) ... ok
+test_preprocessor_capacity_and_cancellation_are_bounded (test_adaptive_gateway.AdaptiveGatewayTests.test_preprocessor_capacity_and_cancellation_are_bounded) ... ok
+test_queue_full_timeout_and_cancel_all_release_waiters (test_adaptive_gateway.AdaptiveGatewayTests.test_queue_full_timeout_and_cancel_all_release_waiters) ... ok
+test_repeated_cancellation_does_not_abandon_queued_ticket_cleanup (test_adaptive_gateway.AdaptiveGatewayTests.test_repeated_cancellation_does_not_abandon_queued_ticket_cleanup) ... ok
+test_short_text_auto_counting_skips_extra_tokenizer_round_trip (test_adaptive_gateway.AdaptiveGatewayTests.test_short_text_auto_counting_skips_extra_tokenizer_round_trip) ... ok
+test_slow_response_writer_has_bounded_ingress_lifetime (test_adaptive_gateway.AdaptiveGatewayTests.test_slow_response_writer_has_bounded_ingress_lifetime) ... ok
+test_status_metrics_require_auth_and_omit_payloads (test_adaptive_gateway.AdaptiveGatewayTests.test_status_metrics_require_auth_and_omit_payloads) ... ok
+test_stream_protocol_error_is_not_counted_as_success (test_adaptive_gateway.AdaptiveGatewayTests.test_stream_protocol_error_is_not_counted_as_success) ... ok
+test_stream_send_failure_explicitly_closes_generator_before_cleanup (test_adaptive_gateway.AdaptiveGatewayTests.test_stream_send_failure_explicitly_closes_generator_before_cleanup) ... ok
+test_valid_queued_request_completes_after_reservation_release (test_adaptive_gateway.AdaptiveGatewayTests.test_valid_queued_request_completes_after_reservation_release) ... ok
+test_bounded_queue_retry_hint_and_over_budget (test_admission.AdmissionTests.test_bounded_queue_retry_hint_and_over_budget) ... ok
+test_cached_choice_invalidates_on_fresh_and_expired_pressure_signals (test_admission.AdmissionTests.test_cached_choice_invalidates_on_fresh_and_expired_pressure_signals) ... ok
+test_config_rejects_nonfinite_and_wrong_types (test_admission.AdmissionTests.test_config_rejects_nonfinite_and_wrong_types) ... ok
+test_disabled_controller_retains_static_limits (test_admission.AdmissionTests.test_disabled_controller_retains_static_limits) ... ok
+test_done_gate_preserves_large_content_and_fragmented_terminator (test_admission.AdmissionTests.test_done_gate_preserves_large_content_and_fragmented_terminator) ... ok
+test_fast_failures_do_not_shorten_successful_service_retry_estimate (test_admission.AdmissionTests.test_fast_failures_do_not_shorten_successful_service_retry_estimate) ... ok
+test_large_sse_packet_resynchronizes_for_terminal_without_false_ttft (test_admission.AdmissionTests.test_large_sse_packet_resynchronizes_for_terminal_without_false_ttft) ... ok
+test_long_request_runs_alone_after_dynamic_shrink_without_truncation (test_admission.AdmissionTests.test_long_request_runs_alone_after_dynamic_shrink_without_truncation) ... ok
+test_metrics_and_mtp_do_not_claim_speedup_or_hot_switch (test_admission.AdmissionTests.test_metrics_and_mtp_do_not_claim_speedup_or_hot_switch) ... ok
+test_pressure_recovery_and_stale_metrics_do_not_oscillate (test_admission.AdmissionTests.test_pressure_recovery_and_stale_metrics_do_not_oscillate) ... ok
+test_queue_aging_reserves_capacity_for_large_n (test_admission.AdmissionTests.test_queue_aging_reserves_capacity_for_large_n) ... ok
+test_sse_timing_uses_real_content_and_tracks_failure (test_admission.AdmissionTests.test_sse_timing_uses_real_content_and_tracks_failure) ... ok
+test_visual_estimate_never_counts_base64_as_text (test_admission.AdmissionTests.test_visual_estimate_never_counts_base64_as_text) ... ok
+test_cpu_fixture_preflight_reports_capability_limits_and_unverified_state (test_apple.ApplePolicyTests.test_cpu_fixture_preflight_reports_capability_limits_and_unverified_state) ... ok
+test_darwin_service_identity_detects_pid_reuse_and_zombies (test_apple.ApplePolicyTests.test_darwin_service_identity_detects_pid_reuse_and_zombies) ... ok
+test_invalid_backend_and_memory_options_do_not_save (test_apple.ApplePolicyTests.test_invalid_backend_and_memory_options_do_not_save) ... ok
+test_memory_budget_respects_current_available_ram_and_os_reserve (test_apple.ApplePolicyTests.test_memory_budget_respects_current_available_ram_and_os_reserve) ... ok
+test_non_mlx_quantization_is_rejected_without_trying_to_convert (test_apple.ApplePolicyTests.test_non_mlx_quantization_is_rejected_without_trying_to_convert) ... ok
+test_selection_preserves_linux_other_architectures_and_explicit_override (test_apple.ApplePolicyTests.test_selection_preserves_linux_other_architectures_and_explicit_override) ... ok
+test_full_audit_rejects_empty_skipped_or_expected_failure_suites (test_audit.AuditRunnerTests.test_full_audit_rejects_empty_skipped_or_expected_failure_suites) ... ok
+test_validation_scripts_import_checkout_before_an_old_installation (test_audit.AuditRunnerTests.test_validation_scripts_import_checkout_before_an_old_installation) ... ok
+test_actual_upstream_budget_and_batch_plan_are_exactly_equal (test_av_cpu.AVCpuTests.test_actual_upstream_budget_and_batch_plan_are_exactly_equal) ... ok
+test_hash_bound_binding_and_unknown_version_fallback (test_av_cpu.AVCpuTests.test_hash_bound_binding_and_unknown_version_fallback) ... ok
+test_non_target_install_does_not_even_import_vllm (test_av_cpu.AVCpuTests.test_non_target_install_does_not_even_import_vllm) ... ok
+test_real_source_patch_round_trip_and_unknown_hash_refusal (test_av_cpu.AVCpuTests.test_real_source_patch_round_trip_and_unknown_hash_refusal) ... ok
+test_single_step_elision_preserves_float64_values (test_av_cpu.AVCpuTests.test_single_step_elision_preserves_float64_values) ... ok
+test_supervisor_gates_all_devices_and_explicit_switches (test_av_cpu.AVCpuTests.test_supervisor_gates_all_devices_and_explicit_switches) ... ok
+test_private_auth_parameters_and_no_developer_rpc_routes (test_backend_cache.BackendCacheTests.test_private_auth_parameters_and_no_developer_rpc_routes) ... ok
+test_server_installs_cache_bridge_only_when_needed (test_backend_cache.BackendCacheTests.test_server_installs_cache_bridge_only_when_needed) ... ok
+test_deep_upstream_json_is_a_failed_measurement (test_benchmark.BenchmarkTests.test_deep_upstream_json_is_a_failed_measurement) ... ok
+test_done_without_finish_reason_is_not_a_successful_measurement (test_benchmark.BenchmarkTests.test_done_without_finish_reason_is_not_a_successful_measurement) ... ok
+test_invalid_memory_telemetry_is_not_recorded_as_zero_vram (test_benchmark.BenchmarkTests.test_invalid_memory_telemetry_is_not_recorded_as_zero_vram) ... ok
+test_malformed_stream_event_does_not_abort_benchmark (test_benchmark.BenchmarkTests.test_malformed_stream_event_does_not_abort_benchmark) ... ok
+test_sse_usage_required_and_prompt_count_verified (test_benchmark.BenchmarkTests.test_sse_usage_required_and_prompt_count_verified) ... ok
+test_truncated_stream_and_malformed_usage_are_failed_measurements (test_benchmark.BenchmarkTests.test_truncated_stream_and_malformed_usage_are_failed_measurements) ... ok
+test_apple_init_uses_native_defaults_without_loading_cuda (test_cli.CliTests.test_apple_init_uses_native_defaults_without_loading_cuda) ... ok
+test_changing_remote_identity_invalidates_download_and_old_pins (test_cli.CliTests.test_changing_remote_identity_invalidates_download_and_old_pins) ... ok
+test_configuration_works_without_model_and_reports_type_errors (test_cli.CliTests.test_configuration_works_without_model_and_reports_type_errors) ... ok
+test_duplicate_foreground_serve_does_not_overwrite_running_configuration (test_cli.CliTests.test_duplicate_foreground_serve_does_not_overwrite_running_configuration) ... ok
+test_explicit_apple_foreground_flags_keep_linux_configuration_separate (test_cli.CliTests.test_explicit_apple_foreground_flags_keep_linux_configuration_separate) ... ok
+test_invalid_config_change_preserves_saved_file (test_cli.CliTests.test_invalid_config_change_preserves_saved_file) ... ok
+test_vllm_style_serve_saves_config_and_creates_private_key (test_cli.CliTests.test_vllm_style_serve_saves_config_and_creates_private_key) ... ok
+test_ambiguous_tool_results_are_not_guessed (test_compatibility.CompatibilityTests.test_ambiguous_tool_results_are_not_guessed) ... ok
+test_default_gateway_accepts_sdk_extras_and_reports_normalization (test_compatibility.CompatibilityTests.test_default_gateway_accepts_sdk_extras_and_reports_normalization) ... ok
+test_extra_body_cannot_override_engine_boundaries (test_compatibility.CompatibilityTests.test_extra_body_cannot_override_engine_boundaries) ... ok
+test_legacy_functions_and_missing_ids_are_normalized_consistently (test_compatibility.CompatibilityTests.test_legacy_functions_and_missing_ids_are_normalized_consistently) ... ok
+test_multiple_outputs_consume_sequence_capacity (test_compatibility.CompatibilityTests.test_multiple_outputs_consume_sequence_capacity) ... ok
+test_token_alias_and_structured_output_aliases (test_compatibility.CompatibilityTests.test_token_alias_and_structured_output_aliases) ... ok
+test_unknown_optional_fields_are_ignored_and_strict_is_available (test_compatibility.CompatibilityTests.test_unknown_optional_fields_are_ignored_and_strict_is_available) ... ok
+test_chunked_mx_metrics_match_full_fp64_reference_across_boundaries (test_conversion.ConversionTests.test_chunked_mx_metrics_match_full_fp64_reference_across_boundaries) ... ok
+test_chunked_mx_metrics_reject_nonfinite_values_in_late_chunks (test_conversion.ConversionTests.test_chunked_mx_metrics_reject_nonfinite_values_in_late_chunks) ... ok
+test_conversion_copies_tokenizer_data_without_executable_prefix_files (test_conversion.ConversionTests.test_conversion_copies_tokenizer_data_without_executable_prefix_files) ... ok
+test_empty_adapter_bundle_is_not_given_a_valid_fingerprint (test_conversion.ConversionTests.test_empty_adapter_bundle_is_not_given_a_valid_fingerprint) ... ok
+test_fnuz_and_scale_float8_sources_cannot_be_cast_without_dequantization (test_conversion.ConversionTests.test_fnuz_and_scale_float8_sources_cannot_be_cast_without_dequantization) ... ok
+test_fp8_block_scale_is_explicit (test_conversion.ConversionTests.test_fp8_block_scale_is_explicit) ... ok
+test_full_merge_mx_files_manifest_and_rejection (test_conversion.ConversionTests.test_full_merge_mx_files_manifest_and_rejection) ... ok
+test_fused_slice_and_explicit_layout_transform (test_conversion.ConversionTests.test_fused_slice_and_explicit_layout_transform) ... ok
+test_lora_rslora_dora_and_transpose (test_conversion.ConversionTests.test_lora_rslora_dora_and_transpose) ... ok
+test_mx_route_coverage_and_input_hash_binding (test_conversion.ConversionTests.test_mx_route_coverage_and_input_hash_binding) ... ok
+test_mxfp4_known_codes_and_even_ties (test_conversion.ConversionTests.test_mxfp4_known_codes_and_even_ties) ... ok
+test_mxfp8_matches_upstream_formula_and_scale (test_conversion.ConversionTests.test_mxfp8_matches_upstream_formula_and_scale) ... ok
+test_nonfinite_mx_roundtrip_never_publishes_a_checkpoint (test_conversion.ConversionTests.test_nonfinite_mx_roundtrip_never_publishes_a_checkpoint) ... ok
+test_packed_integer_weights_require_explicit_dequantization (test_conversion.ConversionTests.test_packed_integer_weights_require_explicit_dequantization) ... ok
+test_publication_does_not_overwrite_an_existing_directory (test_conversion.ConversionTests.test_publication_does_not_overwrite_an_existing_directory) ... ok
+test_recipe_numeric_and_container_errors_are_explicit (test_conversion.ConversionTests.test_recipe_numeric_and_container_errors_are_explicit) ... ok
+test_zero_nonfinite_and_bad_shapes (test_conversion.ConversionTests.test_zero_nonfinite_and_bad_shapes) ... ok
+test_config_bounds_and_paths (test_core.CoreTests.test_config_bounds_and_paths) ... ok
+test_corrupt_shards_fail (test_core.CoreTests.test_corrupt_shards_fail) ... ok
+test_empty_adapter_metadata_is_still_an_unmerged_checkpoint (test_core.CoreTests.test_empty_adapter_metadata_is_still_an_unmerged_checkpoint) ... ok
+test_fractional_head_geometry_does_not_produce_a_misleading_kv_estimate (test_core.CoreTests.test_fractional_head_geometry_does_not_produce_a_misleading_kv_estimate) ... ok
+test_huge_config_integers_are_validation_errors (test_core.CoreTests.test_huge_config_integers_are_validation_errors) ... ok
+test_invalid_backend_and_path_types_are_rejected_at_validation (test_core.CoreTests.test_invalid_backend_and_path_types_are_rejected_at_validation) ... ok
+test_invalid_model_metadata_has_clear_validation_errors (test_core.CoreTests.test_invalid_model_metadata_has_clear_validation_errors) ... ok
+test_invalid_safetensors_dtype_and_duplicate_keys_are_rejected (test_core.CoreTests.test_invalid_safetensors_dtype_and_duplicate_keys_are_rejected) ... ok
+test_metadata_parser_rejects_nonfinite_and_deep_json (test_core.CoreTests.test_metadata_parser_rejects_nonfinite_and_deep_json) ... ok
+test_model_inventory_fingerprint_detects_weight_changes (test_core.CoreTests.test_model_inventory_fingerprint_detects_weight_changes) ... ok
+test_preflight_requires_real_evidence_and_full_mapping (test_core.CoreTests.test_preflight_requires_real_evidence_and_full_mapping) ... ok
+test_repo_urls_are_not_arbitrary_downloads (test_core.CoreTests.test_repo_urls_are_not_arbitrary_downloads) ... ok
+test_unknown_structure_never_gets_kv_estimate (test_core.CoreTests.test_unknown_structure_never_gets_kv_estimate) ... ok
+test_constrained_build_rejects_unsupported_or_mismatched_toolchains_before_build (test_cuda_compat.CudaPolicyTests.test_constrained_build_rejects_unsupported_or_mismatched_toolchains_before_build) ... ok
+test_explicit_minor_family_override_and_invalid_config (test_cuda_compat.CudaPolicyTests.test_explicit_minor_family_override_and_invalid_config) ... ok
+test_other_architecture_and_visible_device_rules_are_preserved (test_cuda_compat.CudaPolicyTests.test_other_architecture_and_visible_device_rules_are_preserved) ... ok
+test_sm120_supported_range_and_explicit_upper_bound (test_cuda_compat.CudaPolicyTests.test_sm120_supported_range_and_explicit_upper_bound) ... ok
+test_deep_upstream_json_is_a_failed_case (test_evaluation.EvaluationTests.test_deep_upstream_json_is_a_failed_case) ... ok
+test_error_payload_and_malformed_choices_are_failed_cases (test_evaluation.EvaluationTests.test_error_payload_and_malformed_choices_are_failed_cases) ... ok
+test_explicit_scoring (test_evaluation.EvaluationTests.test_explicit_scoring) ... ok
+test_report_does_not_store_text_and_checks_actual_token_count (test_evaluation.EvaluationTests.test_report_does_not_store_text_and_checks_actual_token_count) ... ok
+test_server_usage_extensions_and_finish_reason_do_not_leak_text (test_evaluation.EvaluationTests.test_server_usage_extensions_and_finish_reason_do_not_leak_text) ... ok
+test_auth_and_engine_field_rejection (test_gateway.GatewayTests.test_auth_and_engine_field_rejection) ... ok
+test_cache_epoch_rotates_session_salt_after_reset (test_gateway.GatewayTests.test_cache_epoch_rotates_session_salt_after_reset) ... ok
+test_cache_namespaces_and_idle_reset (test_gateway.GatewayTests.test_cache_namespaces_and_idle_reset) ... ok
+test_completion_endpoint_rejects_unvalidated_messages (test_gateway.GatewayTests.test_completion_endpoint_rejects_unvalidated_messages) ... ok
+test_content_logging_is_only_in_explicit_log_mode (test_gateway.GatewayTests.test_content_logging_is_only_in_explicit_log_mode) ... ok
+test_deep_json_and_overflowing_numbers_return_400_without_backend_work (test_gateway.GatewayTests.test_deep_json_and_overflowing_numbers_return_400_without_backend_work) ... ok
+test_duplicate_images_validate_once_per_request_and_count_limits_apply (test_gateway.GatewayTests.test_duplicate_images_validate_once_per_request_and_count_limits_apply) ... ok
+test_engine_pressure_uses_pool_gauge_not_reserved_vram (test_gateway.GatewayTests.test_engine_pressure_uses_pool_gauge_not_reserved_vram) ... ok
+test_failed_reset_keeps_expired_cache_closed (test_gateway.GatewayTests.test_failed_reset_keeps_expired_cache_closed) ... ok
+test_failed_vision_clear_still_blocks_text_until_a_successful_retry (test_gateway.GatewayTests.test_failed_vision_clear_still_blocks_text_until_a_successful_retry) ... ok
+test_health_does_not_report_ready_after_failed_cache_maintenance (test_gateway.GatewayTests.test_health_does_not_report_ready_after_failed_cache_maintenance) ... ok
+test_http_200_false_reset_is_not_success (test_gateway.GatewayTests.test_http_200_false_reset_is_not_success) ... ok
+test_huge_integer_sampling_parameters_return_400_and_do_not_leak_slots (test_gateway.GatewayTests.test_huge_integer_sampling_parameters_return_400_and_do_not_leak_slots) ... ok
+test_image_binary_byte_limit_rejects_before_forward (test_gateway.GatewayTests.test_image_binary_byte_limit_rejects_before_forward) ... ok
+test_image_input_requires_checkpoint_validation (test_gateway.GatewayTests.test_image_input_requires_checkpoint_validation) ... ok
+test_inference_timeout_still_returns_error (test_gateway.GatewayTests.test_inference_timeout_still_returns_error) ... ok
+test_invalid_base64_is_rejected_when_vision_enabled (test_gateway.GatewayTests.test_invalid_base64_is_rejected_when_vision_enabled) ... ok
+test_log_symlink_is_rejected_without_modifying_target (test_gateway.GatewayTests.test_log_symlink_is_rejected_without_modifying_target) ... ok
+test_lone_surrogates_are_client_errors_before_logging_or_transport (test_gateway.GatewayTests.test_lone_surrogates_are_client_errors_before_logging_or_transport) ... ok
+test_malformed_requests_are_rejected_before_backend (test_gateway.GatewayTests.test_malformed_requests_are_rejected_before_backend) ... ok
+test_nonstandard_nonfinite_json_is_rejected_before_transport (test_gateway.GatewayTests.test_nonstandard_nonfinite_json_is_rejected_before_transport) ... ok
+test_overload_returns_429_and_releases_slot (test_gateway.GatewayTests.test_overload_returns_429_and_releases_slot) ... ok
+test_unhashable_roles_and_parts_return_400 (test_gateway.GatewayTests.test_unhashable_roles_and_parts_return_400) ... ok
+test_zdr_does_not_write_content_or_prefix_namespace (test_gateway.GatewayTests.test_zdr_does_not_write_content_or_prefix_namespace) ... ok
+test_zdr_mixed_requests_clear_vision_only_after_all_requests_drain (test_gateway.GatewayTests.test_zdr_mixed_requests_clear_vision_only_after_all_requests_drain) ... ok
+test_zdr_text_requests_do_not_reset_unused_vision_caches (test_gateway.GatewayTests.test_zdr_text_requests_do_not_reset_unused_vision_caches) ... ok
+test_zdr_vision_uses_unique_uuids_and_clears_encoder_states (test_gateway.GatewayTests.test_zdr_vision_uses_unique_uuids_and_clears_encoder_states) ... ok
+test_acceptance_cases_check_exact_context_and_reject_images (test_gpu_harness.GpuHarnessTests.test_acceptance_cases_check_exact_context_and_reject_images) ... ok
+test_engine_settings_match_architecture_and_runtime_features (test_gpu_harness.GpuHarnessTests.test_engine_settings_match_architecture_and_runtime_features) ... ok
+test_portable_engine_settings_do_not_invent_architecture_options (test_gpu_harness.GpuHarnessTests.test_portable_engine_settings_do_not_invent_architecture_options) ... ok
+test_cycle_bounds_and_nonfinite_telemetry (test_host_kv.CacheCycleTests.test_cycle_bounds_and_nonfinite_telemetry) ... ok
+test_gpu_cleanup_does_not_extend_host_generation (test_host_kv.CacheCycleTests.test_gpu_cleanup_does_not_extend_host_generation) ... ok
+test_failed_initial_reserve_probe_keeps_admission_closed (test_host_kv.HostKVGatewayTests.test_failed_initial_reserve_probe_keeps_admission_closed) ... ok
+test_initial_reserve_probe_allows_requests_without_waiting_for_sweep (test_host_kv.HostKVGatewayTests.test_initial_reserve_probe_allows_requests_without_waiting_for_sweep) ... ok
+test_pressure_closes_admission_and_clears_external_connector (test_host_kv.HostKVGatewayTests.test_pressure_closes_admission_and_clears_external_connector) ... ok
+test_explicit_budget_and_zdr_do_not_silently_change_policy (test_host_kv.HostKVTests.test_explicit_budget_and_zdr_do_not_silently_change_policy) ... ok
+test_gpu_startup_cap_and_actual_connector_argv (test_host_kv.HostKVTests.test_gpu_startup_cap_and_actual_connector_argv) ... ok
+test_large_finite_gib_settings_fail_capacity_checks_without_overflow (test_host_kv.HostKVTests.test_large_finite_gib_settings_fail_capacity_checks_without_overflow) ... ok
+test_native_pool_is_bounded_by_ram_cgroup_and_shm (test_host_kv.HostKVTests.test_native_pool_is_bounded_by_ram_cgroup_and_shm) ... ok
+test_real_reader_applies_cgroup_v2_and_v1_limits (test_host_kv.HostKVTests.test_real_reader_applies_cgroup_v2_and_v1_limits) ... ok
+test_runtime_pressure_and_blackwell_default (test_host_kv.HostKVTests.test_runtime_pressure_and_blackwell_default) ... ok
+test_active_request_is_drained_before_gpu_reset (test_host_kv.TieredGatewayTests.test_active_request_is_drained_before_gpu_reset) ... ok
+test_gpu_reset_preserves_host_namespace_host_expiry_rotates_it (test_host_kv.TieredGatewayTests.test_gpu_reset_preserves_host_namespace_host_expiry_rotates_it) ... ok
+test_bounded_worker_keeps_slot_until_native_call_finishes (test_local_safety.LocalSafetyTests.test_bounded_worker_keeps_slot_until_native_call_finishes) ... ok
+test_explicit_deny_is_enforced (test_local_safety.LocalSafetyTests.test_explicit_deny_is_enforced) ... ok
+test_local_allow_replays_body_intact (test_local_safety.LocalSafetyTests.test_local_allow_replays_body_intact) ... ok
+test_reject_timeout_is_optional_and_errors_do_not_pass (test_local_safety.LocalSafetyTests.test_reject_timeout_is_optional_and_errors_do_not_pass) ... ok
+test_text_state_keeps_roles_and_refuses_unseen_images (test_local_safety.LocalSafetyTests.test_text_state_keeps_roles_and_refuses_unseen_images) ... ok
+test_timeout_and_incomplete_pass_by_default (test_local_safety.LocalSafetyTests.test_timeout_and_incomplete_pass_by_default) ... ok
+test_actual_asgi_task_cancel_stops_prefill_and_releases_engine (test_mlx_backend.MlxAdapterTests.test_actual_asgi_task_cancel_stops_prefill_and_releases_engine) ... Executing <Task cancelling name='Task-694' coro=<AsyncClient.post() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1859> wait_for=<_GatheringFuture pending cb=[Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:712> cb=[Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:420> took 0.165 seconds
+ok
+test_cancelled_request_keeps_engine_busy_until_cleanup_finishes (test_mlx_backend.MlxAdapterTests.test_cancelled_request_keeps_engine_busy_until_cleanup_finishes) ... Executing <Task pending name='Task-701' coro=<MlxAdapterTests.test_cancelled_request_keeps_engine_busy_until_cleanup_finishes() running at /workspace/budian-ai/tests/test_mlx_backend.py:108> wait_for=<Future pending cb=[Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.168 seconds
+Executing <Task pending name='Task-701' coro=<MlxAdapterTests.test_cancelled_request_keeps_engine_busy_until_cleanup_finishes() running at /workspace/budian-ai/tests/test_mlx_backend.py:115> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.159 seconds
+ok
+test_cleanup_failure_blocks_engine_reuse (test_mlx_backend.MlxAdapterTests.test_cleanup_failure_blocks_engine_reuse) ... Executing <Task pending name='Task-708' coro=<MlxAdapterTests.test_cleanup_failure_blocks_engine_reuse() running at /workspace/budian-ai/tests/test_mlx_backend.py:173> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.150 seconds
+ok
+test_http_deadline_returns_504_while_native_thread_still_owns_guard (test_mlx_backend.MlxAdapterTests.test_http_deadline_returns_504_while_native_thread_still_owns_guard) ... Executing <Task pending name='Task-715' coro=<MlxAdapterTests.test_http_deadline_returns_504_while_native_thread_still_owns_guard() running at /workspace/budian-ai/tests/test_mlx_backend.py:57> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.172 seconds
+ok
+test_hung_cancellation_marks_health_unavailable_for_supervisor (test_mlx_backend.MlxAdapterTests.test_hung_cancellation_marks_health_unavailable_for_supervisor) ... Executing <Task pending name='Task-723' coro=<MlxAdapterTests.test_hung_cancellation_marks_health_unavailable_for_supervisor() running at /workspace/budian-ai/tests/test_mlx_backend.py:124> wait_for=<Future pending cb=[Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.194 seconds
+ok
+test_plain_completions_and_backend_authentication (test_mlx_backend.MlxAdapterTests.test_plain_completions_and_backend_authentication) ... Executing <Task pending name='Task-729' coro=<MlxAdapterTests.test_plain_completions_and_backend_authentication() running at /workspace/budian-ai/tests/test_mlx_backend.py:89> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.157 seconds
+ok
+test_shared_gateway_responses_and_stream_accept_mlx_packets (test_mlx_backend.MlxAdapterTests.test_shared_gateway_responses_and_stream_accept_mlx_packets) ... Executing <Task pending name='Task-738' coro=<AsyncClient.send() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1629> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_wait.<locals>._on_completion() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:534] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:695> took 0.152 seconds
+Executing <Task pending name='Task-744' coro=<AsyncClient.send() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1629> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_wait.<locals>._on_completion() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:534] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:695> took 0.161 seconds
+ok
+test_stream_handoff_stops_probe_even_if_it_swallows_task_cancel (test_mlx_backend.MlxAdapterTests.test_stream_handoff_stops_probe_even_if_it_swallows_task_cancel) ... Executing <Task pending name='starlette.responses.StreamingResponse.__call__.<locals>.wrap' coro=<TaskHandle._run_coro() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/anyio/_core/_tasks.py:327> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[TaskGroup._spawn.<locals>.task_done() at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/anyio/_backends/_asyncio.py:870] created at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/anyio/_backends/_asyncio.py:944> took 0.177 seconds
+ok
+test_text_stop_usage_and_stream_are_consistent (test_mlx_backend.MlxAdapterTests.test_text_stop_usage_and_stream_are_consistent) ... Executing <Task pending name='Task-763' coro=<MlxAdapterTests.test_text_stop_usage_and_stream_are_consistent() running at /workspace/budian-ai/tests/test_mlx_backend.py:75> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.190 seconds
+Executing <Task pending name='Task-763' coro=<MlxAdapterTests.test_text_stop_usage_and_stream_are_consistent() running at /workspace/budian-ai/tests/test_mlx_backend.py:80> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.183 seconds
+ok
+test_unsupported_features_fail_before_generation (test_mlx_backend.MlxAdapterTests.test_unsupported_features_fail_before_generation) ... ok
+test_partial_prefix_is_released_at_eof_and_first_stop_wins (test_mlx_backend.StopFilterTests.test_partial_prefix_is_released_at_eof_and_first_stop_wins) ... ok
+test_cancel_during_image_processing_holds_engine_until_image_cleanup (test_mlx_vision.VisionAdapterTests.test_cancel_during_image_processing_holds_engine_until_image_cleanup) ... Executing <Task pending name='Task-778' coro=<VisionAdapterTests.test_cancel_during_image_processing_holds_engine_until_image_cleanup() running at /workspace/budian-ai/tests/test_mlx_vision.py:144> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.295 seconds
+ok
+test_historical_image_markers_keep_user_message_and_order (test_mlx_vision.VisionAdapterTests.test_historical_image_markers_keep_user_message_and_order) ... Executing <Task pending name='Task-787' coro=<VisionAdapterTests.test_historical_image_markers_keep_user_message_and_order() running at /workspace/budian-ai/tests/test_mlx_vision.py:96> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.266 seconds
+ok
+test_invalid_pixels_count_and_role_fail_without_forward (test_mlx_vision.VisionAdapterTests.test_invalid_pixels_count_and_role_fail_without_forward) ... Executing <Task pending name='Task-794' coro=<VisionAdapterTests.test_invalid_pixels_count_and_role_fail_without_forward() running at /workspace/budian-ai/tests/test_mlx_vision.py:107> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.247 seconds
+ok
+test_private_resets_require_auth_and_wait_for_active_engine (test_mlx_vision.VisionAdapterTests.test_private_resets_require_auth_and_wait_for_active_engine) ... ok
+test_processor_error_releases_images_and_engine (test_mlx_vision.VisionAdapterTests.test_processor_error_releases_images_and_engine) ... Executing <Task pending name='Task-807' coro=<VisionAdapterTests.test_processor_error_releases_images_and_engine() running at /workspace/budian-ai/tests/test_mlx_vision.py:121> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.226 seconds
+ok
+test_shared_gateway_image_then_text_and_stream_keep_serving (test_mlx_vision.VisionAdapterTests.test_shared_gateway_image_then_text_and_stream_keep_serving) ... Executing <Task pending name='Task-817' coro=<AsyncClient.send() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1629> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_wait.<locals>._on_completion() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:534] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:695> took 0.312 seconds
+Executing <Task pending name='Task-823' coro=<AsyncClient.send() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1629> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_wait.<locals>._on_completion() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:534] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:695> took 0.263 seconds
+Executing <Task pending name='Task-829' coro=<AsyncClient.send() running at /workspace/oryn-clean-audit-036/lib/python3.12/site-packages/httpx/_client.py:1629> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_wait.<locals>._on_completion() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:534] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/tasks.py:695> took 0.279 seconds
+ok
+test_simulated_processor_oom_releases_images_and_allows_retry (test_mlx_vision.VisionAdapterTests.test_simulated_processor_oom_releases_images_and_allows_retry) ... Executing <Task pending name='Task-840' coro=<VisionAdapterTests.test_simulated_processor_oom_releases_images_and_allows_retry() running at /workspace/budian-ai/tests/test_mlx_vision.py:158> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.271 seconds
+Executing <Task pending name='Task-840' coro=<VisionAdapterTests.test_simulated_processor_oom_releases_images_and_allows_retry() running at /workspace/budian-ai/tests/test_mlx_vision.py:163> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.157 seconds
+ok
+test_single_processor_result_is_used_for_actual_budget_and_forward (test_mlx_vision.VisionAdapterTests.test_single_processor_result_is_used_for_actual_budget_and_forward) ... Executing <Task pending name='Task-848' coro=<VisionAdapterTests.test_single_processor_result_is_used_for_actual_budget_and_forward() running at /workspace/budian-ai/tests/test_mlx_vision.py:73> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.171 seconds
+ok
+test_visual_context_overflow_fails_before_generation (test_mlx_vision.VisionAdapterTests.test_visual_context_overflow_fails_before_generation) ... Executing <Task pending name='Task-855' coro=<VisionAdapterTests.test_visual_context_overflow_fails_before_generation() running at /workspace/budian-ai/tests/test_mlx_vision.py:85> wait_for=<Future pending cb=[_chain_future.<locals>._call_check_cancel() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/futures.py:389, Task.task_wakeup()] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:448> cb=[_run_until_complete_cb() at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:181] created at /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:100> took 0.164 seconds
+ok
+test_apple_vision_preflight_requires_actual_vlm_dependencies_and_declaration (test_mlx_vision.VisionContractTests.test_apple_vision_preflight_requires_actual_vlm_dependencies_and_declaration) ... ok
+test_custom_checkpoint_python_is_rejected_without_execution (test_mlx_vision.VisionContractTests.test_custom_checkpoint_python_is_rejected_without_execution) ... ok
+test_text_options_only_filtered_when_image_processor_declares_typed_kwargs (test_mlx_vision.VisionContractTests.test_text_options_only_filtered_when_image_processor_declares_typed_kwargs) ... ok
+test_40_series_and_blackwell_families_are_distinct (test_optimization.OptimizationTests.test_40_series_and_blackwell_families_are_distinct) ... ok
+test_adaptive_mtp_grid_contains_only_compatible_candidates (test_optimization.OptimizationTests.test_adaptive_mtp_grid_contains_only_compatible_candidates) ... ok
+test_explicit_wrong_architecture_never_forces_kernel (test_optimization.OptimizationTests.test_explicit_wrong_architecture_never_forces_kernel) ... ok
+test_invalid_prefill_and_old_bf16_are_reported (test_optimization.OptimizationTests.test_invalid_prefill_and_old_bf16_are_reported) ... ok
+test_manual_overrides_and_baseline_are_reviewable (test_optimization.OptimizationTests.test_manual_overrides_and_baseline_are_reviewable) ... ok
+test_native_safety_uses_middleware_no_classifier_url (test_optimization.OptimizationTests.test_native_safety_uses_middleware_no_classifier_url) ... ok
+test_other_cards_keep_upstream_policy (test_optimization.OptimizationTests.test_other_cards_keep_upstream_policy) ... ok
+test_visible_device_order_prevents_wrong_card_target (test_optimization.OptimizationTests.test_visible_device_order_prevents_wrong_card_target) ... ok
+test_actual_template_selects_parsers_and_overrides_work (test_protocol.ProtocolTests.test_actual_template_selects_parsers_and_overrides_work) ... ok
+test_invalid_tokenizer_metadata_does_not_raise_attribute_error (test_protocol.ProtocolTests.test_invalid_tokenizer_metadata_does_not_raise_attribute_error) ... ok
+test_no_template_does_not_guess_from_marketing_model_name (test_protocol.ProtocolTests.test_no_template_does_not_guess_from_marketing_model_name) ... ok
+test_standard_mode_does_not_require_manual_benchmark_receipts (test_protocol.ProtocolTests.test_standard_mode_does_not_require_manual_benchmark_receipts) ... ok
+test_actual_hf_sdk_path_pins_commit_then_cli_persists_download (test_repository.RepositoryTests.test_actual_hf_sdk_path_pins_commit_then_cli_persists_download) ... ok
+test_actual_mc_sdk_path_and_explicit_source_override (test_repository.RepositoryTests.test_actual_mc_sdk_path_and_explicit_source_override) ... ok
+test_auth_not_found_and_corrupt_weights_do_not_trigger_fallback (test_repository.RepositoryTests.test_auth_not_found_and_corrupt_weights_do_not_trigger_fallback) ... ok
+test_blocked_hf_uses_explicit_mc_identity_revision_and_checksums (test_repository.RepositoryTests.test_blocked_hf_uses_explicit_mc_identity_revision_and_checksums) ... ok
+test_empty_model_fields_stay_empty_and_do_not_probe_or_download (test_repository.RepositoryTests.test_empty_model_fields_stay_empty_and_do_not_probe_or_download) ... ok
+test_hf_is_preferred_even_when_both_sites_are_reachable (test_repository.RepositoryTests.test_hf_is_preferred_even_when_both_sites_are_reachable) ... ok
+test_local_directory_never_needs_network (test_repository.RepositoryTests.test_local_directory_never_needs_network) ... ok
+test_mc_requires_manifest_and_checks_all_downloaded_weight_files (test_repository.RepositoryTests.test_mc_requires_manifest_and_checks_all_downloaded_weight_files) ... ok
+test_missing_mirror_or_both_sites_blocked_never_guess_a_model (test_repository.RepositoryTests.test_missing_mirror_or_both_sites_blocked_never_guess_a_model) ... ok
+test_real_header_probes_are_bounded_and_do_not_send_model_or_auth (test_repository.RepositoryTests.test_real_header_probes_are_bounded_and_do_not_send_model_or_auth) ... ok
+test_transport_failure_after_successful_probe_can_fall_back (test_repository.RepositoryTests.test_transport_failure_after_successful_probe_can_fall_back) ... ok
+test_complete_final_sse_line_without_done_is_still_a_truncated_stream (test_responses.ResponsesTests.test_complete_final_sse_line_without_done_is_still_a_truncated_stream) ... ok
+test_gateway_uses_same_chat_admission_and_local_gate_path (test_responses.ResponsesTests.test_gateway_uses_same_chat_admission_and_local_gate_path) ... ok
+test_history_and_tool_roundtrip (test_responses.ResponsesTests.test_history_and_tool_roundtrip) ... ok
+test_malformed_upstream_messages_return_standard_502_and_release_capacity (test_responses.ResponsesTests.test_malformed_upstream_messages_return_standard_502_and_release_capacity) ... ok
+test_malformed_upstream_sse_reports_error_without_completed_event (test_responses.ResponsesTests.test_malformed_upstream_sse_reports_error_without_completed_event) ... ok
+test_null_tool_calls_are_compatible_in_regular_and_streamed_replies (test_responses.ResponsesTests.test_null_tool_calls_are_compatible_in_regular_and_streamed_replies) ... ok
+test_stream_events_and_fragmented_sse (test_responses.ResponsesTests.test_stream_events_and_fragmented_sse) ... ok
+test_stream_wrapper_keeps_cleanup_and_does_not_leak_capacity (test_responses.ResponsesTests.test_stream_wrapper_keeps_cleanup_and_does_not_leak_capacity) ... ok
+test_strict_mode_checks_original_responses_fields (test_responses.ResponsesTests.test_strict_mode_checks_original_responses_fields) ... ok
+test_publication_race_never_overwrites_an_output_created_during_restore (test_restore_sources.RestoreSourceTests.test_publication_race_never_overwrites_an_output_created_during_restore) ... ok
+test_restore_preserves_unrelated_temporary_files_and_refuses_changed_outputs (test_restore_sources.RestoreSourceTests.test_restore_preserves_unrelated_temporary_files_and_refuses_changed_outputs) ... ok
+test_linear_failed_selection_and_bmm_keep_upstream_fusion_contract (test_rtx_kernels.RtxKernelTests.test_linear_failed_selection_and_bmm_keep_upstream_fusion_contract) ... ok
+test_linear_replacement_clears_stale_fusion_key (test_rtx_kernels.RtxKernelTests.test_linear_replacement_clears_stale_fusion_key) ... ok
+test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config (test_rtx_kernels.RtxKernelTests.test_moe_preserves_bf16_activation_and_does_not_mutate_shared_config) ... ok
+test_moe_rejections_fall_back_but_manual_backend_and_live_lora_stay_original (test_rtx_kernels.RtxKernelTests.test_moe_rejections_fall_back_but_manual_backend_and_live_lora_stay_original) ... ok
+test_real_cuda_errors_are_not_swallowed_as_unsupported (test_rtx_kernels.RtxKernelTests.test_real_cuda_errors_are_not_swallowed_as_unsupported) ... ok
+test_sm120_prefers_native_but_sm89_keeps_w8a16 (test_rtx_kernels.RtxKernelTests.test_sm120_prefers_native_but_sm89_keeps_w8a16) ... ok
+test_unavailable_disabled_and_bad_shape_keep_safe_fallbacks (test_rtx_kernels.RtxKernelTests.test_unavailable_disabled_and_bad_shape_keep_safe_fallbacks) ... ok
+test_eager_and_user_overrides_remain_authoritative (test_rtx_policy.RtxPolicyTests.test_eager_and_user_overrides_remain_authoritative) ... ok
+test_environment_scope_and_mixed_cohort_disable_kernel_overrides (test_rtx_policy.RtxPolicyTests.test_environment_scope_and_mixed_cohort_disable_kernel_overrides) ... ok
+test_long_context_budget_and_mtp_graph_shapes (test_rtx_policy.RtxPolicyTests.test_long_context_budget_and_mtp_graph_shapes) ... ok
+test_modified_vram_is_detected_not_inferred_from_product_name (test_rtx_policy.RtxPolicyTests.test_modified_vram_is_detected_not_inferred_from_product_name) ... ok
+test_native_candidate_lists_are_architecture_specific (test_rtx_policy.RtxPolicyTests.test_native_candidate_lists_are_architecture_specific) ... ok
+test_non_targets_and_mixed_devices_receive_no_new_policy (test_rtx_policy.RtxPolicyTests.test_non_targets_and_mixed_devices_receive_no_new_policy) ... ok
+test_opt_out_restores_original_ada_settings (test_rtx_policy.RtxPolicyTests.test_opt_out_restores_original_ada_settings) ... ok
+test_other_architecture_snapshots_are_identical_to_030 (test_rtx_policy.RtxPolicyTests.test_other_architecture_snapshots_are_identical_to_030) ... ok
+test_runtime_kernel_gate_returns_before_importing_upstream_on_other_cards (test_rtx_policy.RtxPolicyTests.test_runtime_kernel_gate_returns_before_importing_upstream_on_other_cards) ... ok
+test_backend_load_failure_and_timeout_exit_nonzero (test_service.ProcessTests.test_backend_load_failure_and_timeout_exit_nonzero) ... ok
+test_corrupt_state_cannot_override_process_identity (test_service.ProcessTests.test_corrupt_state_cannot_override_process_identity) ... ok
+test_foreground_serve_is_visible_and_stoppable (test_service.ProcessTests.test_foreground_serve_is_visible_and_stoppable) ... ok
+test_mlx_unhealthy_backend_stops_supervisor_without_hardware_claim (test_service.ProcessTests.test_mlx_unhealthy_backend_stops_supervisor_without_hardware_claim) ... ok
+test_mtp_native_configuration_reaches_backend_process (test_service.ProcessTests.test_mtp_native_configuration_reaches_backend_process) ... ok
+test_record_write_failure_reaps_the_new_supervisor (test_service.ProcessTests.test_record_write_failure_reaps_the_new_supervisor) ... ok
+test_service_lifecycle_stream_cancel_and_zdr (test_service.ProcessTests.test_service_lifecycle_stream_cancel_and_zdr) ... ok
+test_state_publication_preserves_previous_generation_on_failure (test_service.ProcessTests.test_state_publication_preserves_previous_generation_on_failure) ... ok
+test_last_ready_is_hashed_private_config_and_restore_never_overwrites (test_service.RecoveryTests.test_last_ready_is_hashed_private_config_and_restore_never_overwrites) ... ok
+test_cli_flags_are_persisted (test_speculation.SpeculationTests.test_cli_flags_are_persisted) ... ok
+test_config_validation_migration_and_manual_opt_out (test_speculation.SpeculationTests.test_config_validation_migration_and_manual_opt_out) ... ok
+test_default_is_adaptive_when_mtp_enabled_and_off_otherwise (test_speculation.SpeculationTests.test_default_is_adaptive_when_mtp_enabled_and_off_otherwise) ... ok
+test_editable_source_install_is_detected_without_importing_cuda (test_speculation.SpeculationTests.test_editable_source_install_is_detected_without_importing_cuda) ... ok
+test_preflight_rejects_missing_native_support_and_binds_evidence (test_speculation.SpeculationTests.test_preflight_rejects_missing_native_support_and_binds_evidence) ... ok
+test_profile_bounds_and_environment_are_explicit (test_speculation.SpeculationTests.test_profile_bounds_and_environment_are_explicit) ... ok
+test_server_and_offline_pass_identical_native_configuration (test_speculation.SpeculationTests.test_server_and_offline_pass_identical_native_configuration) ... ok
+test_source_probe_does_not_confuse_old_flag_with_generic_mtp_support (test_speculation.SpeculationTests.test_source_probe_does_not_confuse_old_flag_with_generic_mtp_support) ... ok
+test_disabled_control_flow_matches_original_and_never_queries (test_upstream_patches.UpstreamPatchTests.test_disabled_control_flow_matches_original_and_never_queries) ... ok
+test_hash_bound_apply_is_idempotent_and_exactly_reversible (test_upstream_patches.UpstreamPatchTests.test_hash_bound_apply_is_idempotent_and_exactly_reversible) ... ok
+test_non_target_devices_and_unpatched_installations_cannot_opt_in (test_upstream_patches.UpstreamPatchTests.test_non_target_devices_and_unpatched_installations_cannot_opt_in) ... ok
+test_target_verifier_and_cost_math_are_unchanged (test_upstream_patches.UpstreamPatchTests.test_target_verifier_and_cost_math_are_unchanged) ... ok
+test_unfinished_copy_keeps_pending_resets_and_refreshes_gpu_confidence (test_upstream_patches.UpstreamPatchTests.test_unfinished_copy_keeps_pending_resets_and_refreshes_gpu_confidence) ... ok
+test_upstream_gate_requires_both_explicit_environment_and_sm120 (test_upstream_patches.UpstreamPatchTests.test_upstream_gate_requires_both_explicit_environment_and_sm120) ... ok
+test_animated_input_is_rejected (test_vision.ImageValidationTests.test_animated_input_is_rejected) ... ok
+test_chunk_boundaries_padding_and_limits_match_valid_reference (test_vision.ImageValidationTests.test_chunk_boundaries_padding_and_limits_match_valid_reference) ... ok
+test_codec_allocation_failure_closes_materialized_image (test_vision.ImageValidationTests.test_codec_allocation_failure_closes_materialized_image) ... ok
+test_count_and_aggregate_pixels_include_duplicate_occurrences (test_vision.ImageValidationTests.test_count_and_aggregate_pixels_include_duplicate_occurrences) ... ok
+test_hmac_chunking_preserves_existing_uuid_bytes (test_vision.ImageValidationTests.test_hmac_chunking_preserves_existing_uuid_bytes) ... ok
+test_invalid_vision_resource_options_fail_config_validation (test_vision.ImageValidationTests.test_invalid_vision_resource_options_fail_config_validation) ... ok
+test_large_raster_rejected_before_pixel_load_and_no_global_pillow_override (test_vision.ImageValidationTests.test_large_raster_rejected_before_pixel_load_and_no_global_pillow_override) ... ok
+test_metal_load_budget_refresh_accounts_for_startup_allocations (test_vision.ImageValidationTests.test_metal_load_budget_refresh_accounts_for_startup_allocations) ... ok
+test_real_png_jpeg_webp_and_declared_format_are_checked (test_vision.ImageValidationTests.test_real_png_jpeg_webp_and_declared_format_are_checked) ... ok
+test_remaining_request_pixel_budget_rejects_before_next_codec_allocation (test_vision.ImageValidationTests.test_remaining_request_pixel_budget_rejects_before_next_codec_allocation) ... ok
+test_request_local_dedup_keeps_occurrence_order_and_cleans_every_image (test_vision.ImageValidationTests.test_request_local_dedup_keeps_occurrence_order_and_cleans_every_image) ... ok
+test_native_dispatch_and_unquantized_fallback (test_vllm_plugin.PluginDispatchTests.test_native_dispatch_and_unquantized_fallback) ... ok
+
+----------------------------------------------------------------------
+Ran 264 tests in 75.086s
+
+OK

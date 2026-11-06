@@ -88,6 +88,19 @@ class AdmissionTests(unittest.TestCase):
             a.observe({'kv_cache_usage_perc': .99}, now * 5)
         self.assertEqual(a.limit, 8)
 
+    def test_fast_failures_do_not_shorten_successful_service_retry_estimate(self):
+        a = Admission(Config(), 0)
+        success = a.enqueue(1, 100, 10, False, 0)
+        a.start(success, 0)
+        a.finish(success, 10)
+        for now, outcome in ((11, 'failed'), (12, 'cancelled')):
+            ticket = a.enqueue(1, 100, 10, False, now)
+            a.start(ticket, now)
+            a.finish(ticket, now+.001, outcome)
+        self.assertEqual(a.service_ewma, 10)
+        self.assertEqual(a.samples, 1)
+        self.assertEqual(a.reserved_tokens, 0)
+
     def test_cached_choice_invalidates_on_fresh_and_expired_pressure_signals(self):
         a = Admission(Config(max_num_seqs=4), 0)
         a.observe({'kv_cache_usage_perc': .95}, 5)

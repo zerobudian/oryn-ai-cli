@@ -14,7 +14,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
-> **Apple Silicon 图文后端：共享 CLI/API，文本走 MLX-LM、图片走 MLX-VLM。** 已通过随机小模型的真实 MLX CPU 图文烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/MTP/保留 KV 暂不支持；见 [Apple 使用](docs/apple-silicon.md) 和 [图片优化](docs/vision-optimization.md)。SM120 的 [MTP 上游补丁](upstream/patches/README.md) 仍默认关闭。
+> **Apple Silicon 图文后端：共享 CLI/API，文本走 MLX-LM、图片走 MLX-VLM。** 已通过随机小模型的真实 MLX CPU 图文烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/MTP/保留 KV 暂不支持；见 [Apple 使用](docs/apple-silicon.md) 和 [图片优化](docs/vision-optimization.md)。SM120 的 [置信度 D2H 实验补丁](upstream/patches/README.md) 仍默认关闭。
 
 ## 项目宗旨
 

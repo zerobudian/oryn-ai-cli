@@ -196,3 +196,7 @@ async def stream_from_chat(chunks, model):
         yield event("response.incomplete" if finish == "length" else "response.completed", response=response)
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         yield event("error", error={"type": "server_error", "message": "invalid upstream event", "code": "502"})
+    finally:
+        close = getattr(chunks, 'aclose', None)
+        if close is not None:
+            await close()

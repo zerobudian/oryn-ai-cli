@@ -13,3 +13,5 @@
 9. 更新 README/配置/审查报告，提交 PR 并检查 CI；按已有授权合并 main，确认精确合并提交 CI，通过后保存源码 ZIP、完整 Git 历史、SHA256 和交付回执到 Drive。
 
 验收分开记录：CPU/软件契约、真实库随机小模型 CPU forward、仍待实际 Oryn/CUDA/Metal 的质量、128K、MTP 及吞吐验证。控制器测量不能替代 GPU 基准。外部资源抢占与原生错误无法由应用层保证零故障。
+
+实现与准确验测范围见 [0.6.0 审查](review-0.6.0.md)；使用与回退见 [自适应服务](adaptive-serving.md)。

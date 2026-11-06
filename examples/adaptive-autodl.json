@@ -1,0 +1,20 @@
+{
+  "repository": {"provider": "local", "path": "", "repo_id": "", "revision": ""},
+  "inference_backend": "vllm",
+  "performance_profile": "auto",
+  "max_model_len": 131072,
+  "max_num_seqs": 4,
+  "gpu_memory_utilization": 0.85,
+  "activation_dtype": "bfloat16",
+  "kv_cache_dtype": "fp8",
+  "adaptive_admission": true,
+  "admission_queue_size": 32,
+  "admission_queue_timeout_seconds": 30,
+  "admission_token_counting": "auto",
+  "admission_long_concurrency": 1,
+  "mtp_enabled": false,
+  "mtp_cpu_cost_optimization": true,
+  "cuda_runtime_ceiling": "13.0",
+  "retention": "zdr",
+  "verification_mode": "standard"
+}

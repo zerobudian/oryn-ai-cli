@@ -1,0 +1,82 @@
+{
+  "results": [
+    {
+      "mode": "fixed_budget_bounded_queue",
+      "arrivals": 400,
+      "counts": {
+        "submitted": 400,
+        "admitted": 400,
+        "exact_admissions": 400,
+        "completed": 400
+      },
+      "expired": 0,
+      "peak_active_sequences": 8,
+      "peak_reserved_logical_tokens": 131584,
+      "simulated_end_seconds": 17.87,
+      "simulated_queue_wait_p95_seconds": 1.5200000000000014,
+      "simulated_queue_wait_mean_seconds": 0.2350499999999999,
+      "actual_replay_cpu_wall_seconds": 0.015786206000484526,
+      "decisions": [],
+      "reservations_released": true,
+      "every_arrival_accounted_for": true
+    },
+    {
+      "mode": "adaptive",
+      "arrivals": 400,
+      "counts": {
+        "submitted": 326,
+        "admitted": 326,
+        "exact_admissions": 326,
+        "completed": 326,
+        "rejected_queue_full": 74
+      },
+      "expired": 0,
+      "peak_active_sequences": 7,
+      "peak_reserved_logical_tokens": 33856,
+      "simulated_end_seconds": 28.75,
+      "simulated_queue_wait_p95_seconds": 10.24,
+      "simulated_queue_wait_mean_seconds": 1.6092024539877299,
+      "actual_replay_cpu_wall_seconds": 0.022382691997336224,
+      "decisions": [
+        {
+          "at": 5.0,
+          "reason": "resource_pressure",
+          "limit": 4,
+          "token_limit": 131072,
+          "active": 6
+        },
+        {
+          "at": 10.0,
+          "reason": "sustained_headroom",
+          "limit": 5,
+          "token_limit": 163840,
+          "active": 4
+        },
+        {
+          "at": 15.0,
+          "reason": "sustained_headroom",
+          "limit": 6,
+          "token_limit": 196608,
+          "active": 4
+        },
+        {
+          "at": 20.0,
+          "reason": "sustained_headroom",
+          "limit": 7,
+          "token_limit": 229376,
+          "active": 2
+        },
+        {
+          "at": 25.0,
+          "reason": "sustained_headroom",
+          "limit": 8,
+          "token_limit": 262144,
+          "active": 2
+        }
+      ],
+      "reservations_released": true,
+      "every_arrival_accounted_for": true
+    }
+  ],
+  "scope": "deterministic numeric-only synthetic scheduling replay; durations and KV pressure are inputs, not measured inference; CPU wall measures controller/replay work, not GPU speedup"
+}

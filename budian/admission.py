@@ -217,8 +217,10 @@ class Admission:
             return False
         self.revision += 1
         duration = max(0, now - ticket.started)
-        self.service_ewma = duration if self.service_ewma is None else .2 * duration + .8 * self.service_ewma
-        self.samples += 1
+        # Fast failures/429s are not evidence that generation became faster.
+        if outcome == 'completed':
+            self.service_ewma = duration if self.service_ewma is None else .2 * duration + .8 * self.service_ewma
+            self.samples += 1
         self.counts[outcome] += 1
         return True
 

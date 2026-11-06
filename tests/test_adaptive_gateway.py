@@ -5,11 +5,12 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from starlette.requests import ClientDisconnect
 
 import httpx
 
 from budian.config import Config
-from budian.gateway import create_app
+from budian.gateway import create_app, ManagedStreamingResponse
 
 
 class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -84,7 +85,7 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.02)
         rejected = await self.post(c)
         self.assertEqual(rejected.status_code, 429)
-        self.assertEqual(rejected.json()['error']['code'], 'admission_queue_full')
+        self.assertEqual(rejected.json()['error']['code'], 'ingress_capacity')
         self.assertIn('Retry-After', rejected.headers)
         timeout = await queued
         self.assertEqual(timeout.json()['error']['code'], 'admission_queue_timeout')
@@ -138,7 +139,7 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
             await entered.wait()
             response = await self.post(c)
             self.assertEqual(response.status_code, 429)
-            self.assertEqual(response.json()['error']['code'], 'preprocessing_capacity')
+            self.assertEqual(response.json()['error']['code'], 'ingress_capacity')
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
@@ -280,6 +281,127 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 504)
         self.assertEqual(closed, [True])
         self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
+    async def test_cancel_during_preprocessor_finally_cannot_leak_capacity(self):
+        entered, finish_count = asyncio.Event(), asyncio.Event()
+        async def handler(request):
+            if request.url.path == '/tokenize':
+                entered.set()
+                await finish_count.wait()
+                return httpx.Response(200, json={'count':1, 'max_model_len':128})
+            return httpx.Response(200, json={})
+        app = create_app(self.config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://t',
+                                     headers={'Authorization':'Bearer test-key'}) as c:
+            task = asyncio.create_task(self.post(c))
+            await entered.wait()
+            async with app.state.admission_lock:
+                finish_count.set()
+                await asyncio.sleep(.02)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            status = (await c.get('/v1/oryn/status')).json()
+            self.assertEqual(status['preparing_requests'], 0)
+            self.assertEqual(status['waiting_requests'], 0)
+
+    async def test_repeated_cancellation_does_not_abandon_queued_ticket_cleanup(self):
+        entered, unblock = asyncio.Event(), asyncio.Event()
+        async def generation(request):
+            entered.set()
+            await unblock.wait()
+            return httpx.Response(200, json={})
+        c = self.client(generation)
+        first = asyncio.create_task(self.post(c))
+        await entered.wait()
+        queued = asyncio.create_task(self.post(c))
+        await asyncio.sleep(.02)
+        async with self.app.state.admission_lock:
+            queued.cancel()
+            await asyncio.sleep(.02)
+            queued.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await queued
+        for _ in range(20):
+            if not self.app.state.admission.waiting:
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual(self.app.state.admission.waiting, [])
+        unblock.set()
+        self.assertEqual((await first).status_code, 200)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
+    async def test_ingress_rejects_before_reading_another_body_and_recovers_after_cancel(self):
+        self.config.admission_queue_size = 0
+        c = self.client()
+        entered = asyncio.Event()
+        async def slow_body():
+            entered.set()
+            yield b'{'
+            await asyncio.Event().wait()
+        first = asyncio.create_task(c.post('/v1/chat/completions', content=slow_body()))
+        await entered.wait()
+        reads = []
+        async def second_body():
+            reads.append(True)
+            yield b'{"messages":[]}'
+        rejected = await c.post('/v1/chat/completions', content=second_body())
+        self.assertEqual(rejected.status_code, 429)
+        self.assertEqual(reads, [])
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        self.assertEqual((await self.post(c)).status_code, 200)
+        status = (await c.get('/v1/oryn/status')).json()
+        self.assertEqual(status['ingress_requests'], 0)
+
+    async def test_slow_response_writer_has_bounded_ingress_lifetime(self):
+        self.config.request_timeout_seconds = 1
+        c = self.client()
+        sent = []
+        first = True
+        async def receive():
+            nonlocal first
+            if first:
+                first = False
+                return {'type':'http.request','body':b'{"messages":[{"role":"user","content":"x"}]}','more_body':False}
+            await asyncio.Event().wait()
+        async def send(message):
+            if message['type'] == 'http.response.body' and message.get('body'):
+                await asyncio.Event().wait()
+            sent.append(message)
+        path = '/v1/chat/completions'
+        scope = {'type':'http','asgi':{'version':'3.0','spec_version':'2.4'},'http_version':'1.1',
+                 'method':'POST','path':path,'raw_path':path.encode(),'query_string':b'',
+                 'headers':[(b'authorization',b'Bearer test-key')],'server':('test',80),'client':('local',1),'scheme':'http'}
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(self.app(scope, receive, send), 2)
+        self.assertTrue(sent)
+        self.assertEqual(self.app.state.ingress.active, 0)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+        self.assertEqual((await self.post(c)).status_code, 200)
+
+    async def test_stream_send_failure_explicitly_closes_generator_before_cleanup(self):
+        closed, released = [], []
+        async def chunks():
+            try:
+                yield b'data: {"choices":[]}\n\n'
+                await asyncio.Event().wait()
+            finally:
+                closed.append(True)
+        async def cleanup():
+            self.assertEqual(closed, [True])
+            released.append(True)
+        async def receive():
+            await asyncio.Event().wait()
+        async def send(message):
+            if message['type'] == 'http.response.body':
+                raise OSError('synthetic closed socket')
+        response = ManagedStreamingResponse(chunks(), cleanup=cleanup, media_type='text/event-stream')
+        with self.assertRaises(ClientDisconnect):
+            await response({'type':'http','asgi':{'spec_version':'2.4'}}, receive, send)
+        self.assertEqual(closed, [True])
+        self.assertEqual(released, [True])
 
 
 if __name__ == '__main__':

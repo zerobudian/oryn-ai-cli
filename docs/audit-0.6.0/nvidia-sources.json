@@ -1,0 +1,55 @@
+{
+  "retrieved_utc": "2026-11-06T14:08:57.203571+00:00",
+  "sources": [
+    {
+      "url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html",
+      "sha256": "2d3cf2110f21ec9faf8e8e78075354db6f244ab363b85fe0c58d3ac1ed22e8a7",
+      "bytes": 26374,
+      "excerpts": [
+        "m number of concurrent warps per SM is 64 for compute capability 10.0 and 48 for compute capability 12.0. Other factors influencing warp occupancy are: The register file size is 64K 32-bit registers per SM. The maximum number of registers per thread is 255. The maximum number of thread blocks per SM is ",
+        "is 255. The maximum number of thread blocks per SM is 32 for devices of compute capability 10.0 and 12.0. For devices of compute capability 10.0 shared memory capacity per SM is 228 KB. For devices of compute capability 12.0, shared memory capacity per SM is 128KB. For devices of compute capability 10.0",
+        " compute capability 10.0 shared memory capacity per SM is 228 KB. For devices of compute capability 12.0, shared memory capacity per SM is 128KB. For devices of compute capability 10.0 the maximum shared memory per thread block is 227 KB. For devices of compute capability 12.0 the maximum shared memory ",
+        "bility 10.0 the maximum shared memory per thread block is 227 KB. For devices of compute capability 12.0 the maximum shared memory per thread block is 99 KB. For applications using Thread Block Clusters, it is always recommended to compute the occupancy using cudaOccupancyMaxActiveClusters and launch cl",
+        "ock is 227 KB. For devices of compute capability 12.0 the maximum shared memory per thread block is 99 KB. For applications using Thread Block Clusters, it is always recommended to compute the occupancy using cudaOccupancyMaxActiveClusters and launch cluster-based kernels accordingly. Overall, developers",
+        "Version 1.0 Initial Public Release Added support for compute capability 10.0 and compute capability 12.0 1 Throughout this guide, NVIDIA Volta refers to devices of compute capability 7.0, NVIDIA Turing refers to devices of compute capability 7.5, NVIDIA Ampere GPU Architecture refers to devices of compu"
+      ],
+      "status": "read"
+    },
+    {
+      "url": "https://docs.nvidia.com/cutlass/latest/media/docs/cpp/blackwell_functionality.html",
+      "resolved_url": "https://docs.nvidia.com/cutlass/latest/media/docs/cpp/blackwell_functionality.html",
+      "sha256": "f863943f3d796cab2d6a6d56080521a6a3f4900860aa37f944cd96174315b3d3",
+      "bytes": 203420,
+      "excerpts": [
+        "MA Programming Guides Warp-Level MMA Instructions Programming Guide Warpgroup MMA Programming Guide tcgen05 MMA Programming Guide Integration with Frameworks Debugging In-Kernel Event Tracing (IKET) Profiling Autotuning with the DSL Ahead-of-Time (AOT) Compilation TVM FFI Compilation API Reference Basic Da",
+        " Core Runtime Math GPU Operations nvgpu nvgpu.common nvgpu.warp nvgpu.warpgroup nvgpu.cpasync nvgpu.tcgen05 arch Naming Conventions Pipeline Task Scheduling (experimental) Introduction Resources Pipeline Types Schedules Scheduling Patterns Validation Reading the Printed Output Allocators Pipeline Groups Pr",
+        "kernel Host latency best practices Fake tensors for compilation Grouped GEMM with contiguous offset Block-scaled GEMM (MXFP8) Heuristics to rank operators API reference Operator interface Arguments and Operands Kernel discovery Heuristics Metadata Miscellaneous CUTLASS C++ Overview Getting Started Quickstart ",
+        "re License Agreement Blackwell Specific Blackwell SM100 GEMMs Blackwell SM100 GEMMs # TLDR; jump to block scaled GEMM example Blackwell SM100 introduces tcgen05.mma instructions. tcgen05.mma instructions support all legacy types ( tfloat32_t , half_t , bfloat16_t , int8_t , uint8_t ) and the new 4, 6, and 8-b",
+        "00 GEMMs Blackwell SM100 GEMMs # TLDR; jump to block scaled GEMM example Blackwell SM100 introduces tcgen05.mma instructions. tcgen05.mma instructions support all legacy types ( tfloat32_t , half_t , bfloat16_t , int8_t , uint8_t ) and the new 4, 6, and 8-bits floating point datatypes with and without scal",
+        "EMMs # TLDR; jump to block scaled GEMM example Blackwell SM100 introduces tcgen05.mma instructions. tcgen05.mma instructions support all legacy types ( tfloat32_t , half_t , bfloat16_t , int8_t , uint8_t ) and the new 4, 6, and 8-bits floating point datatypes with and without scale factors. This document e",
+        " and 8-bits floating point datatypes with and without scale factors. This document explains the new tcgen05.mma instructions supported by CUTLASS and how one can leverage CUTLASS to create efficient SM100 GEMM kernels targeting these new mma instructions. Blackwell SM100 has 7 new tcgen05.mma instructions.",
+        "create efficient SM100 GEMM kernels targeting these new mma instructions. Blackwell SM100 has 7 new tcgen05.mma instructions. These instructions are 2x to 4x faster then Hopper Architecture\u2019s WGMMA instructions. Ptx Instruction Throughput Notes tcgen05.mma(.sp).cta_group::[1|2].kind::tf32 2x Hopper Tf32 Te",
+        "are 2x to 4x faster then Hopper Architecture\u2019s WGMMA instructions. Ptx Instruction Throughput Notes tcgen05.mma(.sp).cta_group::[1|2].kind::tf32 2x Hopper Tf32 Tensor Core MMA with A={tf32} x B={tf32} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::f16 2x Hopper Fp16 Tensor Core MMA with A={",
+        "up::[1|2].kind::tf32 2x Hopper Tf32 Tensor Core MMA with A={tf32} x B={tf32} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::f16 2x Hopper Fp16 Tensor Core MMA with A={f16} x B={f16} or A={bf16} x B={bf16} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::i8 2x Hopper I8 Tensor ",
+        "2x Hopper Fp16 Tensor Core MMA with A={f16} x B={f16} or A={bf16} x B={bf16} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::i8 2x Hopper I8 Tensor Core MMA with A={i8} x B={i8} or A={u8} x B={u8} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::f8f6f4 2x Hopper Fp8 Tensor Core",
+        "ind::i8 2x Hopper I8 Tensor Core MMA with A={i8} x B={i8} or A={u8} x B={u8} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::f8f6f4 2x Hopper Fp8 Tensor Core Mixed precision MMA with A={f4,f6,f8} x B={f4,f6,f8} TN, NT, TT, NN layouts tcgen05.mma(.sp).cta_group::[1|2].kind::mxf8f6f4.block_sca"
+      ],
+      "status": "read",
+      "sm120_excerpts": [
+        "8} x B={mxf4,mxf6,mxf8} with TN layouts unit test mma.sync.aligned.kind::mxf4.block_scale 2x Ada Fp8 Tensor Core(4x for FP32 accumulator) Block scaled MMA with A={mxf4} x B={mxf4} with TN layouts unit test mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::[2X|4X] 2x Ada Fp8 Tensor Core(4x for FP32 accumulator) Block scaled MMA with A={mxf4} x B={mxf4} or A={nvf4} x B={n",
+        "ith A={mxf4} x B={mxf4} with TN layouts unit test mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::[2X|4X] 2x Ada Fp8 Tensor Core(4x for FP32 accumulator) Block scaled MMA with A={mxf4} x B={mxf4} or A={nvf4} x B={nvf4} with TN layouts unit test Besides the similarities, there are some key differences from the Blackwell SM100 GEMMs: Cluster Size # On Geforce series gra",
+        "es from the Blackwell SM100 GEMMs: Cluster Size # On Geforce series graphics card, there is no multicast feature therefore the cluster shape is fixed to 1x1x1. Tensor Layout # Only TN layout is supported. Matrix A is row major and matrix B is column major. Pingpong v.s. cooperative kernel schedule # Similar to Hopper\u2019s warp-group GEMM, SM120 GEMMs support bo",
+        " cluster shape is fixed to 1x1x1. Tensor Layout # Only TN layout is supported. Matrix A is row major and matrix B is column major. Pingpong v.s. cooperative kernel schedule # Similar to Hopper\u2019s warp-group GEMM, SM120 GEMMs support both pingpong and cooperative kernel schedules. Pingpong kernel schedule has two groups of 4 MMA warps working on different output t"
+      ]
+    },
+    {
+      "url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "resolved_url": "https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html",
+      "sha256": "434c2a1b76327cdbc119f41303ebc123a7709a0a094376532558d3ab1f834125",
+      "bytes": 32912,
+      "excerpts": [],
+      "status": "read"
+    }
+  ]
+}
