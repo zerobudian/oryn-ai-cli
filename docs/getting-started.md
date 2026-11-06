@@ -2,7 +2,9 @@
 
 本项目是 vLLM 的控制层和量化插件，不是包含全部 CUDA 库的独立二进制。Python 3.11+、Linux；目标机器先安装相互匹配的 NVIDIA 驱动、CUDA PyTorch、vLLM 及所需 kernel 依赖。固定上游适配依据为 ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77；跨版本须复核内部 API。源码备份保留所有上游架构，不代表同一个 wheel 可以运行在所有卡上。
 
-当前版本 0.3.12，完整入口见 [文档索引](README.md)，所有字段见 [配置参考](configuration.md)。推荐 RTX 5090／RTX PRO 6000 Blackwell；既定验收权重为 FP8／FP4，KV 独立选择 BF16／FP8。[NVFP4](nvfp4-compatibility.md) 仅预留加载兼容，不在测试范围内。`--dtype bfloat16` 指激活 dtype，不是切换到整模型 BF16 发行版。
+当前版本 0.4.0，完整入口见 [文档索引](README.md)，所有字段见 [配置参考](configuration.md)。推荐 RTX 5090／RTX PRO 6000 Blackwell；既定验收权重为 FP8／FP4，KV 独立选择 BF16／FP8。[NVFP4](nvfp4-compatibility.md) 仅预留加载兼容，不在测试范围内。`--dtype bfloat16` 指激活 dtype，不是切换到整模型 BF16 发行版。
+
+本页的 CUDA/vLLM 安装与命令针对 Linux/NVIDIA。Apple Silicon 新增独立 MLX 文本后端，使用可选依赖和原生格式；安装、命令、默认值与未验收项见 [Apple 专用说明](apple-silicon.md)。先运行 `oryn backend-plan` 查看配置选择。原始 vLLM 另有默认关闭的 [实验 MTP 补丁](../upstream/patches/README.md)，需要显式应用/构建/开启，不能直接视为性能提升。
 
 SM120 默认要求 PyTorch CUDA 运行时在 12.8–13.0，优先选择匹配的 12.9 组合。`oryn cuda-plan` 不加载模型即可查看版本约束；没有运行时信息会明确报错，不通过 nvidia-smi 的兼容上限猜版本。完整 [5090 部署说明](autodl-5090-optimization.md) 区分运行时、驱动与编译工具链。项目不会自动升级/替换已有依赖。
 

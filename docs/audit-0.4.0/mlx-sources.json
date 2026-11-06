@@ -1,0 +1,15 @@
+{
+  "release": "mlx-lm==0.32.2",
+  "runtime": "mlx==0.32.4",
+  "reference_commit": "56230fa02b8ff8330daf26dc95c28480423ed5fe",
+  "reference_url": "https://github.com/ml-explore/mlx-lm/tree/56230fa02b8ff8330daf26dc95c28480423ed5fe",
+  "release_wheel_sha256": "5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04",
+  "release_source_sha256": {
+    "mlx_lm/utils.py": "2803ff8d2298b0854797d78b16387c394801d16c57bfb30cf42ac4efbdee2873",
+    "mlx_lm/generate.py": "9d46803799f99d6fc7c35fff2d4357c79b1a25ae98cc63efeaaebeb50a7b5f33",
+    "mlx_lm/sample_utils.py": "3aac92d804b6b91c82a4e2844697a8723de26f6af57e10013a482b967e739cfa",
+    "mlx_lm/models/cache.py": "c96cb169fd5e0ec4584a162dd61dc62ab08ccdca03a9850f8a491ce6809145e6",
+    "LICENSE": "ccfab7ccb2ea306f71531c8ca77bb55507606cd90768b1e32b8b52ab5b48cf01"
+  },
+  "scope": "inspected official source/release interfaces; actual tiny MLX CPU smoke separately recorded; not Metal/model certification"
+}

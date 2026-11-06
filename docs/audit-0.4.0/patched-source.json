@@ -1,0 +1,15 @@
+{
+  "path": "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+  "state": "patched",
+  "changed": true,
+  "sha256": "e2c416a786a1dfd150a32c1a2eef523cb087ff58b0506689708e57c6ae5ade73",
+  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "gpu_validated": false,
+  "default_enabled": false,
+  "regular_files_compared": 8410,
+  "modified_original_files": [
+    "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py"
+  ],
+  "all_other_original_files_unchanged": true,
+  "bytecode_compiled": true
+}

@@ -10,11 +10,13 @@ CLI / JSON 配置
   ├─ 独立 LoRA 审查 → 人工核定的转换产物与来源记录
   ├─ GPU/容量估算 → 内核和质量证据 → preflight
   └─ supervisor
-       ├─ loopback vLLM（原生调度、块管理、MoE kernel、进程内决策中间件）
+       ├─ loopback 后端：Linux/NVIDIA vLLM，Apple Silicon MLX 文本路径
        └─ OpenAI 网关（认证、请求边界、429、SSE）
 ```
 
 不对 vLLM 大规模重构。已有压缩张量格式能表达实际模型的分层策略时优先使用；不能表达时，应先评估 out-of-tree quantization plugin，而不是修改配置字段冒充格式转换。
+
+0.4.0 后端边界及 Apple 首版限制见 [Apple Silicon](apple-silicon.md)。可选的 SM120/MTP 双缓冲执行补丁单独提供、默认关闭，不覆盖原始归档或其他显卡策略；见 [补丁应用与回退](../upstream/patches/README.md)。
 
 ## FP8 → LoRA 合并 → MX 转换
 

@@ -52,6 +52,11 @@ def main():
     import budian
     check('installed version', importlib.metadata.version('oryn-ai-cli') == budian.__version__ == version)
     check('imports isolated installed package', not Path(budian.__file__).is_relative_to(project))
+    from budian import mlx_backend
+    check('MLX adapter imports without eager Metal loading',
+          Path(mlx_backend.__file__).is_relative_to(Path(budian.__file__).parent) and 'mlx' not in sys.modules and 'mlx.core' not in sys.modules)
+    from budian.upstream_patches import manifest
+    check('installed upstream patch manifest matches source', manifest() == json.loads((project/'budian/patches/mtp-sm120.json').read_text()))
     installed = Path(budian.__file__).parent
     sources = list((project/'budian').glob('*.py'))
     check('all installed Python modules match checkout', all((installed/p.name).read_bytes() == p.read_bytes() for p in sources))
@@ -83,6 +88,7 @@ def main():
         check('blank source download fails without substitution', result.returncode == 2 and 'empty' in json.loads(result.stderr)['error'])
         check('native MTP default configured only when enabled', json.loads(cli('mtp-plan').stdout)['mode'] == 'disabled')
         check('CPU KV planning default disabled', json.loads(cli('host-kv-plan').stdout)['enabled'] is False)
+        check('installed backend plan retains platform default', json.loads(cli('backend-plan').stdout)['backend'] in {'vllm','mlx'})
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
     wheel = project / f'dist/oryn_ai_cli-{version}-py3-none-any.whl'
@@ -91,6 +97,7 @@ def main():
         check('wheel contains exact current code', all(archive.read('budian/'+p.name) == p.read_bytes() for p in sources))
         check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
         check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
+        check('wheel MLX-LM MIT license preserved', archive.read('budian/licenses/MLX-LM-MIT.txt') == (project/'budian/licenses/MLX-LM-MIT.txt').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
         check('sdist includes strict build and cache validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+name).read() == (project/'tools'/name).read_bytes() for name in ('build.py','restore_sources.py','validate_cache_cpu.py')))

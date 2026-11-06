@@ -33,6 +33,10 @@ class Repository:
 @dataclass
 class Config:
     repository: Repository = field(default_factory=Repository)
+    inference_backend: str = "auto"
+    mlx_memory_limit_gib: float | None = None
+    mlx_cache_limit_mib: int = 256
+    mlx_prefill_step_size: int = 512
     host: str = "127.0.0.1"
     port: int = 8000
     backend_port: int = 8001
@@ -60,6 +64,7 @@ class Config:
     mtp_enabled: bool = False
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
+    mtp_nonblocking_confidence_copy: bool = False
     mtp_profile_context_len: int | None = None
     cpu_kv_cache_gib: float | None = 0
     host_ram_reserve_gib: float = 8
@@ -93,6 +98,18 @@ class Config:
     def validate(self):
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
+        if not isinstance(self.inference_backend, str) or self.inference_backend not in {'auto', 'vllm', 'mlx'}:
+            raise ValueError('inference_backend must be auto, vllm or mlx')
+        if self.mlx_memory_limit_gib is not None and (not finite_number(self.mlx_memory_limit_gib) or self.mlx_memory_limit_gib <= 0):
+            raise ValueError('mlx_memory_limit_gib must be a finite positive number or null')
+        if type(self.mlx_cache_limit_mib) is not int or not 0 <= self.mlx_cache_limit_mib <= 65536:
+            raise ValueError('mlx_cache_limit_mib must be an integer in 0..65536')
+        if type(self.mlx_prefill_step_size) is not int or not 1 <= self.mlx_prefill_step_size <= 8192:
+            raise ValueError('mlx_prefill_step_size must be an integer in 1..8192')
+        if type(self.mtp_nonblocking_confidence_copy) is not bool:
+            raise ValueError('mtp_nonblocking_confidence_copy must be boolean')
+        if self.mtp_nonblocking_confidence_copy and not (self.mtp_enabled and self.mtp_adaptive_verification):
+            raise ValueError('nonblocking confidence copy requires enabled adaptive MTP')
         for name in ('gpu_kv_cycle_seconds', 'host_kv_cycle_seconds'):
             if type(getattr(self, name)) is not int or not 1 <= getattr(self, name) <= 3600:
                 raise ValueError(f'{name} must be an integer in 1..3600')

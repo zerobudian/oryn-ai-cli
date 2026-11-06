@@ -20,6 +20,7 @@ from .conversion import template, convert, adapter_fingerprint
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan
 from .cuda_compat import plan as cuda_plan
+from .backends import selected, plan as backend_plan
 
 
 def serve(args):
@@ -35,11 +36,18 @@ def serve(args):
                             ("tensor_parallel_size", "tensor_parallel_size"), ("kv_cache_dtype", "kv_cache_dtype"),
                             ("gpu_memory_utilization", "gpu_memory_utilization"), ("retention", "retention"),
                             ("api_compatibility", "api_compatibility"), ("verification_mode", "verification_mode"),
-                            ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend")):
+                            ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend"),
+                            ("backend", "inference_backend")):
         value = getattr(args, argument)
         if value is not None:
             setattr(config, field, value)
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len"):
+    if fresh and selected(config) == 'mlx':
+        if args.max_num_seqs is None:
+            config.max_num_seqs = 1
+        if args.dtype is None:
+            config.activation_dtype = 'auto'
+        config.enable_auto_tool_choice = False
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -125,11 +133,12 @@ def output(value):
 def main():
     invoked = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(prog=invoked if invoked in {"oryn", "budian"} else "oryn",
-                                     description="Oryn AI CLI — a Budian project, powered by vLLM")
+                                     description="Oryn AI CLI — a Budian project, vLLM/CUDA and Apple MLX")
     parser.add_argument("--config", default="budian.json")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init")
     sub.add_parser("gpu")
+    sub.add_parser('backend-plan')
     sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
@@ -170,6 +179,7 @@ def main():
     server.add_argument("--modelscope-repo", help="explicit MC mirror for automatic HF fallback")
     server.add_argument("--modelscope-revision", help="MC revision; its checksum manifest must also be configured")
     server.add_argument("--host")
+    server.add_argument('--backend', choices=['auto', 'vllm', 'mlx'])
     server.add_argument("--port", type=int)
     server.add_argument("--backend-port", type=int)
     server.add_argument("--served-model-name")
@@ -188,6 +198,7 @@ def main():
     server.add_argument("--enable-mtp", dest="mtp_enabled", action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--mtp-draft-tokens", type=int)
     server.add_argument("--enable-adaptive-verification", dest="mtp_adaptive_verification", action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument('--mtp-nonblocking-confidence-copy', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--mtp-profile-context-len", type=int)
     server.add_argument("--tool-call-parser")
     server.add_argument("--reasoning-parser")
@@ -202,11 +213,18 @@ def main():
         if args.action == "init":
             if Path(args.config).exists():
                 raise ValueError("config already exists")
-            Config().save(args.config)
+            config = Config()
+            if selected(config) == 'mlx':
+                config.max_num_seqs, config.activation_dtype, config.enable_auto_tool_choice = 1, 'auto', False
+            config.save(args.config)
             output({"config": args.config, "repository": "", "note": "model training is not complete; URL/Repo ID not configured"})
             return
         if args.action == "gpu":
-            output(detect())
+            if selected(Config()) == 'mlx':
+                from .apple import detect as detect_apple
+                output(detect_apple())
+            else:
+                output(detect())
             return
         if args.action == "serve":
             serve(args)
@@ -245,7 +263,12 @@ def main():
                 config.validate()
                 config.save(args.config)
             output(asdict(config))
+        elif args.action == 'backend-plan':
+            output(backend_plan(config))
         elif args.action == "cuda-plan":
+            if selected(config) == 'mlx':
+                output({'backend': 'mlx', 'status': 'not_applicable', 'note': 'Metal does not use the CUDA version policy'})
+                return
             report = cuda_plan(config, detect())
             output(report)
             if report['problems']:
@@ -271,7 +294,11 @@ def main():
             recipe = json.loads(Path(args.recipe).read_text())
             output(convert(config.repository.path, recipe, args.output, args.adapter))
         elif args.action == "recommend":
-            output(recommend(inspect_model(config.repository.path), detect(), config))
+            if selected(config) == 'mlx':
+                from .apple import preflight as apple_preflight
+                output(apple_preflight(config))
+            else:
+                output(recommend(inspect_model(config.repository.path), detect(), config))
         elif args.action == "download":
             result = fetch(config)
             config.repository.path = result["path"]
@@ -280,13 +307,16 @@ def main():
         elif args.action == "safety-download":
             output(download_decision(config))
         elif args.action == "optimization-plan":
-            output(resolve(config, detect()))
+            output(backend_plan(config) if selected(config) == 'mlx' else resolve(config, detect()))
         elif args.action == "mtp-plan":
+            if selected(config) == 'mlx':
+                output({'backend': 'mlx', 'mode': 'unavailable', 'note': 'native MTP is unavailable on the first Apple backend'})
+                return
             output({**speculation_plan(config), "installed_source_support": installed_support(), "gpu_verified": False})
         elif args.action == 'host-kv-plan':
-            output(host_kv_plan(config))
+            output({'backend': 'mlx', 'enabled': False, 'note': 'unified memory; retained KV is unavailable in this release'} if selected(config) == 'mlx' else host_kv_plan(config))
         elif args.action == "tuning-grid":
-            output(tuning_grid(config, detect()))
+            output({'backend': 'mlx', 'status': 'unavailable', 'note': 'CUDA tuning grid does not apply to Metal'} if selected(config) == 'mlx' else tuning_grid(config, detect()))
         elif args.action == "preflight":
             result = preflight(config)
             output(result)

@@ -29,6 +29,8 @@ def plan(config, environ=None):
     spec["enable_adaptive_verification"] = True
     result.update(mode="adaptive", engine_options={"compilation_config": {"cudagraph_mode": "FULL_AND_PIECEWISE"}},
                   environment={"VLLM_USE_V2_MODEL_RUNNER": "1", "VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN": str(context)})
+    if config.mtp_nonblocking_confidence_copy:
+        result['environment']['ORYN_MTP_NONBLOCKING_D2H'] = '1'
     return result
 
 

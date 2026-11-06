@@ -12,6 +12,36 @@ from budian.cli import main
 
 
 class CliTests(unittest.TestCase):
+    def test_apple_init_uses_native_defaults_without_loading_cuda(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'apple.json'
+            with patch('sys.argv',['oryn','--config',str(path),'init']), \
+                 patch('budian.backends.platform.system',return_value='Darwin'), \
+                 patch('budian.backends.platform.machine',return_value='arm64'), patch('builtins.print'):
+                main()
+            saved=json.loads(path.read_text())
+            self.assertEqual(saved['max_num_seqs'],1)
+            self.assertEqual(saved['activation_dtype'],'auto')
+            self.assertFalse(saved['enable_auto_tool_choice'])
+            self.assertEqual(saved['repository']['path'],'')
+
+    def test_explicit_apple_foreground_flags_keep_linux_configuration_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            model=root/'model'
+            model.mkdir()
+            path=root/'apple.json'
+            fake={'ready':True,'verification_status':'unverified','warnings':[]}
+            argv=['oryn','serve',str(model),'--config',str(path),'--backend','mlx','--max-model-len','8192']
+            with patch('sys.argv',argv), patch.dict(os.environ,{'BUDIAN_API_KEY':'fixture-key'}), \
+                 patch('budian.cli.preflight',return_value=fake), patch('budian.worker.run',new_callable=AsyncMock), patch('builtins.print'):
+                main()
+            saved=json.loads(path.read_text())
+            self.assertEqual(saved['inference_backend'],'mlx')
+            self.assertEqual(saved['max_num_seqs'],1)
+            self.assertEqual(saved['activation_dtype'],'auto')
+            self.assertFalse(saved['enable_auto_tool_choice'])
+
     def test_duplicate_foreground_serve_does_not_overwrite_running_configuration(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

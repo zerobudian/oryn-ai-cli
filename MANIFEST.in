@@ -9,3 +9,5 @@ recursive-include examples *.json
 recursive-include tests *.py
 recursive-include tests *.json
 recursive-include tools *.py
+recursive-include budian/patches *.json
+recursive-include upstream/patches *.patch *.md

@@ -59,6 +59,33 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_mlx_unhealthy_backend_stops_supervisor_without_hardware_claim(self):
+        from test_core import fixture
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            fixture(root)
+            backend=root/'synthetic_backend.py'
+            backend.write_text('import time\nborn=time.monotonic()\n'+FAKE_BACKEND.replace(
+                "return {'synthetic':True}","return JSONResponse({'synthetic':True},status_code=503 if time.monotonic()-born>2 else 200)"))
+            config=Config(inference_backend='mlx',activation_dtype='auto',enable_auto_tool_choice=False,
+                          max_num_seqs=1,state_dir=str(root/'state'),port=free_port(),backend_port=free_port(),
+                          shutdown_timeout_seconds=1,load_timeout_seconds=10)
+            while config.port==config.backend_port:config.backend_port=free_port()
+            config.repository.path=str(root)
+            # Keep the model's own config separate from the service configuration.
+            path=root/'service-config.json'
+            config.save(path)
+            script=("import asyncio,sys; from unittest.mock import patch; from budian.worker import run; "
+                    "report={'problems':[],'execution':{'backend':'mlx','options':{},'selected_gpus':[]}}; "
+                    "a=patch('budian.apple.preflight',return_value=report); a.start(); "
+                    "b=patch('budian.worker.command',return_value=[sys.executable,sys.argv[2],'--port',sys.argv[3]]); b.start(); "
+                    "asyncio.run(run(sys.argv[1]))")
+            result=subprocess.run([sys.executable,'-c',script,str(path),str(backend),str(config.backend_port)],
+                                  env={**os.environ,'BUDIAN_API_KEY':'fixture-key'},capture_output=True,timeout=20)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(status(config)['phase'],'backend_failed',result.stderr.decode()[-500:])
+            self.assertFalse(status(config)['running'])
+
     def test_record_write_failure_reaps_the_new_supervisor(self):
         with tempfile.TemporaryDirectory() as d:
             c = Config(state_dir=d)

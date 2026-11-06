@@ -1,0 +1,45 @@
+{
+  "version": "0.4.0",
+  "checks": [
+    "installed version",
+    "imports isolated installed package",
+    "MLX adapter imports without eager Metal loading",
+    "installed upstream patch manifest matches source",
+    "all installed Python modules match checkout",
+    "one importable plugin entry point",
+    "legacy and Oryn entry points retained",
+    "new installed cache bridge denies missing backend key",
+    "installed numeric validation rejects huge integer",
+    "CLI help outside checkout",
+    "blank model init",
+    "no guessed model sources",
+    "ZDR default and CPU offload disabled",
+    "CLI huge integer is structured error without traceback",
+    "invalid setting preserves config bytes",
+    "blank source download fails without substitution",
+    "native MTP default configured only when enabled",
+    "CPU KV planning default disabled",
+    "installed backend plan retains platform default",
+    "stop idle service is harmless",
+    "wheel contains exact current code",
+    "wheel original Apache license preserved",
+    "wheel upstream local decision license preserved",
+    "wheel MLX-LM MIT license preserved",
+    "sdist contains exact current code",
+    "sdist includes strict build and cache validation tools",
+    "installed dependency metadata consistent"
+  ],
+  "passed": 27,
+  "code_modules_compared": 32,
+  "artifacts": {
+    "oryn_ai_cli-0.4.0-py3-none-any.whl": {
+      "bytes": 127200,
+      "sha256": "f43a3481eb20253bfd8cd26cf815b4660c3ae35fa21d5410f9812194bbc41e09"
+    },
+    "oryn_ai_cli-0.4.0.tar.gz": {
+      "bytes": 482395,
+      "sha256": "e70207a160d84bcbe0cbe5e87f11a5fa7da87dde0c725472bcaf38db50aba6fe"
+    }
+  },
+  "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution"
+}
