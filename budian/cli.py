@@ -47,7 +47,7 @@ def serve(args):
         if args.dtype is None:
             config.activation_dtype = 'auto'
         config.enable_auto_tool_choice = False
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "adaptive_admission", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -139,6 +139,9 @@ def main():
     sub.add_parser("init")
     sub.add_parser("gpu")
     sub.add_parser('backend-plan')
+    sub.add_parser('admission-plan', help='show bounded adaptive admission policy without loading weights')
+    recover = sub.add_parser('restore-ready-config', help='write last-ready configuration to a new file; does not restart')
+    recover.add_argument('--output', required=True)
     sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
@@ -187,6 +190,12 @@ def main():
     server.add_argument("--dtype", choices=["auto", "bfloat16", "half", "float32"])
     server.add_argument("--max-model-len", type=int)
     server.add_argument("--max-num-seqs", type=int)
+    server.add_argument('--adaptive-admission', action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument('--admission-queue-size', type=int)
+    server.add_argument('--admission-queue-timeout-seconds', type=float)
+    server.add_argument('--admission-token-budget', type=int)
+    server.add_argument('--admission-long-prompt-tokens', type=int)
+    server.add_argument('--admission-long-concurrency', type=int)
     server.add_argument("--tensor-parallel-size", "-tp", type=int)
     server.add_argument("--gpu-memory-utilization", type=float)
     server.add_argument("--kv-cache-dtype")
@@ -200,6 +209,7 @@ def main():
     server.add_argument("--mtp-draft-tokens", type=int)
     server.add_argument("--enable-adaptive-verification", dest="mtp_adaptive_verification", action=argparse.BooleanOptionalAction, default=None)
     server.add_argument('--mtp-nonblocking-confidence-copy', action=argparse.BooleanOptionalAction, default=None)
+    server.add_argument('--mtp-cpu-cost-optimization', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--mtp-profile-context-len", type=int)
     server.add_argument("--tool-call-parser")
     server.add_argument("--reasoning-parser")
@@ -231,6 +241,14 @@ def main():
             serve(args)
             return
         config = load(args.config)
+        if args.action == 'admission-plan':
+            from .admission import policy
+            output(policy(config))
+            return
+        if args.action == 'restore-ready-config':
+            from .recovery import restore
+            output(restore(config, args.output))
+            return
         if args.action == "config":
             if args.config_action == "set":
                 parts = args.key.split(".")

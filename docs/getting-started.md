@@ -2,7 +2,7 @@
 
 本项目是 vLLM 的控制层和量化插件，不是包含全部 CUDA 库的独立二进制。Python 3.11+、Linux；目标机器先安装相互匹配的 NVIDIA 驱动、CUDA PyTorch、vLLM 及所需 kernel 依赖。固定上游适配依据为 ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77；跨版本须复核内部 API。源码备份保留所有上游架构，不代表同一个 wheel 可以运行在所有卡上。
 
-当前版本 0.5.0，完整入口见 [文档索引](README.md)，所有字段见 [配置参考](configuration.md)。推荐 RTX 5090／RTX PRO 6000 Blackwell；既定验收权重为 FP8／FP4，KV 独立选择 BF16／FP8。[NVFP4](nvfp4-compatibility.md) 仅预留加载兼容，不在测试范围内。`--dtype bfloat16` 指激活 dtype，不是切换到整模型 BF16 发行版。
+当前版本 0.6.0，完整入口见 [文档索引](README.md)，所有字段见 [配置参考](configuration.md)。推荐 RTX 5090／RTX PRO 6000 Blackwell；既定验收权重为 FP8／FP4，KV 独立选择 BF16／FP8。[NVFP4](nvfp4-compatibility.md) 仅预留加载兼容，不在测试范围内。`--dtype bfloat16` 指激活 dtype，不是切换到整模型 BF16 发行版。
 
 本页的 CUDA/vLLM 安装与命令针对 Linux/NVIDIA。Apple Silicon 新增独立 MLX 图文后端，使用可选依赖和原生格式；安装、命令、默认值与未验收项见 [Apple 专用说明](apple-silicon.md)。先运行 `oryn backend-plan` 查看配置选择。原始 vLLM 另有默认关闭的 [实验 MTP 补丁](../upstream/patches/README.md)，需要显式应用/构建/开启，不能直接视为性能提升。
 
@@ -111,3 +111,5 @@ python tools/build.py
 Python 包构建不等于 CUDA 编译。kernel 测试使用合成契约，真实性能须另行测量。preflight 的 standard 模式对缺少质量凭证发出警告，verified 模式要求匹配证据；二者都不是 GPU 测量报告。
 
 下载失败先检查仓库/commit、鉴权、网络和磁盘；未合并 LoRA 先完成 recipe；kernel 不可用先核对实际 dtype、依赖、CUDA 和目标架构。服务内容日志默认关闭，状态可用 oryn status 查看。完整限制、修复和原始检查记录见 [当前审计](review-0.3.10.md)。重复 serve 不会覆盖已运行服务的启动配置；配置不热更新，调整后需重启。
+
+默认 [自适应准入](adaptive-serving.md) 使用有限公平队列、动态并发/token 预算及 Retry-After。可通过 --no-adaptive-admission 恢复静态路径；128K 总预算不是显存或模型质量承诺。

@@ -59,6 +59,9 @@ def main():
     check('MLX vision adapter imports without optional runtime', Path(mlx_vision.__file__).is_relative_to(Path(budian.__file__).parent) and 'mlx_vlm' not in sys.modules)
     from budian.upstream_patches import manifest
     check('installed upstream patch manifest matches source', manifest() == json.loads((project/'budian/patches/mtp-sm120.json').read_text()))
+    check('installed CPU cost patch manifest matches source', manifest('av-cpu-costs') == json.loads((project/'budian/patches/av-cpu-costs.json').read_text()))
+    from budian import av_cpu
+    check('CPU optimization imports without NumPy or CUDA initialization', av_cpu.np is None)
     installed = Path(budian.__file__).parent
     sources = list((project/'budian').glob('*.py'))
     check('all installed Python modules match checkout', all((installed/p.name).read_bytes() == p.read_bytes() for p in sources))
@@ -91,6 +94,9 @@ def main():
         check('native MTP default configured only when enabled', json.loads(cli('mtp-plan').stdout)['mode'] == 'disabled')
         check('CPU KV planning default disabled', json.loads(cli('host-kv-plan').stdout)['enabled'] is False)
         check('installed backend plan retains platform default', json.loads(cli('backend-plan').stdout)['backend'] in {'vllm','mlx'})
+        check('installed adaptive policy has explicit static rollback and 128K ceiling',
+              json.loads(cli('admission-plan').stdout)['settings']['adaptive_admission'] is True
+              and json.loads(cli('admission-plan').stdout)['settings']['max_model_len'] <= 131072)
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
     wheel = project / f'dist/oryn_ai_cli-{version}-py3-none-any.whl'
@@ -101,6 +107,7 @@ def main():
         check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
         check('wheel MLX-LM MIT license preserved', archive.read('budian/licenses/MLX-LM-MIT.txt') == (project/'budian/licenses/MLX-LM-MIT.txt').read_bytes())
         check('wheel MLX-VLM MIT license preserved', archive.read('budian/licenses/MLX-VLM-MIT.txt') == (project/'budian/licenses/MLX-VLM-MIT.txt').read_bytes())
+        check('wheel CPU patch recipe matches source', archive.read('budian/patches/av-cpu-costs.json') == (project/'budian/patches/av-cpu-costs.json').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
         check('sdist includes strict build and cache validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+name).read() == (project/'tools'/name).read_bytes() for name in ('build.py','restore_sources.py','validate_cache_cpu.py')))

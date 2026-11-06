@@ -136,15 +136,18 @@ def decode_image(url, config, remaining_pixels=None):
             image.close()
             image = converted
         image.info.clear()
-        return image
+        result, image = image, None
+        return result
     except (ImageInputError, Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
-        if image is not None:
-            image.close()
         if isinstance(exc, ImageInputError):
             raise
         raise ImageInputError('invalid or unsupported image data') from exc
     finally:
-        source.close()
+        try:
+            if image is not None:
+                image.close()
+        finally:
+            source.close()
 
 
 class ImageBatch:

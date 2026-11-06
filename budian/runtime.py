@@ -153,6 +153,10 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    from .admission import policy as admission_policy
+    expected['admission_policy'] = admission_policy(config)
+    if config.mtp_enabled and config.mtp_adaptive_verification:
+        expected['mtp_cpu_cost_optimization'] = config.mtp_cpu_cost_optimization
     if config.vision_enabled:
         expected['vision_limits'] = {name: getattr(config, name) for name in
                                      ('vision_max_images', 'vision_max_image_bytes')}
@@ -189,6 +193,8 @@ def preflight(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
     if config.vision_enabled:
         checks += ["vision_weights_and_input"]
+    if config.adaptive_admission:
+        checks += ['adaptive_admission_load_and_cancellation']
     if config.safety_backend != "disabled":
         checks += ["local_safety_quality", "local_safety_latency", "local_safety_no_network", "local_safety_author_parity"]
     results = evidence.get("checks", {})

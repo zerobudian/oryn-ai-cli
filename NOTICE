@@ -27,3 +27,9 @@ upstream/patches/README.md; the original archived snapshot is unchanged.
 The optional Apple vision backend calls MLX-VLM 0.7.12 (MIT), currently
 Neywa-Labs/mlx-vlm, formerly Blaizzy/mlx-vlm. The original license is preserved
 at budian/licenses/MLX-VLM-MIT.txt. No model weights are included.
+
+budian/av_cpu.py adapts AdaptiveVerificationManager.get_num_tokens from
+vLLM commit ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 (Apache-2.0).
+Modifications elide a redundant single-step cumulative product, reuse a
+computed token sum, and add exact-source/SM120 gating and rollback controls.
+Original vLLM copyright, license and source archive are retained.

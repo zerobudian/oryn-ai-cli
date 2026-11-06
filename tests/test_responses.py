@@ -14,6 +14,8 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
     async def test_strict_mode_checks_original_responses_fields(self):
         seen = []
         def handler(request):
+            if request.url.path == '/tokenize':
+                return httpx.Response(404)
             seen.append(request)
             return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
         for mode in ("strict", "compatible"):
@@ -56,6 +58,8 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
     async def test_gateway_uses_same_chat_admission_and_local_gate_path(self):
         seen = []
         def handler(request):
+            if request.url.path == '/tokenize':
+                return httpx.Response(404)
             seen.append(request)
             return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
                                              "usage": {"prompt_tokens": 3, "completion_tokens": 1}})

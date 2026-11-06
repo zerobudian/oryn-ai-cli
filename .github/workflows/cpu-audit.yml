@@ -38,6 +38,12 @@ jobs:
         run: >-
           python tools/audit.py --output audit-results
           --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77
+      - name: Replay adaptive scheduling and measure actual upstream CPU math
+        run: |
+          python tools/replay_admission.py --output audit-results/admission-replay.json
+          python tools/benchmark_av_cpu.py \
+            --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 \
+            --output audit-results/av-cpu-benchmark.json
       - name: Build Python packages
         run: |
           python -m pip wheel . --no-deps --no-build-isolation --wheel-dir dist

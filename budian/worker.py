@@ -73,6 +73,8 @@ async def _run(config, path):
             raise ValueError('; '.join(patch['problems']))
         env.update(runtime_environment(config, execution))
     env['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
+    from .av_cpu import environment as cpu_cost_environment
+    env.update(cpu_cost_environment(config, execution) if engine == 'vllm' else {'ORYN_AV_CPU_COST_OPTIMIZATION': '0'})
     mtp = speculation_plan(config)
     host = host_kv_plan(config)
     native = native_loading(config.repository.path)
@@ -81,11 +83,19 @@ async def _run(config, path):
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
     state = Path(config.state_dir) / "health.json"
+    last_phase = None
     def health(phase):
+        nonlocal last_phase
+        if phase == last_phase:
+            return
         metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine}
         if native:
             metadata["native_loading"] = native
         write_metadata(state, metadata)
+        if phase == 'ready':
+            from .recovery import save_ready
+            save_ready(config, execution)
+        last_phase = phase
     server = None
     stopping = False
     backend_unhealthy = False
@@ -152,6 +162,12 @@ async def _run(config, path):
                     await asyncio.sleep(1)
                 health("backend_failed")
                 server.should_exit = True
+            except Exception:
+                # A failed state/checkpoint write must not silently kill only
+                # the watchdog while leaving an unmonitored service running.
+                backend_unhealthy = True
+                server.should_exit = True
+                signal_backend(signal.SIGTERM)
             finally:
                 if monitor is not None:
                     await monitor.aclose()
