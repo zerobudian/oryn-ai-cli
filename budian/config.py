@@ -61,6 +61,10 @@ class Config:
     temperature: float = 0.6
     top_p: float = 0.95
     vision_enabled: bool = False
+    vision_max_images: int = 8
+    vision_max_image_bytes: int = 16 * 1024 * 1024
+    vision_max_image_pixels: int = 20_000_000
+    vision_max_total_pixels: int = 40_000_000
     mtp_enabled: bool = False
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
@@ -98,6 +102,11 @@ class Config:
     def validate(self):
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
+        for name, maximum in (('vision_max_images', 64), ('vision_max_image_bytes', 256 * 1024 * 1024),
+                              ('vision_max_image_pixels', 1_000_000_000), ('vision_max_total_pixels', 2_000_000_000)):
+            value = getattr(self, name)
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise ValueError(f'{name} must be an integer in 1..{maximum}')
         if not isinstance(self.inference_backend, str) or self.inference_backend not in {'auto', 'vllm', 'mlx'}:
             raise ValueError('inference_backend must be auto, vllm or mlx')
         if self.mlx_memory_limit_gib is not None and (not finite_number(self.mlx_memory_limit_gib) or self.mlx_memory_limit_gib <= 0):

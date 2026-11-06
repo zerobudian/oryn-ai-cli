@@ -1,0 +1,18 @@
+{
+  "results": [
+    {
+      "mode": "previous",
+      "decoded_bytes": 8388608,
+      "elapsed_s": 0.032146360000297136,
+      "peak_traced_temporary_bytes": 22369698
+    },
+    {
+      "mode": "chunked",
+      "decoded_bytes": 8388608,
+      "elapsed_s": 0.025655346999883477,
+      "peak_traced_temporary_bytes": 230404
+    }
+  ],
+  "decoded_lengths_match": true,
+  "scope": "separate CPU processes, one synthetic Base64 payload with input string allocated before tracemalloc; validator temporaries only, no actual image decode/model/GPU or throughput measurement"
+}

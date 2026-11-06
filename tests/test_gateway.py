@@ -105,6 +105,29 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,not%%%base64"}}]}]})
         self.assertEqual(r.status_code, 400)
+
+    async def test_duplicate_images_validate_once_per_request_and_count_limits_apply(self):
+        from budian.vision import validate_inline
+        self.config.vision_enabled=True
+        part={'type':'image_url','image_url':{'url':'data:image/png;base64,AAAA'}}
+        body={'messages':[{'role':'user','content':[part,part]}]}
+        with patch('budian.gateway.validate_inline',wraps=validate_inline) as validate:
+            response=await self.client.post('/v1/chat/completions',json=body)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(validate.call_count,1)
+            response=await self.client.post('/v1/chat/completions',json=body)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(validate.call_count,2)  # no cross-request validation cache
+        self.config.vision_max_images=1
+        self.assertEqual((await self.client.post('/v1/chat/completions',json=body)).status_code,413)
+
+    async def test_image_binary_byte_limit_rejects_before_forward(self):
+        self.config.vision_enabled=True
+        self.config.vision_max_image_bytes=2
+        response=await self.post(messages=[{'role':'user','content':[{'type':'image_url',
+                                   'image_url':{'url':'data:image/png;base64,AAAA'}}]}])
+        self.assertEqual(response.status_code,413)
+        self.assertEqual(self.seen,[])
         self.assertEqual(self.seen, [])
 
     async def test_inference_timeout_still_returns_error(self):

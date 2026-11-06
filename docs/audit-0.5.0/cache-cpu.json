@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "handler_source": "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/entrypoints/serve/dev/cache/api_router.py",
+  "checks": [
+    "private cache-only route and native multimodal handlers",
+    "native false response keeps gateway expired and retries",
+    "native success rotates namespace and external reset preserves arguments"
+  ],
+  "scope": "exact upstream handler function bodies; synthetic engine, no CUDA or KV transfer"
+}

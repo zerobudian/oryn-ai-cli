@@ -37,6 +37,9 @@ def source_contract(root):
                     "matched": all(s in mxfp4 for s in ("self.mxfp4_backend, self.experts_cls", "self.is_k3_situ_aiter", "self.is_k3_situ_int4_gfx942"))})
     args = (root / "vllm/engine/arg_utils.py").read_text()
     results.append({"symbol": "cudagraph capture size CLI", "matched": '"--cudagraph-capture-sizes"' in args})
+    results.append({'symbol': 'multimodal image-count CLI and EngineArgs contract',
+                    'matched': '"--limit-mm-per-prompt"' in args and 'limit_mm_per_prompt:' in args
+                    and 'limit_mm_per_prompt=self.limit_mm_per_prompt' in args})
     linear = (root / "vllm/model_executor/layers/linear.py").read_text()
     results.append({"symbol": "linear loader-v2 registration", "matched": "def register_weight_loader_v2_supported_method" in linear})
     results.append({"symbol": "generic MTP adaptive verification flag and online estimator", "matched": source_support(root / "vllm")})

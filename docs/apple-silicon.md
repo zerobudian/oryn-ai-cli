@@ -1,8 +1,8 @@
-# Apple Silicon 文本后端（0.4.0）
+# Apple Silicon 图文后端（0.5.0）
 
 Oryn 可以选择 vLLM/CUDA 或本地 MLX。`inference_backend=auto` 在原生 macOS arm64 选择 MLX，其余环境保持 vLLM。不会在缺少 Metal 时偷偷回退到 CPU，也不会把 NVIDIA 的 kernel、KV 卸载池或 NVFP4 检查点当成 Metal 实现。
 
-本轮已实现真实 MLX 加载和生成调用，并用独立 Linux MLX CPU 环境执行随机小模型烟测。**尚无 Apple Metal、真实 Oryn 权重、128K、视觉、MTP 或吞吐验收**；verified 模式因此暂不支持 Apple。模型仓库和 Apple 导出路径仍待用户提供，默认没有临时地址。
+文本调用 MLX-LM；vision_enabled=true 时实际调用 MLX-VLM 0.7.12 的模型、图像 processor 和生成路径。两条路径均有独立 Linux MLX CPU 的随机小模型烟测。**尚无 Apple Metal、真实 Oryn 权重、128K、真实模型视觉质量、MTP 或吞吐验收**；verified 模式因此暂不支持 Apple。模型仓库和 Apple 导出路径仍待用户提供，默认没有临时地址。
 
 ## 安装与启动
 
@@ -26,11 +26,19 @@ oryn --config apple.json status
 oryn --config apple.json stop
 ```
 
+图片模式可使用 [Apple 图片配置](../examples/apple-vision.json)，或首次启动时添加 `--enable-vision`。图片安装和启动命令：
+
+```bash
+python -m pip install '.[apple-vision]'
+oryn serve /path/to/merged-mlx-vlm --backend mlx --enable-vision --config apple-vision.json \
+  --served-model-name oryn --max-model-len 8192
+```
+
 MLX 依赖为按平台安装的可选项：mlx-lm 0.32.2、mlx 0.32.4、Transformers 5.x 和 psutil 7.x。Linux 默认安装不引入这些运行时。依赖许可见 [第三方说明](../THIRD_PARTY_NOTICES.md)。
 
-## 首版能力矩阵
+## 当前能力矩阵
 
-| 能力 | Apple 首版 |
+| 能力 | Apple 当前能力 |
 |---|---|
 | 本地文本 chat/completions | 支持，受真实模型类和 tokenizer 支持限制 |
 | SSE、usage、温度、top_p、32-bit seed、文本 stop | 支持；stop 跨分片匹配，不输出未完成的 stop 前缀 |
@@ -38,7 +46,8 @@ MLX 依赖为按平台安装的可选项：mlx-lm 0.32.2、mlx 0.32.4、Transfor
 | n / 并行执行 | n=1，max_num_seqs=1，单个 MLX 专用线程 |
 | 数据留存 | 仅 ZDR；每请求独立 prompt KV，不持久化请求或 KV |
 | 工具调用、结构化输出、logprobs、非零惩罚、logit bias、echo | 暂不支持，明确返回错误，不静默丢弃有语义的设置 |
-| 视觉、原生 MTP、CUDA parser/graph/backend 选项 | 暂不支持，配置预检阻止 |
+| 图片 | vision_enabled=true + apple-vision 依赖 + 实际 MLX-VLM 导出，接受内联 PNG/JPEG/WebP；CPU 路径已测，Metal/真实模型未验收 |
+| 原生 MTP、CUDA parser/graph/backend 选项 | 暂不支持，配置预检阻止 |
 | 长期 KV、CPU KV 卸载 | 暂不支持；统一内存不是显存之外的第二个容量池 |
 | NVIDIA FP8/FP4 × BF16/FP8 KV 四组验收 | 保持原范围；Apple 独立记录，不替代该矩阵 |
 
@@ -57,7 +66,8 @@ ZDR 仍指应用不持久化请求；不承诺物理内存清零、系统 swap�
 ## 已做的验证
 
 - 新增后端选择、macOS PID 重用、上下文/格式/内存门禁、鉴权、协议、取消、清理失败和共享网关回归。
+- 0.5.0 的 [文本 CPU 复核](audit-0.5.0/mlx-cpu.json) 和 [视觉 CPU 烟测](audit-0.5.0/vlm-cpu.json) 独立记录当前真实库调用，不代表 Metal 或主模型通过。
 - [真实 MLX CPU 烟测](audit-0.4.0/mlx-cpu.json)：随机 tiny Llama + 合成 tokenizer，真实加载并执行生成；流式/非流式 greedy 内容与 usage 一致，超长输入被拒绝后引擎仍可用。这不是 Oryn 或 Metal 测试。
-- 来源与固定版本的 [接口记录](audit-0.4.0/mlx-sources.json)。完整交付状态见 [本轮审查](review-0.4.0.md)。
+- 来源与固定版本的 [接口记录](audit-0.4.0/mlx-sources.json)。0.4.0 历史状态见 [旧版审查](review-0.4.0.md)；本轮见 [0.5.0 审查](review-0.5.0.md)。
 
-后续 Apple 硬件验收应覆盖真实导出权重、数值/质量、实际模板、内存压力、取消、长上下文、TTFT/TPOT/吞吐；据结果决定是否扩展并发、保留 KV、工具、视觉和 MTP。
+图片处理、专项优化及其范围见 [0.5.0 图片说明](vision-optimization.md) 和 [审查报告](review-0.5.0.md)。后续 Apple 硬件验收应覆盖真实导出权重、数值/视觉质量、实际模板、内存压力、取消、长上下文、TTFT/TPOT/吞吐；据结果决定并发、保留 KV、工具和 MTP 的后续扩展。

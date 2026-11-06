@@ -1,4 +1,4 @@
-# 全部配置参考（0.4.0）
+# 全部配置参考（0.5.0）
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
@@ -59,7 +59,11 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `max_output_tokens` | `4096` | 每条请求可设置的输出上限，正整数。 |
 | `temperature` | `0.6` | 默认采样温度 0..2。 |
 | `top_p` | `0.95` | 默认采样 top-p，(0,1]。 |
-| `vision_enabled` | `false` | 默认关闭；启用仍需真实视觉权重支持，仅接受内联 Base64 图片。 |
+| `vision_enabled` | `false` | 默认关闭；启用仍需实际视觉权重。Apple 切换到 MLX-VLM，需 apple-vision 依赖；CLI --enable-vision；只接受内联图片。 |
+| `vision_max_images` | `8` | 整个对话的图片出现次数，1..64；两后端校验，NVIDIA 同步为引擎 limit_mm_per_prompt。 |
+| `vision_max_image_bytes` | `16777216` | 单图解码后的压缩文件字节上限，1..256MiB；两后端校验，仍受 max_body_bytes 限制。 |
+| `vision_max_image_pixels` | `20000000` | Apple 单图像素，1..10亿；在调用 codec 前读尺寸检查。NVIDIA 仍由实际 vLLM processor 处理像素。 |
+| `vision_max_total_pixels` | `40000000` | Apple 全请求像素，1..20亿；重复图按出现次数计入，超限前拒绝下一张解码。 |
 | `mtp_enabled` | `false` | 默认关闭；真实 MTP 权重确认后显式开启。 |
 | `mtp_draft_tokens` | `1` | 草稿长度上限 1..8；不是最佳长度或每步固定预算。 |
 | `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |

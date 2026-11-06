@@ -128,11 +128,29 @@ class MlxAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.engine.guard.locked())
         self.assertIsNone(self.engine.job)
 
+    async def test_stream_handoff_stops_probe_even_if_it_swallows_task_cancel(self):
+        def long_output(body,maximum,job):
+            for i in range(100):
+                yield SimpleNamespace(text='x',finish_reason='length' if i==99 else None,
+                                      prompt_tokens=7,generation_tokens=i+1)
+        async def swallowing_probe(request):
+            try:await asyncio.sleep(.01)
+            except asyncio.CancelledError:pass
+            return False
+        self.engine._responses=long_output
+        with patch('budian.mlx_backend.Request.is_disconnected',swallowing_probe):
+            response=await asyncio.wait_for(self.client.post('/v1/completions',json={'prompt':'synthetic','max_tokens':128,'stream':True}),2)
+        self.assertEqual(response.status_code,200,response.text)
+        parts=[json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: {')]
+        self.assertEqual(''.join(p['choices'][0].get('text','') for p in parts),'x'*100)
+        self.assertIn('data: [DONE]',response.text)
+
     async def test_cleanup_failure_blocks_engine_reuse(self):
         def failed():raise RuntimeError('synthetic cleanup failure')
         self.engine.core.clear_cache=failed
         response=await self.client.post('/v1/completions',json={'prompt':'synthetic'})
         self.assertEqual(response.status_code,503)
+        self.assertEqual(response.json()['error']['type'],'server_error')
         response=await self.client.post('/v1/completions',json={'prompt':'next'})
         self.assertEqual(response.status_code,503)
 

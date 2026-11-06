@@ -15,6 +15,6 @@ def plan(config):
     return {'backend': backend, 'requested': config.inference_backend,
             'platform': platform.system(), 'machine': platform.machine(),
             'capabilities': {'text': True, 'streaming': True,
-                             'tools': backend == 'vllm', 'vision': backend == 'vllm',
+                             'tools': backend == 'vllm', 'vision': backend == 'vllm' or config.vision_enabled,
                              'mtp': backend == 'vllm', 'retained_kv': backend == 'vllm'},
             'status': 'configuration_only', 'hardware_execution_verified': False}

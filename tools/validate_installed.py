@@ -55,6 +55,8 @@ def main():
     from budian import mlx_backend
     check('MLX adapter imports without eager Metal loading',
           Path(mlx_backend.__file__).is_relative_to(Path(budian.__file__).parent) and 'mlx' not in sys.modules and 'mlx.core' not in sys.modules)
+    from budian import mlx_vision
+    check('MLX vision adapter imports without optional runtime', Path(mlx_vision.__file__).is_relative_to(Path(budian.__file__).parent) and 'mlx_vlm' not in sys.modules)
     from budian.upstream_patches import manifest
     check('installed upstream patch manifest matches source', manifest() == json.loads((project/'budian/patches/mtp-sm120.json').read_text()))
     installed = Path(budian.__file__).parent
@@ -98,6 +100,7 @@ def main():
         check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
         check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
         check('wheel MLX-LM MIT license preserved', archive.read('budian/licenses/MLX-LM-MIT.txt') == (project/'budian/licenses/MLX-LM-MIT.txt').read_bytes())
+        check('wheel MLX-VLM MIT license preserved', archive.read('budian/licenses/MLX-VLM-MIT.txt') == (project/'budian/licenses/MLX-VLM-MIT.txt').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
         check('sdist includes strict build and cache validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+name).read() == (project/'tools'/name).read_bytes() for name in ('build.py','restore_sources.py','validate_cache_cpu.py')))

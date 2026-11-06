@@ -10,6 +10,7 @@
 |---|---|---|
 | vLLM | 插件/控制层所依赖的独立推理框架；完整上游源码归档保留全部平台实现 | licenses/vLLM-Apache-2.0.txt |
 | MLX / MLX-LM | Apple 可选推理依赖，MIT；不随本项目 wheel 捆绑运行时或权重 | budian/licenses/MLX-LM-MIT.txt 及各包原始许可 |
+| MLX-VLM | Apple 可选视觉推理依赖，MIT；不捆绑运行时、权重 | budian/licenses/MLX-VLM-MIT.txt |
 | IamBusy/OpenJev-Vision | budian/openjev06.py 改编了其提示/读出与 uncached scalar-head 路径；修改点写在 NOTICE 与第三方声明中 | licenses/OpenJev-Apache-2.0.txt |
 | Mapika/decider | 可选本地决策 SDK，不是远程分类 API | licenses/decider-Apache-2.0.txt |
 

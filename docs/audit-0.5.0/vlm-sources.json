@@ -1,0 +1,16 @@
+{
+  "release": "mlx-vlm==0.7.12",
+  "canonical_repository": "https://github.com/Neywa-Labs/mlx-vlm",
+  "former_repository": "Blaizzy/mlx-vlm",
+  "reference_commit": "dcea7877909c4cbf970457130a5345693f23669b",
+  "wheel_sha256": "0412a883ed5f0ee2fe65e6c050819ae586ac76f1811f94a373b6293e92568e37",
+  "inspected_release_files": {
+    "mlx_vlm/utils.py": "d67f2f49bff354bad36cc4adebb375ad0bcee5fbca74976b5fcda29ef4e78c5e",
+    "mlx_vlm/generate/dispatch.py": "d59a966e28be03e81b9ca9e5bcd05f78c92250ffe77c7e059099480a76271ede",
+    "mlx_vlm/generate/ar.py": "830e5b00d796d55fbffa3818df80c8d668009e0e98a2b02f6a5ebcd327ac5f6e",
+    "mlx_vlm/prompt_utils.py": "e92a9fe00c473ceef3cc61e6e66df6108b59feb5f0318840e91f97373197d88b",
+    "mlx_vlm/vision_cache.py": "7c6b856d1ccdc1a67dcb11ce7007411f78e7c3a87e9f2fa17279d335f215634d",
+    "mlx_vlm/models/llava/processing_llava.py": "7c281e545b3dd2830fd0094cdc618b68d6dcb0ebcda9ab6af09359c810b57ae8"
+  },
+  "notes": "inspected published release APIs; no vendored MLX-VLM runtime. Strict HF image kwargs compatibility handled per processor instance; no checkpoint Python model_file allowed."
+}

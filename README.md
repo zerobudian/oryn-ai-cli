@@ -14,7 +14,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
-> **Apple Silicon 首版：共享 CLI/API，独立 MLX 文本后端。** 已编码并通过随机小模型的真实 MLX CPU 烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/视觉/MTP/保留 KV 暂不支持；见 [Apple 使用与边界](docs/apple-silicon.md)。SM120 另提供 [可逆 MTP 上游补丁](upstream/patches/README.md)，默认关闭，未宣称 GPU 提速。
+> **Apple Silicon 图文后端：共享 CLI/API，文本走 MLX-LM、图片走 MLX-VLM。** 已通过随机小模型的真实 MLX CPU 图文烟测；Apple Metal 与真实 Oryn 权重尚未验收。默认 ZDR、单任务，工具/MTP/保留 KV 暂不支持；见 [Apple 使用](docs/apple-silicon.md) 和 [图片优化](docs/vision-optimization.md)。SM120 的 [MTP 上游补丁](upstream/patches/README.md) 仍默认关闭。
 
 ## 项目宗旨
 
@@ -136,7 +136,7 @@ MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-ve
 
 ## 审计、构建和恢复
 
-当前软件版本 **0.4.0**：[计划与目标](docs/apple-and-upstream-plan.md)、[本轮实现与审查](docs/review-0.4.0.md)、[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
+当前软件版本 **0.5.0**：[本轮计划](docs/vision-optimization-plan.md)、[实现与审查](docs/review-0.5.0.md)、[全代码复审基线](docs/review-0.3.10.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
@@ -160,7 +160,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.4.0；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.5.0；详细记录也可查看仓库提交历史。
+
+0.5.0：补齐 Apple MLX-VLM 图片后端；分块 Base64 校验、请求内重复图解码复用、单次 processor 与扩展 token 预算、原生视觉 prefill、图片/帧/像素限制及 ZDR 清理。修复 processor 参数兼容和流式交接取消问题。NVIDIA 图片数量预算同步；未验证 GPU 吞吐或真实视觉质量。
 
 0.4.0：增加 Apple Silicon/MLX 文本后端、平台可选依赖、统一内存预算、取消/清理与进程监控；新增默认关闭、SM120 专用、精确哈希校验和可回退的原生 MTP 置信度 D2H 上游补丁。Apple Metal、私有权重及补丁 GPU 表现未验证。
 

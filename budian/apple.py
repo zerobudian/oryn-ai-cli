@@ -11,9 +11,9 @@ from .config import finite_number
 from .model import inspect_model, json_object
 
 
-def detect(model_path=''):
+def detect(model_path='', vision=False):
     packages = {}
-    for name in ('mlx', 'mlx-lm', 'psutil'):
+    for name in ('mlx', 'mlx-lm', 'psutil', *(('mlx-vlm', 'Pillow') if vision else ())):
         try:
             packages[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -26,6 +26,8 @@ def detect(model_path=''):
         command = [sys.executable, '-m', 'budian.mlx_backend', '--probe']
         if model_path:
             command += ['--model', model_path]
+        if vision:
+            command += ['--vision']
         try:
             probe = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30,
                                    env={**os.environ, 'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1'})
@@ -66,8 +68,8 @@ def constraints(config):
         problems.append('MLX first release requires tensor_parallel_size=1 and max_num_seqs=1')
     if config.retention != 'zdr' or config.cpu_kv_cache_gib != 0:
         problems.append('MLX first release requires ZDR and disables retained/CPU-offloaded KV')
-    if config.vision_enabled or config.mtp_enabled:
-        problems.append('MLX first release supports text only; vision and native MTP are unavailable')
+    if config.mtp_enabled:
+        problems.append('native MTP is unavailable on the MLX backend')
     if config.kv_cache_dtype != 'auto':
         problems.append('MLX uses its checkpoint-native KV dtype; CUDA BF16/FP8 KV overrides are unavailable')
     if config.activation_dtype != 'auto':
@@ -87,6 +89,11 @@ def constraints(config):
 def checkpoint_problems(config, report):
     source = json_object((Path(config.repository.path) / 'config.json').read_text())
     problems = []
+    if config.vision_enabled:
+        if source.get('model_file'):
+            problems.append('MLX-VLM checkpoint-defined Python model_file is disabled, including local custom code')
+        if not isinstance(source.get('vision_config'), dict) or not source['vision_config']:
+            problems.append('MLX-VLM requires an actual declared vision_config')
     quant = source.get('quantization')
     other = report.get('quantization_config')
     if (other and other != quant) or (Path(config.repository.path) / 'hf_quant_config.json').exists():
@@ -115,16 +122,20 @@ def checkpoint_problems(config, report):
 
 def preflight(config, report=None, hardware=None):
     report = inspect_model(config.repository.path, full_hash=True) if report is None else report
-    hardware = detect(config.repository.path) if hardware is None else hardware
+    hardware = detect(config.repository.path, config.vision_enabled) if hardware is None else hardware
     problems = constraints(config) + checkpoint_problems(config, report)
     if hardware['system'] != 'Darwin' or hardware['machine'] != 'arm64':
         problems.append('MLX Metal serving requires native macOS on Apple Silicon; no automatic CPU fallback')
     packages = hardware['packages']
     if any(not packages.get(name) for name in ('mlx', 'mlx-lm', 'psutil')):
         problems.append('install the Apple optional dependencies: pip install oryn-ai-cli[apple]')
+    if config.vision_enabled and any(not packages.get(name) for name in ('mlx-vlm', 'Pillow')):
+        problems.append('install Apple vision dependencies: pip install oryn-ai-cli[apple-vision]')
     metal = hardware.get('metal') or {}
     if not metal.get('available') or not metal.get('api_supported') or not metal.get('model_supported'):
         problems.append('Metal/API/model-class probe did not establish MLX support')
+    if config.vision_enabled and not metal.get('vision_supported'):
+        problems.append('MLX-VLM did not establish a built-in vision model and chat-template contract')
     memory = None
     try:
         memory = memory_plan(config, metal.get('device', {}))
@@ -133,7 +144,7 @@ def preflight(config, report=None, hardware=None):
     except ValueError as exc:
         problems.append(str(exc))
     warnings = ['Apple backend and actual checkpoint are not hardware-validated in this CPU release',
-                'tools, vision, native MTP and retained KV are unavailable on the first MLX backend']
+                'tools, native MTP and retained KV remain unavailable; image support requires actual MLX-VLM export and separate validation']
     if config.verification_mode == 'verified':
         problems.append('MLX verified mode requires a separate Apple hardware acceptance workflow; unavailable in this release')
     if config.safety_backend != 'disabled':
@@ -145,5 +156,7 @@ def preflight(config, report=None, hardware=None):
             problems.append(str(exc))
     return {'ready': not problems, 'backend': 'mlx', 'problems': problems, 'warnings': warnings,
             'verification_status': 'unverified', 'hardware': hardware, 'memory_plan': memory,
+            'vision_limits': {name: getattr(config, name) for name in ('vision_max_images', 'vision_max_image_bytes',
+                              'vision_max_image_pixels', 'vision_max_total_pixels')} if config.vision_enabled else None,
             'model_fingerprint': report['fingerprint'],
             'execution': {'backend': 'mlx', 'options': {}, 'selected_gpus': [], 'problems': problems}}

@@ -21,6 +21,7 @@ from starlette.requests import ClientDisconnect
 from .config import load
 from .gateway import ManagedStreamingResponse, error, invalid_constant, finite_float
 from .model import json_object
+from .vision import ImageInputError
 
 
 class RequestError(ValueError):
@@ -81,8 +82,18 @@ def validate_request(body, config):
                 raise RequestError('MLX first release accepts text system/user/assistant messages only')
             content = message.get('content')
             if isinstance(content, list):
-                if any(not isinstance(p, dict) or p.get('type') != 'text' or not isinstance(p.get('text'), str) for p in content):
-                    raise RequestError('MLX first release accepts text content only')
+                for part in content:
+                    if not isinstance(part, dict):
+                        raise RequestError('invalid MLX content part')
+                    if part.get('type') == 'text' and isinstance(part.get('text'), str):
+                        continue
+                    if part.get('type') == 'image_url' and config.vision_enabled:
+                        image = part.get('image_url')
+                        if (message['role'] != 'user' or not isinstance(image, dict) or
+                                not isinstance(image.get('url'), str) or image.get('detail', 'auto') not in (None, 'auto')):
+                            raise RequestError('MLX images require user messages, inline data and detail=auto')
+                        continue
+                    raise RequestError('image content requires the enabled MLX vision backend')
             elif not isinstance(content, str):
                 raise RequestError('MLX messages require text content')
     elif not isinstance(body.get('prompt'), str):
@@ -161,11 +172,24 @@ class Engine:
         import mlx.core as mx
         from mlx_lm import load as load_model
         self.core = mx
-        mx.set_memory_limit(self.memory['memory_limit_bytes'])
-        mx.set_cache_limit(self.memory['allocator_cache_limit_bytes'])
         root = Path(self.config.repository.path).resolve(strict=True)
+        self._configure_memory(root)
         self.model, self.tokenizer = load_model(str(root), tokenizer_config={'trust_remote_code': False, 'local_files_only': True},
                                               lazy=False, trust_remote_code=False)
+
+    def _configure_memory(self, root):
+        if self.core.metal.is_available():
+            import psutil
+            from .apple import memory_plan
+            device = self.core.device_info()
+            device['memory_available'] = int(psutil.virtual_memory().available)
+            current = memory_plan(self.config, device)
+            self.memory['memory_limit_bytes'] = min(self.memory['memory_limit_bytes'], current['memory_limit_bytes'])
+            weights = sum(path.stat().st_size for path in root.glob('*.safetensors'))
+            if weights + self.memory['allocator_cache_limit_bytes'] >= self.memory['memory_limit_bytes']:
+                raise ValueError('weights no longer fit the current MLX memory budget after startup allocations')
+        self.core.set_memory_limit(self.memory['memory_limit_bytes'])
+        self.core.set_cache_limit(self.memory['allocator_cache_limit_bytes'])
 
     def submit(self, body):
         maximum, stops = validate_request(body, self.config)
@@ -181,6 +205,11 @@ class Engine:
             self.guard.release()
             raise
         return job
+
+    def multimodal_cache_clearable(self):
+        # No persistent image/feature/prompt caches are installed. Per-request
+        # cleanup finishes before its terminal packet; do not acknowledge early.
+        return self.available() and not self.guard.locked()
 
     def available(self, now=None):
         job = self.job
@@ -248,6 +277,8 @@ class Engine:
             pass
         except RequestError as exc:
             terminal = ('error', (str(exc), 400))
+        except ImageInputError as exc:
+            terminal = ('error', (str(exc), exc.status_code))
         except MemoryError:
             terminal = ('error', ('MLX memory allocation failed', 503))
         except Exception:
@@ -305,6 +336,15 @@ def create_app(config, backend_key, engine):
         ready = engine.available()
         return JSONResponse({'backend': 'mlx', 'ready': ready}, status_code=200 if ready else 503)
 
+    @app.post('/reset_mm_cache')
+    @app.post('/reset_encoder_cache')
+    async def reset_images(request: Request):
+        if not authorized(request):
+            return error('invalid backend key', 401)
+        if not engine.multimodal_cache_clearable():
+            return error('MLX image cleanup is still pending', 409)
+        return {'success': True, 'persistent_cache': False}
+
     @app.post('/v1/chat/completions')
     @app.post('/v1/completions')
     async def completion(request: Request):
@@ -313,6 +353,7 @@ def create_app(config, backend_key, engine):
         job = None
         handed_off = False
         watcher = None
+        watcher_stop = asyncio.Event()
         try:
             data = bytearray()
             async for chunk in request.stream():
@@ -324,7 +365,7 @@ def create_app(config, backend_key, engine):
             if job is None:
                 return error('MLX engine is busy or finishing cancellation', 429, 'rate_limit_error')
             async def watch_disconnect():
-                while not job.future.done():
+                while not watcher_stop.is_set() and not job.stopped.is_set() and not job.future.done():
                     if await request.is_disconnected():
                         job.cancel()
                         return
@@ -332,7 +373,7 @@ def create_app(config, backend_key, engine):
             watcher = asyncio.create_task(watch_disconnect())
             first = await job.next()
             if first[0] == 'error':
-                return error(*first[1])
+                return error(*first[1], 'server_error' if first[1][1] >= 500 else 'invalid_request_error')
             identifier, created = 'cmpl-'+uuid.uuid4().hex, int(time.time())
             chat = request.url.path == '/v1/chat/completions'
             def packet(choice, usage=None):
@@ -370,6 +411,7 @@ def create_app(config, backend_key, engine):
                     finally:
                         await cancel()
                 response = ManagedStreamingResponse(events(), cleanup=cancel, media_type='text/event-stream', headers={'Cache-Control': 'no-store'})
+                watcher_stop.set()
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
                 handed_off = True
@@ -379,7 +421,7 @@ def create_app(config, backend_key, engine):
                 text.append(item[1])
                 item = await job.next()
             if item[0] == 'error':
-                return error(*item[1])
+                return error(*item[1], 'server_error' if item[1][1] >= 500 else 'invalid_request_error')
             choice = {'index': 0, 'finish_reason': item[1]['finish_reason'],
                       **({'message': {'role': 'assistant', 'content': ''.join(text)}} if chat else {'text': ''.join(text)})}
             result = packet([choice], usage(item[1]))
@@ -395,13 +437,17 @@ def create_app(config, backend_key, engine):
             if job is not None and not handed_off:
                 job.cancel()
             if watcher is not None:
+                watcher_stop.set()
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
             # A streamed response owns cancellation after this handler returns.
     return app
 
 
-def probe(model_path=''):
+def probe(model_path='', vision=False):
+    if vision:
+        from .mlx_vision import probe as vision_probe
+        return vision_probe(model_path)
     import mlx.core as mx
     from mlx_lm import load as load_model, stream_generate
     from mlx_lm.sample_utils import make_sampler
@@ -428,10 +474,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe', action='store_true')
     parser.add_argument('--model', default='')
+    parser.add_argument('--vision', action='store_true')
     parser.add_argument('--config')
     args = parser.parse_args()
     if args.probe:
-        print(json.dumps(probe(args.model)))
+        print(json.dumps(probe(args.model, args.vision)))
         return
     if not args.config:
         parser.error('--config is required')
@@ -445,7 +492,11 @@ def main():
         raise ValueError('; '.join(report['problems']))
     key = os.environ['VLLM_API_KEY']
     import uvicorn
-    uvicorn.run(create_app(config, key, Engine(config, report['memory_plan'])), host='127.0.0.1',
+    engine_class = Engine
+    if config.vision_enabled:
+        from .mlx_vision import VisionEngine
+        engine_class = VisionEngine
+    uvicorn.run(create_app(config, key, engine_class(config, report['memory_plan'])), host='127.0.0.1',
                 port=config.backend_port, access_log=False, log_level='critical',
                 timeout_graceful_shutdown=config.shutdown_timeout_seconds)
 
