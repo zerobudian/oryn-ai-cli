@@ -78,6 +78,8 @@ def main():
     check('installed CPU cost patch manifest matches source', manifest('av-cpu-costs') == json.loads((project/'budian/patches/av-cpu-costs.json').read_text()))
     from budian import av_cpu
     check('CPU optimization imports without NumPy or CUDA initialization', av_cpu.np is None)
+    from budian.response_client import final_response, final_response_async
+    check('stream collectors import without optional OpenAI SDK', callable(final_response) and callable(final_response_async) and 'openai' not in sys.modules)
     installed = Path(budian.__file__).parent
     sources = list((project/'budian').glob('*.py'))
     check('all installed Python modules match checkout', all((installed/p.name).read_bytes() == p.read_bytes() for p in sources))

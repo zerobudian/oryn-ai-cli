@@ -7,10 +7,21 @@ import unittest
 from budian.config import Config
 from budian.optimization import resolve
 from test_optimization import gpu
-from tools.validate_gpu import acceptance_prompts, engine_kwargs
+from tools.validate_gpu import acceptance_prompts, engine_kwargs, engine_environment
 
 
 class GpuHarnessTests(unittest.TestCase):
+    def test_harness_uses_production_cpu_mtp_policy_and_keeps_experiment_off(self):
+        from budian.av_cpu import environment
+        c=Config(mtp_enabled=True, mtp_draft_tokens=1)
+        for capability in ('12.0','8.9','8.0'):
+            p=resolve(c, {'gpus':[gpu(0,capability)]})
+            env=engine_environment(c,p)
+            self.assertEqual(env['ORYN_AV_CPU_COST_OPTIMIZATION'],'1' if capability=='12.0' else '0')
+            self.assertEqual(env['ORYN_AV_CPU_COST_OPTIMIZATION'],environment(c,p)['ORYN_AV_CPU_COST_OPTIMIZATION'])
+            self.assertEqual(env['ORYN_MTP_NONBLOCKING_D2H'],'0')
+        c.mtp_cpu_cost_optimization=False
+        self.assertEqual(engine_environment(c,resolve(c,{'gpus':[gpu(0,'12.0')]}))['ORYN_AV_CPU_COST_OPTIMIZATION'],'0')
     def test_engine_settings_match_architecture_and_runtime_features(self):
         config = Config(vision_enabled=True, mtp_enabled=True, mtp_draft_tokens=2,
                         kv_cache_dtype="bfloat16", cudagraph_capture_sizes=[3, 6, 12])

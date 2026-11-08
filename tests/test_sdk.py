@@ -17,9 +17,21 @@ import uvicorn
 
 from budian.config import Config
 from budian.gateway import create_app
+from budian.response_client import final_response, final_response_async, ResponseStreamError
 
 
 class SDKTests(unittest.IsolatedAsyncioTestCase):
+    async def test_project_collector_handles_real_sdk_incomplete_and_failed_stream(self):
+        for mode,status in (('text','completed'),('length','incomplete')):
+            self.mode=mode
+            async with self.sdk.responses.stream(model='budian',input='hi') as stream:
+                result=await final_response_async(stream)
+            self.assertEqual(result.status,status)
+            self.assertEqual(result.output_text,'hello')
+        self.mode='broken'
+        stream=await self.sdk.responses.create(model='budian',input='hi',stream=True)
+        with self.assertRaises(ResponseStreamError):await final_response_async(stream)
+
     async def test_real_sdk_inline_image_chat_and_responses_preserve_detail(self):
         self.config.vision_enabled = True
         binary = io.BytesIO()
@@ -159,6 +171,7 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
     async def test_sdk_over_real_http_socket_and_partial_stream_close(self):
         closed = asyncio.Event()
         original = self.backend
+        live_used = False
         class LiveBody(httpx.AsyncByteStream):
             async def __aiter__(self):
                 yield b'data: {"id":"chatcmpl_fixture","object":"chat.completion.chunk","created":0,"model":"budian","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}\n\n'
@@ -166,7 +179,9 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
             async def aclose(self):
                 closed.set()
         def live(request):
-            if request.url.path == '/v1/chat/completions' and json.loads(request.content).get('stream'):
+            nonlocal live_used
+            if not live_used and request.url.path == '/v1/chat/completions' and json.loads(request.content).get('stream'):
+                live_used = True
                 return httpx.Response(200, stream=LiveBody(), headers={'Content-Type':'text/event-stream'})
             return original(request)
         self.app = create_app(self.config, 'private', httpx.MockTransport(live))
@@ -196,6 +211,15 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(.01)
                 result = await sdk.responses.create(model='budian', input='hi')
                 self.assertEqual(result.output_text, 'hello')
+                def sync_collect():
+                    from openai import OpenAI
+                    with OpenAI(api_key='fixture-key',base_url=f'http://127.0.0.1:{port}/v1',timeout=2,max_retries=0,
+                                _strict_response_validation=True) as sync:
+                        with sync.responses.stream(model='budian',input='hi') as events:
+                            return final_response(events)
+                self.mode='length'
+                result=await asyncio.to_thread(sync_collect)
+                self.assertEqual(result.status,'incomplete')
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)

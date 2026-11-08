@@ -21,6 +21,16 @@ from budian.host_kv import plan as host_kv_plan, gpu_utilization
 from budian.cuda_compat import plan as cuda_plan
 from budian.upstream_patches import policy as patch_policy
 from budian.backends import selected
+from budian.av_cpu import environment as cpu_cost_environment
+
+
+def engine_environment(config, plan):
+    result = dict(VLLM_NO_USAGE_STATS='1', HF_HUB_DISABLE_TELEMETRY='1', VLLM_LOGGING_LEVEL='ERROR')
+    result.update(runtime_environment(config, plan))
+    result.update(speculation_plan(config)['environment'])
+    result.update(cpu_cost_environment(config, plan))
+    result['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
+    return result
 
 
 def audit_model(model):
@@ -143,10 +153,7 @@ def main():
         target.write_text(json.dumps(report, indent=2))
         raise SystemExit(2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    os.environ.update(VLLM_NO_USAGE_STATS="1", HF_HUB_DISABLE_TELEMETRY="1", VLLM_LOGGING_LEVEL="ERROR")
-    os.environ.update(runtime_environment(config, plan))
-    os.environ.update(speculation_plan(config)["environment"])
-    os.environ['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
+    os.environ.update(engine_environment(config, plan))
     try:
         inventory = inspect_model(config.repository.path, full_hash=True)
         if inventory["adapter_config"] is not None or inventory["unmerged_adapter_tensors"]:

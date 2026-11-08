@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "mode": "execute",
+  "status": "blocked",
+  "groups": [
+    {
+      "weights_declared": "fp8",
+      "kv": "bfloat16",
+      "status": "blocked",
+      "blockers": [
+        "missing_config",
+        "missing_cases"
+      ]
+    },
+    {
+      "weights_declared": "fp8",
+      "kv": "fp8",
+      "status": "blocked",
+      "blockers": [
+        "missing_config",
+        "missing_cases"
+      ]
+    },
+    {
+      "weights_declared": "mxfp4",
+      "kv": "bfloat16",
+      "status": "blocked",
+      "blockers": [
+        "missing_config",
+        "missing_cases"
+      ]
+    },
+    {
+      "weights_declared": "mxfp4",
+      "kv": "fp8",
+      "status": "blocked",
+      "blockers": [
+        "missing_config",
+        "missing_cases"
+      ]
+    }
+  ],
+  "acceptance": "not_completed",
+  "weight_precision_verification": "declared_labels_only; inspect actual loaded methods per worker",
+  "quality_verified": false,
+  "throughput_verified": false,
+  "context_128k_quality_verified": false,
+  "scope": "Four independent serial text CUDA forward smokes. Not the full visual/needle/quality/concurrency/MTP-speed acceptance suite. No NVFP4 test or model/config substitution."
+}

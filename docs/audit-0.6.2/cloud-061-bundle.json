@@ -1,0 +1,8 @@
+{
+  "cloud_bytes_downloaded": true,
+  "bytes": 78977066,
+  "sha256": "018213e1c8f34baee4283dd40a92994d0a6baefbe71857ee676768031b8d0bfd",
+  "expected_match": true,
+  "drive_file_id": "1nGh5m7_JCsfGckiBZCIrl2BuqxCCuj2d",
+  "scope": "Authenticated Drive raw fetch via returned file reference, independently downloaded and hashed."
+}
