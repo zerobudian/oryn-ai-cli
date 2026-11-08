@@ -13,7 +13,7 @@
 
 严格完整 CPU 回归 **289 项，零失败、零错误、零跳过**；Ruff F/E9、字节码、1,200 组边界、15 项固定上游契约、上游 AV/缓存 CPU 数学检查通过。Bandit 无 HIGH，LOW/MEDIUM 保留并依 [告警处置](audit.md) 复核，不用 nosec 隐藏。新收尾器的取消/超时/清理失败、缺终态/终态之后错误和状态一致性均有回归；不由有限测试宣称没有未知缺陷。
 
-真实库 tiny 文本/视觉 CPU、Python wheel/sdist、安装/源码历史恢复、PR 与 exact main CI 结果保留到本轮原始 JSON/交付回执。同步网络读取不是独立总墙钟期限；不可取消的外部原生调用也不因 Python timeout 自动终止。真实 CUDA/Metal 故障恢复仍需对应设备。
+真实库随机 tiny 文本 CPU 5 项、视觉 CPU 8 项通过。Python wheel/sdist 构建和仓库外安装通过 34 项检查，39 个模块与源码逐字节一致，收尾模块导入不需要 SDK。安装/源码历史恢复、PR 与 exact main CI 结果绑定原始 JSON/交付回执。同步网络读取不是独立总墙钟期限；不可取消的外部原生调用也不因 Python timeout 自动终止。真实 CUDA/Metal 故障恢复仍需对应设备。
 
 没有改动原始 vLLM、量化/转换数学、模型来源、其他 GPU/Apple 路径和实验 kernel 默认值。主模型 URL/RepoID/path 默认仍为空，ZDR 默认与本地安全超时放行不变。新的 client 模块只按调用方意图消费当前流，无跨请求内容缓存。协调器报告不存提示词/生成文本，标准输出诊断由操作者控制；不为测试修改用户配置或在失败 CUDA 实例上回退另一个 kernel。
 

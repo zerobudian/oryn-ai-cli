@@ -1,0 +1,52 @@
+{
+  "version": "0.6.2",
+  "checks": [
+    "installed version",
+    "imports isolated installed package",
+    "MLX adapter imports without eager Metal loading",
+    "MLX vision adapter imports without optional runtime",
+    "installed upstream patch manifest matches source",
+    "installed CPU cost patch manifest matches source",
+    "CPU optimization imports without NumPy or CUDA initialization",
+    "stream collectors import without optional OpenAI SDK",
+    "all installed Python modules match checkout",
+    "one importable plugin entry point",
+    "legacy and Oryn entry points retained",
+    "new installed cache bridge denies missing backend key",
+    "installed numeric validation rejects huge integer",
+    "CLI help outside checkout",
+    "blank model init",
+    "no guessed model sources",
+    "ZDR default and CPU offload disabled",
+    "CLI huge integer is structured error without traceback",
+    "invalid setting preserves config bytes",
+    "blank source download fails without substitution",
+    "native MTP default configured only when enabled",
+    "CPU KV planning default disabled",
+    "installed backend plan retains platform default",
+    "installed adaptive policy has explicit static rollback and 128K ceiling",
+    "stop idle service is harmless",
+    "wheel contains exact current code",
+    "wheel original Apache license preserved",
+    "wheel upstream local decision license preserved",
+    "wheel MLX-LM MIT license preserved",
+    "wheel MLX-VLM MIT license preserved",
+    "wheel CPU patch recipe matches source",
+    "sdist contains exact current code",
+    "sdist includes exact current delivery and validation tools",
+    "installed dependency metadata consistent"
+  ],
+  "passed": 34,
+  "code_modules_compared": 39,
+  "artifacts": {
+    "oryn_ai_cli-0.6.2-py3-none-any.whl": {
+      "bytes": 154439,
+      "sha256": "724a302f516ea9a9d006eadeb9b962472bec512e05fb9668118c198efed67b85"
+    },
+    "oryn_ai_cli-0.6.2.tar.gz": {
+      "bytes": 671167,
+      "sha256": "42ee89839d7627498ce24de5a55721b5d435e559fd092f2319a2f7d0cf634b61"
+    }
+  },
+  "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution"
+}

@@ -56,7 +56,7 @@
     "tools/validate_cache_cpu.py": "05ec04f8180f60e99f63d67ea04e0387b5b9a033884ea5ac1e05a9687960d121",
     "tools/validate_decider.py": "133d603ec3ca6af9193b205502f3af33f797053911469f30df04baa56c5efb91",
     "tools/validate_gpu.py": "2442887ba32adc35c1dbfbb2162ac5bff5b506df6deb660fee95438d1b3571a3",
-    "tools/validate_installed.py": "2032863cf99f3c98f9d60938584595068a41b4cbd9f6aaf28a95d5f07568b8e2",
+    "tools/validate_installed.py": "b2d924d2656dc3ea83ad6f41663eaa576602a168776b36b4178cf0d1c59ce6d6",
     "tools/validate_lifecycle.py": "ce7764c570501c147258b8a5cc841433675894892c173a5544494db157fdf7b7",
     "tools/validate_local_middleware.py": "6a9969ec6f7f5902e8d35adc9cfe429a079e143af826f19d29c1776dcd49be50",
     "tools/validate_matrix.py": "769a94b139626354d507635f5dccbddb4f3de2a332f13477ae0f78031c4a88e8",
@@ -104,12 +104,13 @@
   "changed_python_files": [
     "budian/__init__.py",
     "budian/response_client.py",
-    "tools/validate_gpu.py",
-    "tools/validate_matrix.py",
     "tests/test_gpu_harness.py",
     "tests/test_matrix.py",
     "tests/test_response_client.py",
-    "tests/test_sdk.py"
+    "tests/test_sdk.py",
+    "tools/validate_gpu.py",
+    "tools/validate_installed.py",
+    "tools/validate_matrix.py"
   ],
   "scope": "Own code/tools/tests scanned; changed paths reviewed, original upstream hashes preserved. No GPU certification."
 }
