@@ -39,12 +39,12 @@
   "code_modules_compared": 38,
   "artifacts": {
     "oryn_ai_cli-0.6.1-py3-none-any.whl": {
-      "bytes": 152409,
-      "sha256": "419fbabba67ca690b18d3eb103dd61ddf809236973fae83f05ae9f19413a1916"
+      "bytes": 152492,
+      "sha256": "f1a73a5e008d354e9e79feb76648f4a1966e169a873ac0dfb985ab59f950b610"
     },
     "oryn_ai_cli-0.6.1.tar.gz": {
-      "bytes": 633138,
-      "sha256": "17816cb92c464aa38fa5efbd6ff38e637db6458d0a96f7b2888e39c4a940c32a"
+      "bytes": 634076,
+      "sha256": "8bfc266fcc0a7830ee5941b2e1498e0f7f38242b5221d853c42e7573ce356620"
     }
   },
   "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution"

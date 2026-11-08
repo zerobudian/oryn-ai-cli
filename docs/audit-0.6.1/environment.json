@@ -1,0 +1,9 @@
+{
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "torch": "2.14.1+cpu",
+  "torch_cuda_runtime": null,
+  "cuda_available": false,
+  "nvcc": null,
+  "nvidia_smi": null,
+  "scope": "Runtime capability observation only; no native CUDA/Metal compilation or Oryn execution."
+}

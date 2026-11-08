@@ -28,6 +28,7 @@
 | D12 | 交付保护 / 已实现 | 完整历史备份不能由 shallow checkout 冒充 | 生成器拒绝浅仓库，CI fetch-depth=0；恢复 SHA、Git fsck 与源码逐字节对照 |
 | D13 | 已确认 / 已修复 | length 时 Responses 总状态 incomplete，但输出 item 仍写 completed，部分工具参数可能被误当完整 | 总状态与 item 同步 incomplete，真实 SDK 流式/非流式回归 |
 | D14 | 已确认 / 已修复 | Responses 桥把内部明确的 SSE 504 改成 502 | 只透传已知 502/503/504 数值码，固定脱敏消息，不复制私有诊断 |
+| D15 | 已复现 / 已修复 | Responses input_image 的顶层 detail 在转成 Chat image_url 时未移动，后端收到错误层级，可能忽略用户指定细节 | SDK 同一 PNG 的 Chat/Responses URL/detail 一致，冲突值 400 且不执行后端；fixture 不证明视觉质量 |
 
 ## 固定边界
 
@@ -40,5 +41,6 @@
 - D04：50 轮故障回放，455 个分类结果，末尾预约归零、待处理任务 1→1、ZDR 文件 0。内存样本有缓存/统计增长，不能由此宣称多小时不泄漏；原生 GPU 任务恢复仍待硬件验证。
 - D08：单行与累计文本/参数 8MiB 限制、超限 error 与关闭源测试；分片后单次 join，并在序列化前 clear，避免保留一份重复片段。CPU 对照保留原始样本，不推广为模型/GPU 加速。
 - D06/D11：见 [功能验收矩阵](feature-acceptance.md) 和 [恢复操作](delivery-verification.md)。SDK get_final_response 的 incomplete 限制保留为已知外部边界，不发错误 completed 来迁就客户端。
+- D15：真实 SDK + PNG fixture 先复现 detail 丢失，再验证 Chat/Responses 同值、冲突拒绝与状态不含图片内容；仅证明传输/归一化，不证明模型视觉计算。
 
 本轮没有修改权重转换、kernel 选择、CUDA 策略、host KV 或原有 MTP 数学补丁。已确认缺陷已修复，未发现/未知缺陷不被假定消失；最终 CPU/CI、构建与恢复证据见 [审查报告](review-0.6.1.md) 和交付回执。

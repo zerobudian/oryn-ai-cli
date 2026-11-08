@@ -22,7 +22,7 @@
 | Chat/Completions/工具调用 | `/v1/chat/completions` 等 → normalization → backend | test_compatibility、test_gateway、真实 SDK 严格 Chat/工具；非等价或隔离字段拒绝 | 实际模型模板/parser 和工具质量 |
 | Stateless Responses | `/v1/responses` → Responses bridge → 同一 Chat 路径 | SDK 3.46.0 严格模型、text/tool/stream/error/length、HTTP socket | 不支持持久 conversation、previous_response_id、background、include 富化/logprobs；Chat logprobs 仍可原生透传 |
 | 错误、SSE 和取消 | ManagedStreamingResponse → finalizer | 真实 HTTP 部分流关闭，原生 fixture 关闭信号、故障循环、状态归零 | 合成后端取消不证明 GPU 原生任务停止；Apple 持续占位直到退出 |
-| NVIDIA 图片输入 | Base64 → vision → vLLM 多模态接口 | test_vision、请求内复用和图片预算、上游 limit-mm 契约 | 目标模型视觉能力和 kernel/encoder 性能 |
+| NVIDIA 图片输入 | Base64 → vision → vLLM 多模态接口 | test_vision、请求内复用和图片预算、上游 limit-mm 契约；真实 SDK PNG 的 Chat/Responses detail 传输与冲突拒绝 | 目标模型视觉能力和 kernel/encoder 性能 |
 | Apple 文本与图像 | backend-plan/serve → MLX-LM / MLX-VLM | 真实库随机 tiny CPU 文本、encoder/projector/decoder forward；processor 一次、取消/清理回归 | Apple Silicon/Metal、实际 Oryn 与内存压力 |
 | 可选本地安全与超时放行 | safety-download/配置 → middleware 本地模型 | test_local_safety、历史公开权重真实 CPU 记录 | 已知准确率/时延问题未宣称通过；可关闭，超时默认放行 |
 | 服务生命周期、配置恢复 | start/status/stop/restore-ready-config → worker/runtime/recovery | 进程归属、状态权限、原子保存、不覆盖、watchdog 与 CPU 回归 | 最近就绪不等于质量/性能“最近最佳”；执行后 CUDA 故障不热换 kernel |

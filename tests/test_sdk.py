@@ -1,5 +1,7 @@
 """Real pinned SDK at the gateway boundary; backend output is an explicit fixture."""
 import asyncio
+import base64
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 from openai import AsyncOpenAI, APIError, AuthenticationError, RateLimitError
+from PIL import Image
 import uvicorn
 
 from budian.config import Config
@@ -17,6 +20,29 @@ from budian.gateway import create_app
 
 
 class SDKTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_sdk_inline_image_chat_and_responses_preserve_detail(self):
+        self.config.vision_enabled = True
+        binary = io.BytesIO()
+        with Image.new('RGB', (2, 2), 'blue') as image:
+            image.save(binary, format='PNG')
+        url = 'data:image/png;base64,'+base64.b64encode(binary.getvalue()).decode()
+        await self.sdk.chat.completions.create(model='budian', messages=[{'role':'user','content':[
+            {'type':'image_url','image_url':{'url':url,'detail':'high'}}]}])
+        chat_image = self.seen[-1]['messages'][0]['content'][0]['image_url']
+        result = await self.sdk.responses.create(model='budian', input=[{'role':'user','content':[
+            {'type':'input_image','image_url':url,'detail':'high'}]}])
+        response_image = self.seen[-1]['messages'][0]['content'][0]['image_url']
+        self.assertEqual(response_image, chat_image)
+        self.assertEqual(result.output_text, 'hello')
+        state = await self.http.get('http://fixture/v1/oryn/status', headers={'Authorization':'Bearer fixture-key'})
+        self.assertEqual(state.status_code, 200)
+        self.assertNotIn(url, state.text)
+        count = len(self.seen)
+        invalid = await self.http.post('http://fixture/v1/responses', headers={'Authorization':'Bearer fixture-key'},
+            json={'input':[{'role':'user','content':[{'type':'input_image','image_url':{'url':url,'detail':'low'},'detail':'high'}]}]})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(len(self.seen), count)
+
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, BUDIAN_API_KEY='fixture-key')
