@@ -1,0 +1,22 @@
+{
+  "cycles": 50,
+  "outcomes": {
+    "success": 200,
+    "http_error": 100,
+    "stream_error": 50,
+    "cancelled": 50,
+    "queue_cancelled": 50,
+    "timeout": 5
+  },
+  "cpu_host_wall_seconds": 7.348744597999939,
+  "traced_current_bytes_after_warmup": 589666,
+  "traced_current_bytes_after": 668805,
+  "traced_peak_bytes": 938565,
+  "host_peak_rss_kib": 43712,
+  "pending_tasks_before": 1,
+  "pending_tasks_after": 1,
+  "final_reservations": 0,
+  "zdr_files": 0,
+  "status": "passed",
+  "scope": "Synthetic ASGI backend fault cycles on this Linux host; includes deadlines and tracemalloc overhead, not model execution, a multi-hour soak, GPU memory or throughput."
+}

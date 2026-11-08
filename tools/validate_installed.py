@@ -1,6 +1,17 @@
 """Check installed distribution, CLI behavior, code bytes and license preservation."""
 
 
+def artifact_paths(project, version, explicit=None):
+    from pathlib import Path
+    directory = Path(explicit).resolve() if explicit else project/'dist'
+    if not explicit and not directory.exists():
+        directory = project/'delivery'/version
+    names = (f'oryn_ai_cli-{version}-py3-none-any.whl', f'oryn_ai_cli-{version}.tar.gz')
+    if not all((directory/name).is_file() for name in names):
+        raise ValueError('both current-version wheel and sdist required in --artifact-dir (or dist/, delivery/<version>/)')
+    return tuple(directory/name for name in names)
+
+
 def main():
     import asyncio
     import hashlib
@@ -21,11 +32,16 @@ def main():
     parser = argparse.ArgumentParser(description='Validate installed Linux wheel outside its checkout; no GPU required')
     parser.add_argument('--project-root', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--artifact-dir', help='Directory containing both wheel and sdist; defaults to dist/ or delivery/<version>/')
     args = parser.parse_args()
     project = Path(args.project_root).resolve()
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     version = tomllib.loads((project / 'pyproject.toml').read_text())['project']['version']
+    try:
+        wheel, sdist = artifact_paths(project, version, args.artifact_dir)
+    except ValueError as exc:
+        parser.error(str(exc))
     checks = []
 
 
@@ -99,8 +115,6 @@ def main():
               and json.loads(cli('admission-plan').stdout)['settings']['max_model_len'] <= 131072)
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
-    wheel = project / f'dist/oryn_ai_cli-{version}-py3-none-any.whl'
-    sdist = project / f'dist/oryn_ai_cli-{version}.tar.gz'
     with zipfile.ZipFile(wheel) as archive:
         check('wheel contains exact current code', all(archive.read('budian/'+p.name) == p.read_bytes() for p in sources))
         check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
@@ -110,7 +124,7 @@ def main():
         check('wheel CPU patch recipe matches source', archive.read('budian/patches/av-cpu-costs.json') == (project/'budian/patches/av-cpu-costs.json').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
-        check('sdist includes strict build and cache validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+name).read() == (project/'tools'/name).read_bytes() for name in ('build.py','restore_sources.py','validate_cache_cpu.py')))
+        check('sdist includes exact current delivery and validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+p.name).read() == p.read_bytes() for p in (project/'tools').glob('*.py')))
     result = subprocess.run([sys.executable,'-m','pip','check'],capture_output=True,text=True,timeout=30)
     check('installed dependency metadata consistent', result.returncode == 0)
     report = {'version':version,'checks':checks,'passed':len(checks),'code_modules_compared':len(sources),

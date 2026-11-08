@@ -1,0 +1,405 @@
+{
+  "baseline_sha256": "8463447502235d245fe36e70d8c7557d94be7c68b8571213e326c6adb9855a43",
+  "current_sha256": "12fdc25d7c9ce8db9999da7fd977c8954996b2a354c6019ca34abb383d46be9f",
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "rounds": 5,
+  "cases": [
+    {
+      "kind": "text",
+      "fragments": 256,
+      "fragment_bytes": 32,
+      "same_final_payload_sha256": "18f8d2eb4a387bbc1e37ec099a7326805739bc9c99ecf0f14b808a5bcb65bf49",
+      "samples": {
+        "baseline": [
+          {
+            "wall_seconds": 0.00418023399993217,
+            "cpu_seconds": 0.004177828999999994,
+            "emitted_bytes": 96835
+          },
+          {
+            "wall_seconds": 0.004028669000035734,
+            "cpu_seconds": 0.004029660000000004,
+            "emitted_bytes": 96835
+          },
+          {
+            "wall_seconds": 0.004022829999939859,
+            "cpu_seconds": 0.004018434000000001,
+            "emitted_bytes": 96835
+          },
+          {
+            "wall_seconds": 0.003461958999878334,
+            "cpu_seconds": 0.003463991999999985,
+            "emitted_bytes": 96835
+          },
+          {
+            "wall_seconds": 0.0045088619999660295,
+            "cpu_seconds": 0.004486476999999989,
+            "emitted_bytes": 96835
+          }
+        ],
+        "current": [
+          {
+            "wall_seconds": 0.003926217000071119,
+            "cpu_seconds": 0.003927478999999998,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.003917744000091261,
+            "cpu_seconds": 0.003913617999999994,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.0038966330000675953,
+            "cpu_seconds": 0.00389867599999999,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.0049312589999317424,
+            "cpu_seconds": 0.004820321000000002,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.00379318999989664,
+            "cpu_seconds": 0.003794541999999984,
+            "emitted_bytes": 101130
+          }
+        ],
+        "current_concat": [
+          {
+            "wall_seconds": 0.0040896400000747235,
+            "cpu_seconds": 0.004082306999999993,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.004027258000178335,
+            "cpu_seconds": 0.004028188000000002,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.004298679999919841,
+            "cpu_seconds": 0.004300401000000009,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.004075039000099423,
+            "cpu_seconds": 0.004076839999999998,
+            "emitted_bytes": 101130
+          },
+          {
+            "wall_seconds": 0.0033159310000883124,
+            "cpu_seconds": 0.003317245000000024,
+            "emitted_bytes": 101130
+          }
+        ]
+      },
+      "traced_peak_bytes": {
+        "baseline": 40912,
+        "current": 41660,
+        "current_concat": 41716
+      },
+      "median_cpu_seconds": {
+        "baseline": 0.004029660000000004,
+        "current": 0.003913617999999994,
+        "current_concat": 0.004076839999999998
+      }
+    },
+    {
+      "kind": "text",
+      "fragments": 4096,
+      "fragment_bytes": 128,
+      "same_final_payload_sha256": "ec8bb338811bbf800a8b5e507d06e08a1d9d05bde74294f6f7388f3bbfba82e5",
+      "samples": {
+        "baseline": [
+          {
+            "wall_seconds": 0.21106943800009503,
+            "cpu_seconds": 0.21071281999999997,
+            "emitted_bytes": 3475299
+          },
+          {
+            "wall_seconds": 0.08255806000011034,
+            "cpu_seconds": 0.08249897699999997,
+            "emitted_bytes": 3475299
+          },
+          {
+            "wall_seconds": 0.08238203900009466,
+            "cpu_seconds": 0.08225975200000002,
+            "emitted_bytes": 3475299
+          },
+          {
+            "wall_seconds": 0.08408736000001227,
+            "cpu_seconds": 0.084059777,
+            "emitted_bytes": 3475299
+          },
+          {
+            "wall_seconds": 0.09403248000012354,
+            "cpu_seconds": 0.09389606099999992,
+            "emitted_bytes": 3475299
+          }
+        ],
+        "current": [
+          {
+            "wall_seconds": 0.050793686999895726,
+            "cpu_seconds": 0.05077416400000001,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.04207729999984622,
+            "cpu_seconds": 0.042057740999999926,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.06421171600004527,
+            "cpu_seconds": 0.06419061599999998,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.042272989999901256,
+            "cpu_seconds": 0.0422570069999999,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.04686030900006699,
+            "cpu_seconds": 0.04680295000000001,
+            "emitted_bytes": 3541034
+          }
+        ],
+        "current_concat": [
+          {
+            "wall_seconds": 0.1283278309999787,
+            "cpu_seconds": 0.12826596000000007,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.10563695299993014,
+            "cpu_seconds": 0.10548480800000004,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.09003442699986408,
+            "cpu_seconds": 0.08980173600000008,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.08743604000005689,
+            "cpu_seconds": 0.087312308,
+            "emitted_bytes": 3541034
+          },
+          {
+            "wall_seconds": 0.08738750900010928,
+            "cpu_seconds": 0.08735733300000015,
+            "emitted_bytes": 3541034
+          }
+        ]
+      },
+      "traced_peak_bytes": {
+        "baseline": 2233226,
+        "current": 2233650,
+        "current_concat": 2233770
+      },
+      "median_cpu_seconds": {
+        "baseline": 0.084059777,
+        "current": 0.04680295000000001,
+        "current_concat": 0.08980173600000008
+      }
+    },
+    {
+      "kind": "text",
+      "fragments": 8192,
+      "fragment_bytes": 128,
+      "same_final_payload_sha256": "8f990ba0b577b51cf009ea049368c16bbda1b21e1b93be07a824758bb253c39b",
+      "samples": {
+        "baseline": [
+          {
+            "wall_seconds": 0.6937676890001967,
+            "cpu_seconds": 0.6927397499999999,
+            "emitted_bytes": 6948707
+          },
+          {
+            "wall_seconds": 0.2840535450000061,
+            "cpu_seconds": 0.28352587200000023,
+            "emitted_bytes": 6948707
+          },
+          {
+            "wall_seconds": 0.2604864560000806,
+            "cpu_seconds": 0.2602853630000004,
+            "emitted_bytes": 6948707
+          },
+          {
+            "wall_seconds": 0.2844313749999401,
+            "cpu_seconds": 0.2840119069999991,
+            "emitted_bytes": 6948707
+          },
+          {
+            "wall_seconds": 0.33337057900007494,
+            "cpu_seconds": 0.33321637400000004,
+            "emitted_bytes": 6948707
+          }
+        ],
+        "current": [
+          {
+            "wall_seconds": 0.0866813299999194,
+            "cpu_seconds": 0.08665826799999987,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.09179112399988298,
+            "cpu_seconds": 0.09168460499999975,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.0963932439999553,
+            "cpu_seconds": 0.09637696600000023,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.11173249099988425,
+            "cpu_seconds": 0.11140564000000008,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.08519870999998602,
+            "cpu_seconds": 0.08506686600000002,
+            "emitted_bytes": 7079978
+          }
+        ],
+        "current_concat": [
+          {
+            "wall_seconds": 0.2685897039998508,
+            "cpu_seconds": 0.2683729650000002,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.26900098400005845,
+            "cpu_seconds": 0.26873389999999997,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.2528818200000842,
+            "cpu_seconds": 0.2526527749999996,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.26038892199994734,
+            "cpu_seconds": 0.2602013570000006,
+            "emitted_bytes": 7079978
+          },
+          {
+            "wall_seconds": 0.2612950269999601,
+            "cpu_seconds": 0.26121552899999934,
+            "emitted_bytes": 7079978
+          }
+        ]
+      },
+      "traced_peak_bytes": {
+        "baseline": 4461450,
+        "current": 4461874,
+        "current_concat": 4461994
+      },
+      "median_cpu_seconds": {
+        "baseline": 0.2840119069999991,
+        "current": 0.09168460499999975,
+        "current_concat": 0.26121552899999934
+      }
+    },
+    {
+      "kind": "tool_arguments",
+      "fragments": 4096,
+      "fragment_bytes": 128,
+      "same_final_payload_sha256": "ec8bb338811bbf800a8b5e507d06e08a1d9d05bde74294f6f7388f3bbfba82e5",
+      "samples": {
+        "baseline": [
+          {
+            "wall_seconds": 0.08026105500016456,
+            "cpu_seconds": 0.080189905000001,
+            "emitted_bytes": 2962782
+          },
+          {
+            "wall_seconds": 0.09630117500000779,
+            "cpu_seconds": 0.09630368300000036,
+            "emitted_bytes": 2962782
+          },
+          {
+            "wall_seconds": 0.0848326810000799,
+            "cpu_seconds": 0.08472147800000052,
+            "emitted_bytes": 2962782
+          },
+          {
+            "wall_seconds": 0.07891885300000467,
+            "cpu_seconds": 0.07892085399999971,
+            "emitted_bytes": 2962782
+          },
+          {
+            "wall_seconds": 0.0818847939999614,
+            "cpu_seconds": 0.08182464500000108,
+            "emitted_bytes": 2962782
+          }
+        ],
+        "current": [
+          {
+            "wall_seconds": 0.04739451800014649,
+            "cpu_seconds": 0.04739659999999901,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.07405999299999166,
+            "cpu_seconds": 0.07402139599999913,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.06949583300001905,
+            "cpu_seconds": 0.06949896999999972,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.052261712000017724,
+            "cpu_seconds": 0.05221171400000024,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.04951239100000748,
+            "cpu_seconds": 0.04951426799999936,
+            "emitted_bytes": 2962965
+          }
+        ],
+        "current_concat": [
+          {
+            "wall_seconds": 0.0959018720000131,
+            "cpu_seconds": 0.09566920299999992,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.10769249600002695,
+            "cpu_seconds": 0.10760123500000063,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.11442090199989252,
+            "cpu_seconds": 0.11409902199999955,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.10010741399992185,
+            "cpu_seconds": 0.09987213900000036,
+            "emitted_bytes": 2962965
+          },
+          {
+            "wall_seconds": 0.07825439700013703,
+            "cpu_seconds": 0.07825683999999988,
+            "emitted_bytes": 2962965
+          }
+        ]
+      },
+      "traced_peak_bytes": {
+        "baseline": 2233919,
+        "current": 2234479,
+        "current_concat": 2234599
+      },
+      "median_cpu_seconds": {
+        "baseline": 0.08182464500000108,
+        "current": 0.05221171400000024,
+        "current_concat": 0.09987213900000036
+      }
+    }
+  ],
+  "scope": "Actual Python/JSON Responses conversion on synthetic chunks; alternating order and separate tracemalloc. Not GPU, model inference, quality, TTFT or TPOT certification."
+}

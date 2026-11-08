@@ -162,7 +162,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.6.0；详细记录也可查看仓库提交历史。
+以下是开发历史，当前版本为 0.6.1；详细记录也可查看仓库提交历史。
+
+0.6.1：按[疑点清单](docs/audit-findings-0.6.1.md)核实后修复 Responses SDK 严格协议、错误和截断状态；有界流解析、分片收集后单次合并及即时释放。新增可重复源码/完整历史恢复工具、制品目录选择、全部 sdist Python 工具字节校验、真实 OpenAI SDK/HTTP 与合成故障回放。[功能验收矩阵](docs/feature-acceptance.md)区分 CPU、源码契约和硬件待测；[操作说明](docs/delivery-verification.md)。这些 Python/CPU 结果不是 GPU 提速或主模型验收。
 
 0.6.0：统一自适应并发/token 预约、有限公平队列、动态 Retry-After、长 prefill 限额、KV/物理资源联动和鉴权数值状态；128K 硬边界不静默截断。新增可逆上游 CPU MTP 单步数学优化与哈希门禁，保留实验 D2H 关闭。修复请求总期限、流中失败标识、Apple 原生超时与图片分配异常清理；保存最近就绪配置并可恢复至新文件。CPU 回放/烟测不代替 GPU 性能、模型质量或 128K 验收。
 

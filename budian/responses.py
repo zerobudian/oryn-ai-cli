@@ -8,6 +8,7 @@ import secrets
 import time
 from .compatibility import FIELDS, normalize
 
+MAX_BRIDGE_BYTES = 8 * 1024 * 1024
 RESPONSE_FIELDS = (FIELDS - {"messages", "prompt", "max_tokens", "max_completion_tokens", "response_format", "n", "best_of"}) | {
     "input", "instructions", "previous_response_id", "background", "text", "reasoning", "store", "include",
     "conversation", "truncation", "max_output_tokens", "metadata", "user", "service_tier", "safety_identifier",
@@ -21,6 +22,8 @@ def to_chat(body, mode="compatible"):
         raise ValueError("unsupported Responses request fields")
     if body.get("previous_response_id") or body.get("background"):
         raise ValueError("stateless Responses requires full input and background=false")
+    if body.get('include') or body.get('logprobs') or body.get('top_logprobs'):
+        raise ValueError('Responses enrichment/logprobs are unavailable; use Chat for backend logprobs')
     messages = []
     if body.get("instructions"):
         messages.append({"role": "system", "content": body["instructions"]})
@@ -68,33 +71,49 @@ def usage(value):
         raise ValueError("invalid upstream usage")
     counts = [value.get(key, 0) for key in ("prompt_tokens", "completion_tokens", "total_tokens")]
     counts += [(value.get(parent) or {}).get(key, 0) for parent, key in (
-        ("prompt_tokens_details", "cached_tokens"), ("completion_tokens_details", "reasoning_tokens"))]
+        ("prompt_tokens_details", "cached_tokens"), ("prompt_tokens_details", "cache_write_tokens"), ("completion_tokens_details", "reasoning_tokens"))]
     if any(type(count) is not int or count < 0 for count in counts):
         raise ValueError("invalid upstream token counts")
     return {"input_tokens": value.get("prompt_tokens", 0), "output_tokens": value.get("completion_tokens", 0),
             "total_tokens": value.get("total_tokens", value.get("prompt_tokens", 0) + value.get("completion_tokens", 0)),
-            "input_tokens_details": {"cached_tokens": (value.get("prompt_tokens_details") or {}).get("cached_tokens", 0)},
+            "input_tokens_details": {key: (value.get("prompt_tokens_details") or {}).get(key, 0)
+                                     for key in ("cached_tokens", "cache_write_tokens")},
             "output_tokens_details": {"reasoning_tokens": (value.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)}}
 
 
-def envelope(model, output, token_usage=None, status="completed", response_id=None):
+def finish_status(reason):
+    if reason in ('length', 'content_filter'):
+        return 'incomplete', 'max_output_tokens' if reason == 'length' else 'content_filter'
+    if reason not in (None, 'stop', 'tool_calls', 'function_call'):
+        raise ValueError('unsupported upstream finish reason')
+    return 'completed', None
+
+
+def envelope(model, output, token_usage=None, status="completed", response_id=None, request=None, incomplete_reason='max_output_tokens'):
+    request = request or {}
+    tools = [{"type": "function", **tool["function"]} for tool in request.get('tools', [])]
+    choice = request.get('tool_choice', 'auto' if tools else 'none')
+    if isinstance(choice, dict):
+        choice = {"type": "function", "name": choice['function']['name']}
     return {"id": response_id or "resp_" + secrets.token_hex(16), "object": "response", "created_at": int(time.time()),
             "model": model, "status": status, "output": output, "error": None,
-            "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
-            "usage": usage(token_usage), "store": False, "parallel_tool_calls": True}
+            "incomplete_details": {"reason": incomplete_reason} if status == "incomplete" else None,
+            "usage": usage(token_usage), "store": False, "parallel_tool_calls": request.get('parallel_tool_calls', True),
+            "tools": tools, "tool_choice": choice}
 
 
-def from_chat(body, model):
+def from_chat(body, model, request=None):
     if (not isinstance(body, dict) or not isinstance(body.get("choices"), list) or not body["choices"]
             or not isinstance(body["choices"][0], dict) or not isinstance(body["choices"][0].get("message"), dict)):
         raise ValueError("invalid upstream message")
     choice = body["choices"][0]
     message = choice["message"]
+    status, reason = finish_status(choice.get('finish_reason'))
     output = []
     if message.get("content") is not None:
         if not isinstance(message["content"], str):
             raise ValueError("invalid upstream text")
-        output.append({"type": "message", "id": "msg_" + secrets.token_hex(16), "role": "assistant", "status": "completed",
+        output.append({"type": "message", "id": "msg_" + secrets.token_hex(16), "role": "assistant", "status": status,
                        "content": [{"type": "output_text", "text": message["content"], "annotations": []}]})
     calls = message.get("tool_calls")
     if calls is None:
@@ -107,18 +126,27 @@ def from_chat(body, model):
                 or any(not isinstance(call["function"].get(key), str) for key in ("name", "arguments"))):
             raise ValueError("invalid upstream tool call")
         output.append({"type": "function_call", "id": "fc_" + secrets.token_hex(16), "call_id": call["id"],
-                       "name": call["function"]["name"], "arguments": call["function"]["arguments"], "status": "completed"})
-    return envelope(body.get("model", model), output, body.get("usage"), "incomplete" if choice.get("finish_reason") == "length" else "completed")
+                       "name": call["function"]["name"], "arguments": call["function"]["arguments"], "status": status})
+    return envelope(body.get("model", model), output, body.get("usage"), status, request=request, incomplete_reason=reason)
 
 
-async def sse_data(chunks):
-    buffer = b""
+async def sse_data(chunks, max_line_bytes=8 * 1024 * 1024):
+    buffer = bytearray()
     async for chunk in chunks:
-        buffer += chunk.encode() if isinstance(chunk, str) else chunk
-        while b"\n" in buffer:
-            line, buffer = buffer.split(b"\n", 1)
-            if line.startswith(b"data:"):
-                value = line[5:].strip()
+        chunk = chunk.encode() if isinstance(chunk, str) else chunk
+        offset = 0
+        while offset < len(chunk):
+            boundary = chunk.find(b'\n', offset)
+            end = len(chunk) if boundary < 0 else boundary
+            if len(buffer) + end - offset > max_line_bytes:
+                raise ValueError('upstream SSE line exceeds bounded parser capacity')
+            buffer.extend(chunk[offset:end])
+            if boundary < 0:
+                break
+            offset = boundary + 1
+            if buffer.startswith(b"data:"):
+                value = buffer[5:].strip()
+                buffer.clear()
                 if value == b"[DONE]":
                     return
                 if value:
@@ -126,13 +154,15 @@ async def sse_data(chunks):
                     if not isinstance(event, dict):
                         raise ValueError("upstream SSE event must be an object")
                     yield event
+            else:
+                buffer.clear()
     if buffer.strip():
         raise ValueError("truncated upstream SSE event")
     raise ValueError("upstream SSE ended without terminator")
 
 
-async def stream_from_chat(chunks, model):
-    response = envelope(model, [], status="in_progress")
+async def stream_from_chat(chunks, model, request=None, buffered=True):
+    response = envelope(model, [], status="in_progress", request=request)
     sequence = 0
     def event(kind, **fields):
         nonlocal sequence
@@ -142,12 +172,24 @@ async def stream_from_chat(chunks, model):
     yield event("response.created", response=response)
     yield event("response.in_progress", response=response)
     output, call_indices = [], {}
+    text_fragments, argument_fragments = [], {}
+    output_bytes = 0
+    def reserve(text):
+        nonlocal output_bytes
+        if not isinstance(text, str):
+            raise ValueError('upstream text fragments must be strings')
+        output_bytes += len(text.encode())
+        if output_bytes > MAX_BRIDGE_BYTES:
+            raise ValueError('upstream output exceeds bounded bridge capacity')
     message_index = None
     tokens, finish = None, None
     try:
         async for value in sse_data(chunks):
             if "error" in value:
-                yield event("error", error={"type": "server_error", "message": "upstream stream interrupted", "code": "502"})
+                failure = value['error']
+                code = failure.get('code') if isinstance(failure, dict) else None
+                code = str(code) if code in ('502', '503', '504', 502, 503, 504) else '502'
+                yield event("error", message="upstream request timed out" if code == '504' else "upstream stream interrupted", code=code, param=None)
                 return
             tokens = value.get("usage") or tokens
             for choice in value.get("choices", []):
@@ -164,38 +206,57 @@ async def stream_from_chat(chunks, model):
                         item["content"] = [{"type": "output_text", "text": "", "annotations": []}]
                         yield event("response.content_part.added", output_index=message_index, item_id=item["id"], content_index=0, part=item["content"][0])
                     item = output[message_index]
-                    item["content"][0]["text"] += delta["content"]
-                    yield event("response.output_text.delta", output_index=message_index, item_id=item["id"], content_index=0, delta=delta["content"])
+                    reserve(delta['content'])
+                    if buffered:
+                        text_fragments.append(delta['content'])
+                    else:
+                        item['content'][0]['text'] += delta['content']
+                    yield event("response.output_text.delta", output_index=message_index, item_id=item["id"], content_index=0, delta=delta["content"], logprobs=[])
                 for call in delta.get("tool_calls") or []:
                     index = call.get("index", 0)
                     function = call.get("function", {})
                     if index not in call_indices:
+                        reserve(function.get('name', ''))
                         call_indices[index] = len(output)
+                        argument_fragments[index] = []
                         item = {"type": "function_call", "id": "fc_" + secrets.token_hex(16), "call_id": call.get("id") or "call_" + secrets.token_hex(12),
                                 "name": function.get("name", ""), "arguments": "", "status": "in_progress"}
                         output.append(item)
                         yield event("response.output_item.added", output_index=call_indices[index], item=item)
                     else:
                         item = output[call_indices[index]]
+                        reserve(function.get('name', ''))
                         item["name"] += function.get("name", "")
                     if function.get("arguments"):
-                        item["arguments"] += function["arguments"]
+                        reserve(function['arguments'])
+                        if buffered:
+                            argument_fragments[index].append(function['arguments'])
+                        else:
+                            item['arguments'] += function['arguments']
                         yield event("response.function_call_arguments.delta", output_index=call_indices[index], item_id=item["id"], delta=function["arguments"])
         if finish is None:
             raise ValueError("upstream ended without finish_reason")
+        status, reason = finish_status(finish)
+        if buffered and message_index is not None:
+            output[message_index]['content'][0]['text'] = ''.join(text_fragments)
+            text_fragments.clear()
+        if buffered:
+            for call_index, output_index in call_indices.items():
+                output[output_index]['arguments'] = ''.join(argument_fragments[call_index])
+                argument_fragments[call_index].clear()
         for index, item in enumerate(output):
-            item["status"] = "completed"
+            item["status"] = status
             if item["type"] == "message":
-                yield event("response.output_text.done", output_index=index, item_id=item["id"], content_index=0, text=item["content"][0]["text"])
+                yield event("response.output_text.done", output_index=index, item_id=item["id"], content_index=0, text=item["content"][0]["text"], logprobs=[])
                 yield event("response.content_part.done", output_index=index, item_id=item["id"], content_index=0, part=item["content"][0])
             else:
                 yield event("response.function_call_arguments.done", output_index=index, item_id=item["id"], arguments=item["arguments"], name=item["name"])
             yield event("response.output_item.done", output_index=index, item=item)
-        response.update(output=output, usage=usage(tokens), status="incomplete" if finish == "length" else "completed",
-                        incomplete_details={"reason": "max_output_tokens"} if finish == "length" else None)
-        yield event("response.incomplete" if finish == "length" else "response.completed", response=response)
+        response.update(output=output, usage=usage(tokens), status=status,
+                        incomplete_details={"reason": reason} if reason else None)
+        yield event("response.incomplete" if status == 'incomplete' else "response.completed", response=response)
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        yield event("error", error={"type": "server_error", "message": "invalid upstream event", "code": "502"})
+        yield event("error", message="invalid upstream event", code="502", param=None)
     finally:
         close = getattr(chunks, 'aclose', None)
         if close is not None:

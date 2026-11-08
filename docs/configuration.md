@@ -48,6 +48,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `max_model_len` | `32768` | 总上下文上限 1..131072，必须由模型和容量支持。 |
 | `max_num_seqs` | `4` | 序列并发容量 1..64；请求 n 按序列计费。 |
 | `adaptive_admission` | `true` | 统一自适应准入；false 恢复旧静态立即拒绝路径，不热改引擎。 |
+| `responses_fragment_buffering` | `true` | Responses 文本/工具参数按片段收集后合并，减少重复复制；false 恢复旧字符串累加，保留协议修复和大小保护。用 config set 切换，重启服务生效。 |
 | `admission_queue_size` | `32` | 最多等待请求数，整数 0..1024；0 不排队。 |
 | `admission_queue_timeout_seconds` | `30` | 等待预算 (0,3600] 秒，同时受请求总期限约束。 |
 | `admission_token_budget` | `null` | null 使用 max_model_len × max_num_seqs；显式 1..8388608，仅逻辑预约，非显存容量。 |
