@@ -1,2 +1,2 @@
-724a302f516ea9a9d006eadeb9b962472bec512e05fb9668118c198efed67b85  oryn_ai_cli-0.6.2-py3-none-any.whl
-42ee89839d7627498ce24de5a55721b5d435e559fd092f2319a2f7d0cf634b61  oryn_ai_cli-0.6.2.tar.gz
+bd2bd96dc3fe1c22ac4c856a4d0a728130246ed755bf5fdab53945b4da39ef90  oryn_ai_cli-0.6.2-py3-none-any.whl
+e099458ceb39dcf2ccf47d78cddf462acbefc9d638ddf10dcf782a0f0fdcedbf  oryn_ai_cli-0.6.2.tar.gz

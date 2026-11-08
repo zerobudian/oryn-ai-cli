@@ -73,9 +73,9 @@ def final_response(stream, *, allow_incomplete=True):
     Configure the SDK HTTP timeout for blocking reads. This function does not
     create a thread, replay requests, or claim a separate sync wall deadline.
     """
-    state = Terminal(allow_incomplete)
     primary = None
     try:
+        state = Terminal(allow_incomplete)
         for event in stream:
             state.feed(event)
         return state.finish()
@@ -101,16 +101,18 @@ async def final_response_async(stream, *, allow_incomplete=True, timeout=300, cl
     No content or stream is retained globally. SDK/request errors propagate;
     incomplete is returned with its original status, never renamed completed.
     """
-    for name, number, high in (('timeout', timeout, 86400), ('close_timeout', close_timeout, 60)):
+    def bounded(number,high):
         try:
-            valid = type(number) in (int, float) and math.isfinite(number) and 0 < number <= high
+            return type(number) in (int, float) and math.isfinite(number) and 0 < number <= high
         except OverflowError:
-            valid = False
-        if not valid:
-            raise ValueError(name+' must be a finite positive bounded number')
-    state = Terminal(allow_incomplete)
+            return False
+    cleanup_budget = close_timeout if bounded(close_timeout,60) else 5
     primary = None
     try:
+        for name,number,high in (('timeout',timeout,86400),('close_timeout',close_timeout,60)):
+            if not bounded(number,high):
+                raise ValueError(name+' must be a finite positive bounded number')
+        state = Terminal(allow_incomplete)
         async with asyncio.timeout(timeout):
             async for event in stream:
                 state.feed(event)
@@ -122,7 +124,7 @@ async def final_response_async(stream, *, allow_incomplete=True, timeout=300, cl
         close = getattr(stream, 'close', None) or getattr(stream, 'aclose', None)
         if close is not None:
             try:
-                async with asyncio.timeout(close_timeout):
+                async with asyncio.timeout(cleanup_budget):
                     result = close()
                     if inspect.isawaitable(result):
                         await result

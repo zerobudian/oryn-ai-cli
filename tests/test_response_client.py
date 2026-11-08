@@ -35,6 +35,9 @@ class ResponseClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ResponseStreamError) as raised:
             final_response(SyncStream([event('incomplete')]),allow_incomplete=False)
         self.assertEqual(raised.exception.code,'response_incomplete')
+        invalid=SyncStream([])
+        with self.assertRaises(ValueError):final_response(invalid,allow_incomplete='yes')
+        self.assertEqual(invalid.closed,1)
 
     def test_missing_conflicting_and_post_terminal_events_are_not_success(self):
         for events,code in (([],'missing_terminal_response'),
@@ -75,7 +78,12 @@ class ResponseClientTests(unittest.IsolatedAsyncioTestCase):
             async def close(self):await asyncio.Event().wait()
         with self.assertRaises(TimeoutError):await final_response_async(SlowClose(),close_timeout=.01)
         for value in (0,True,float('inf'),10**400):
-            with self.assertRaises(ValueError):await final_response_async(SlowClose(),timeout=value)
+            invalid=Blocked()
+            with self.assertRaises(ValueError):await final_response_async(invalid,timeout=value)
+            self.assertEqual(invalid.closed,1)
+            invalid=Blocked()
+            with self.assertRaises(ValueError):await final_response_async(invalid,close_timeout=value)
+            self.assertEqual(invalid.closed,1)
 
     async def test_async_error_never_returns_partial_terminal(self):
         closed=[]
