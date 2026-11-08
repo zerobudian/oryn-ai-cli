@@ -49,6 +49,7 @@ class Config:
     max_model_len: int = 32768
     max_num_seqs: int = 4
     adaptive_admission: bool = True
+    responses_fragment_buffering: bool = True
     admission_queue_size: int = 32
     admission_queue_timeout_seconds: float = 30
     admission_token_budget: int | None = None
@@ -119,6 +120,8 @@ class Config:
         version(self.cuda_runtime_ceiling, ceiling=True)
         if type(self.adaptive_admission) is not bool:
             raise ValueError('adaptive_admission must be boolean')
+        if type(self.responses_fragment_buffering) is not bool:
+            raise ValueError('responses_fragment_buffering must be boolean')
         if not isinstance(self.admission_token_counting, str) or self.admission_token_counting not in {'auto', 'exact', 'estimate'}:
             raise ValueError('admission_token_counting must be auto, exact or estimate')
         if (not all(finite_number(v) for v in (self.admission_kv_low_watermark, self.admission_kv_high_watermark)) or

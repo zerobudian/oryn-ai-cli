@@ -2,6 +2,13 @@
 
 审计前先保存本地提交，并推送 GitHub 默认分支，再上传完整 Git bundle 到用户 Google Drive。原始主分支历史保持不变；未强推、未压缩历史。
 
+## 0.6.1 检查点与自动恢复
+
+基线 main `232855e3d99042f6d2ffea4e400b9132083369c6`；修改前计划提交 `12d374fd9046bd46cb7f063cbbb7fa38a98021a7`，本地标签 `checkpoint/pre-delivery-061`。
+[修改前完整历史](https://drive.google.com/file/d/1FUihbUfoAyDUTlHV4pYOTFwL-GJcz8eU/view) SHA256：`2a4883a9dc970ac6ecfcee798a456c76a225a88b19ef6a59ded26f9b6d5c3b3d`。本地 bundle verify 和 Drive 目录/大小读回已执行，未下载云端字节独立重算哈希。
+
+本轮新增 [可重复生成/恢复验收](delivery-verification.md)，不用手工复制 release 包到 dist。最终 main、CI、ZIP、历史和云端 ID 仍以本轮交付回执为准；旧回执和版本包保留，不覆写。
+
 ## 0.6.0 修改前检查点
 
 - 基线 main：`aa2c1bc3479c79f8d5d6018ea48b58fabfa41971`；计划提交 `fb92fe627c8b45309d2010ab7d5ba80027fc75d7`；本地标签 `checkpoint/pre-adaptive-060`。

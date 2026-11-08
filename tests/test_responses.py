@@ -7,10 +7,70 @@ import httpx
 
 from budian.config import Config
 from budian.gateway import create_app
-from budian.responses import to_chat, from_chat, stream_from_chat
+from budian.responses import to_chat, from_chat, stream_from_chat, sse_data
 
 
 class ResponsesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_buffer_optimization_off_has_identical_events_with_fixed_ids(self):
+        async def chunks():
+            for text in ('hello', ' world'):
+                yield ('data: '+json.dumps({'choices':[{'delta':{'content':text,'tool_calls':[{'index':0,'function':{'name':'calc' if text=='hello' else '', 'arguments':text}}]},'finish_reason':None}]})+'\n\n').encode()
+            yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        results = []
+        for enabled in (True, False):
+            with patch('budian.responses.secrets.token_hex', return_value='fixed'), patch('budian.responses.time.time', return_value=0):
+                results.append(b''.join([v async for v in stream_from_chat(chunks(), 'fixture', buffered=enabled)]))
+        self.assertEqual(results[0], results[1])
+        from budian.config import Config
+        with self.assertRaises(ValueError):
+            Config(responses_fragment_buffering='false').validate()
+
+    async def test_gateway_timeout_code_survives_response_bridge_without_private_diagnostics(self):
+        async def chunks():
+            yield b'data: {"error":{"code":"504","message":"private diagnostic"}}\n\ndata: [DONE]\n\n'
+        data = b''.join([v async for v in stream_from_chat(chunks(), 'fixture')])
+        self.assertIn(b'"code": "504"', data)
+        self.assertNotIn(b'private diagnostic', data)
+        self.assertNotIn(b'event: response.completed', data)
+
+    async def test_filtered_and_unknown_terminal_reasons_do_not_become_success(self):
+        body = {'choices':[{'message':{'content':'partial'},'finish_reason':'content_filter'}]}
+        result = from_chat(body, 'fixture')
+        self.assertEqual(result['incomplete_details']['reason'], 'content_filter')
+        self.assertEqual(result['output'][0]['status'], 'incomplete')
+        body['choices'][0]['finish_reason'] = 'abort'
+        with self.assertRaises(ValueError):
+            from_chat(body, 'fixture')
+        async def aborted():
+            yield b'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"abort"}]}\n\ndata: [DONE]\n\n'
+        data = b''.join([v async for v in stream_from_chat(aborted(), 'fixture')])
+        self.assertIn(b'event: error', data)
+        self.assertNotIn(b'event: response.completed', data)
+
+    async def test_total_stream_text_budget_errors_without_completed_and_closes_source(self):
+        closed = []
+        async def chunks():
+            try:
+                for _ in range(100):
+                    yield b'data: {"choices":[{"delta":{"content":"abc"},"finish_reason":null}]}\n\n'
+            finally:
+                closed.append(True)
+        with patch('budian.responses.MAX_BRIDGE_BYTES', 10):
+            data = b''.join([v async for v in stream_from_chat(chunks(), 'fixture')])
+        self.assertIn(b'event: error', data)
+        self.assertNotIn(b'event: response.completed', data)
+        self.assertEqual(closed, [True])
+
+    async def test_sse_line_limit_bounds_fragments_and_does_not_limit_aggregate_chunks(self):
+        async def oversized():
+            for _ in range(20):
+                yield b'data: '+b'x'*64
+        with self.assertRaisesRegex(ValueError, 'bounded'):
+            _ = [x async for x in sse_data(oversized(), max_line_bytes=128)]
+        async def many():
+            yield b'data: {}\n\n'*1000+b'data: [DONE]\n\n'
+        self.assertEqual(len([x async for x in sse_data(many(), max_line_bytes=32)]), 1000)
+
     async def test_strict_mode_checks_original_responses_fields(self):
         seen = []
         def handler(request):

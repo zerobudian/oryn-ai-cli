@@ -757,7 +757,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 raise ValueError("Responses supports one output sequence")
             serialized = json.dumps(body, ensure_ascii=False).encode()
         except (ValueError, TypeError, KeyError, RecursionError, ClientDisconnect):
-            return error("invalid stateless Responses input; supply full input without previous_response_id/background", 400)
+            return error("invalid or unsupported stateless Responses input; full input is required and enrichment is unavailable", 400)
         consumed = False
         async def receive():
             nonlocal consumed
@@ -772,10 +772,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         headers = {k: v for k, v in result.headers.items() if k.lower() not in {"content-type", "content-length"}}
         headers["X-Budian-Compatibility"] = "responses-bridge"
         if isinstance(result, ManagedStreamingResponse):
-            return ManagedStreamingResponse(stream_from_chat(result.body_iterator, config.served_model_name), cleanup=result.cleanup,
+            return ManagedStreamingResponse(stream_from_chat(result.body_iterator, config.served_model_name, body,
+                                            buffered=config.responses_fragment_buffering), cleanup=result.cleanup,
                                             media_type="text/event-stream", headers=headers)
         try:
-            return JSONResponse(from_chat(json.loads(result.body), config.served_model_name), headers=headers)
+            return JSONResponse(from_chat(json.loads(result.body), config.served_model_name, body), headers=headers)
         except (ValueError, TypeError, KeyError, IndexError, RecursionError):
             return error("invalid upstream response", 502, "server_error")
 

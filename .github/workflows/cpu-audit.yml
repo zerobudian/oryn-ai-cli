@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -40,6 +42,7 @@ jobs:
           --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77
       - name: Replay adaptive scheduling and measure actual upstream CPU math
         run: |
+          python tools/validate_lifecycle.py --cycles 50 --output audit-results/lifecycle.json
           python tools/replay_admission.py --output audit-results/admission-replay.json
           python tools/benchmark_av_cpu.py \
             --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 \
@@ -55,6 +58,13 @@ jobs:
           cd /tmp
           /tmp/oryn-linux-install/bin/python "$GITHUB_WORKSPACE/tools/validate_installed.py" \
             --project-root "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/audit-results/linux-install.json"
+      - name: Restore exact source and Git history from generated delivery
+        run: |
+          python tools/delivery.py --output audit-results/delivery-package.json package --output-dir /tmp/oryn-ci-delivery
+          python tools/delivery.py --output audit-results/delivery-restore.json verify \
+            --zip /tmp/oryn-ci-delivery/*.zip \
+            --bundle /tmp/oryn-ci-delivery/*.bundle \
+            --work-dir /tmp/oryn-ci-restored --git-ref HEAD --expected-commit "$(git rev-parse HEAD)"
       - name: Print audit results
         if: always()
         run: |
