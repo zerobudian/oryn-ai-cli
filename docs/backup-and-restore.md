@@ -1,5 +1,11 @@
 # 备份与恢复
 
+## 0.6.2 追加验证
+
+基线 main `9e6af4bc89977666ccb6ef08a0db5fbcb6d38002`，计划提交 `72b6555`，标签 `checkpoint/pre-closure-062`。修改前 [完整历史](https://drive.google.com/file/d/1b2odQeq-ZW8g7P8u7PIutrkcAzIGlCrT/view) 78,978,879 字节，SHA256 `6514ec2044e242318705d38db78ba307035412ad6effc8d7c27062f25fc552a1`，本地 bundle verify 与云端元数据读回通过。
+
+本轮通过连接器重新取回 0.6.1 ZIP 与 bundle 的实际字节，独立下载重算 SHA256，均匹配原回执；用下载所得文件恢复出同一 main 的 452 个文件并通过 Git fsck。旧回执保留其生成时“仅元数据验证”的事实；补充证据见本轮 audit-0.6.2 中的 cloud-061 记录。短效下载签名不进入 Git、日志和报告。0.6.2 最终制品的云端字节结果另绑定新回执，不用旧版本结果代替。
+
 审计前先保存本地提交，并推送 GitHub 默认分支，再上传完整 Git bundle 到用户 Google Drive。原始主分支历史保持不变；未强推、未压缩历史。
 
 ## 0.6.1 检查点与自动恢复

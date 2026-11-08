@@ -1,4 +1,4 @@
-# 功能与验收证据矩阵（0.6.1）
+# 功能与验收证据矩阵（0.6.2）
 
 “实现”指存在实际调用路径；CPU 回归、模拟后端、真实 tiny forward、固定上游源码契约和目标硬件验收是不同证据。本轮不是重新宣称历史功能为新增功能。当前无实际 Oryn 权重、NVIDIA GPU、Apple Silicon 或 nvcc。
 
@@ -30,3 +30,5 @@
 | 完整源码/历史/许可证 | tools/delivery.py package/verify | ZIP 每文件哈希、Git bundle/fsck、双恢复一致、上游归档；安装包工具字节校验 | 云端仅元数据读回，除非另外下载，不声称云端字节哈希通过 |
 
 NVFP4 仍是原生兼容预留/推荐候选，**不进入本轮四组验收**。CPU 正确性和接口存在均不代表已测最快 GPU 路径。当前 SDK `responses.stream().get_final_response()` 仅收集 completed；需要处理长度截断时迭代 `response.incomplete` 事件，不把它改名为 completed。
+
+0.6.2 补充：Responses 收尾使用 [公开事件兼容方法](response-client-and-matrix.md)处理 incomplete，原 SDK 自身限制未全局改动；四组 smoke 协调器严格不标质量/性能验收通过；0.6.1 云端 ZIP/bundle 已补独立字节 SHA 与完整恢复，0.6.2 最终云端结果另绑定交付回执。

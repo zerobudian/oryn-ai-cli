@@ -1,0 +1,8 @@
+{
+  "groups": [
+    {"weights": "fp8", "kv": "bfloat16", "config": "", "cases": ""},
+    {"weights": "fp8", "kv": "fp8", "config": "", "cases": ""},
+    {"weights": "mxfp4", "kv": "bfloat16", "config": "", "cases": ""},
+    {"weights": "mxfp4", "kv": "fp8", "config": "", "cases": ""}
+  ]
+}

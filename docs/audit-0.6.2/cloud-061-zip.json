@@ -1,0 +1,7 @@
+{
+  "cloud_bytes_downloaded": true,
+  "bytes": 77573598,
+  "sha256": "6e7b574d56e89fdb3265ae6ea6595f94cc6471e8a70613dff6372b2476ff37b6",
+  "expected_match": true,
+  "scope": "Authenticated Drive raw fetch, streamed through returned file reference; independent of original local upload bytes."
+}

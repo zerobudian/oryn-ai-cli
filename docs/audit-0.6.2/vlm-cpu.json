@@ -1,0 +1,23 @@
+{
+  "status": "passed",
+  "checks": [
+    "actual installed VLM API and built-in model/template probe",
+    "strict local VLM weight/processor load with populated real vision modules",
+    "real image encoder/projector+decoder CPU forward; one processor and one vision forward per request",
+    "stream/nonstream content and visual-token usage agree; no cross-request feature cache",
+    "text-only request on a loaded VLM skips the image encoder",
+    "historical multi-image dialog is processed once and includes both image-token spans",
+    "expanded visual+text token budget fails before image encoder execution",
+    "private image cleanup endpoints and engine release"
+  ],
+  "device": "CPU",
+  "real_vision_forward": true,
+  "metal_execution": false,
+  "packages": {
+    "mlx": "0.32.4",
+    "mlx-vlm": "0.7.12",
+    "transformers": "5.22.1",
+    "Pillow": "13.0.0"
+  },
+  "scope": "random tiny Llava, synthetic tokenizer/processor and generated RGB image; no Oryn, Qwen, CUDA/Metal, NVFP4, quality, long-context or speedup certification"
+}
