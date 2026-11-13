@@ -1,12 +1,13 @@
 import asyncio
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import httpx
 
 from budian.config import Config
-from budian.dashboard import create_app, resources
+from budian.dashboard import ResourceSummary, create_app, resources
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -25,7 +26,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
                 rows = await asyncio.gather(*(client.get('/api/status') for _ in range(5)))
                 self.assertTrue(all(row.json()['service'] == 'available' for row in rows))
-                self.assertEqual(calls, ['upstream', 'upstream', 'hardware'])
+                self.assertEqual(calls, ['hardware', 'upstream', 'upstream'])
                 for path in ('/', '/assets/app.js', '/assets/style.css'):
                     row = await client.get(path)
                     self.assertEqual(row.status_code, 200)
@@ -56,3 +57,30 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 Config(dashboard_port=value).validate()
         Config(dashboard_port=None).validate()
+
+    def test_summary_keeps_missing_values_unknown(self):
+        summary = ResourceSummary()
+        summary.add({'host': {'memory_total_bytes': 100, 'memory_available_bytes': 40, 'cpu_jiffies': [100, 30]},
+                     'gpus': [{'index': 0, 'power_watts': 100, 'memory_used_mib': 10}]})
+        summary.add({'host': {'cpu_jiffies': [200, 70]}, 'gpus': [None, {'index': 0, 'power_watts': 200, 'memory_used_mib': None}]})
+        metrics = summary.snapshot()['metrics']
+        self.assertEqual(metrics['gpu_0_power_watts'], {'samples': 2, 'mean': 150, 'peak': 200})
+        self.assertEqual(metrics['gpu_0_memory_used_mib']['samples'], 1)
+        self.assertEqual(metrics['host_memory_used_bytes']['mean'], 60)
+        self.assertEqual(metrics['host_cpu_utilization_percent']['mean'], 60)
+        self.assertNotIn('gpu_0_utilization_percent', metrics)
+
+    async def test_sampling_and_content_free_logging_without_a_viewer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(state_dir=directory, performance_log_interval_seconds=0.01)
+            app = create_app(config, httpx.MockTransport(lambda request: httpx.Response(503)),
+                             lambda: {'host': {'memory_total_bytes': 100, 'memory_available_bytes': 30},
+                                      'gpus': [], 'gpu_signal': 'unavailable'})
+            async with app.router.lifespan_context(app):
+                await asyncio.sleep(2.15)
+            from pathlib import Path
+            import json
+            records = [json.loads(line) for line in (Path(directory) / 'resource-performance.jsonl').read_text().splitlines()]
+            self.assertEqual(records[0]['metrics']['host_memory_used_bytes']['mean'], 70)
+            self.assertGreaterEqual(records[0]['samples'], 2)
+            self.assertNotIn('messages', str(records))

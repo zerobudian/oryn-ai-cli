@@ -12,6 +12,7 @@ import time
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
+from .performance import append_snapshot
 
 ASSETS = Path(__file__).with_name('dashboard_assets')
 
@@ -26,6 +27,13 @@ def resources():
             if name in {'MemTotal', 'MemAvailable'}:
                 fields[name] = int(value.split()[0]) * 1024
         host.update(memory_total_bytes=fields.get('MemTotal'), memory_available_bytes=fields.get('MemAvailable'))
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        fields = Path('/proc/stat').read_text().splitlines()[0].split()
+        if fields[0] == 'cpu' and len(fields) >= 5:
+            counters = [int(value) for value in fields[1:9]]
+            host['cpu_jiffies'] = [sum(counters), counters[3] + (counters[4] if len(counters) > 4 else 0)]
     except (OSError, ValueError, IndexError):
         pass
     gpus = []
@@ -51,15 +59,105 @@ def resources():
     return {'host': host, 'gpus': gpus, 'gpu_signal': 'sampled_device_wide'}
 
 
+class ResourceSummary:
+    """Bounded arithmetic sample aggregates, not per-process GPU timings."""
+    def __init__(self):
+        self.metrics = {}
+        self.samples = 0
+        self.previous_cpu = None
+
+    def add(self, hardware):
+        self.samples += 1
+        host = hardware.get('host', {})
+        total, available = host.get('memory_total_bytes'), host.get('memory_available_bytes')
+        values = {}
+        cpu = host.get('cpu_jiffies')
+        if (isinstance(cpu, list) and len(cpu) == 2 and
+                all(type(v) is int and v >= 0 for v in cpu) and cpu[1] <= cpu[0]):
+            if self.previous_cpu is not None:
+                delta = cpu[0] - self.previous_cpu[0]
+                idle = cpu[1] - self.previous_cpu[1]
+                if delta > 0 and 0 <= idle <= delta:
+                    values['host_cpu_utilization_percent'] = 100 * (delta - idle) / delta
+            self.previous_cpu = cpu[:]
+        else:
+            self.previous_cpu = None
+        if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in (total, available)) and available <= total:
+            values['host_memory_used_bytes'] = total - available
+        for gpu in hardware.get('gpus', []):
+            if not isinstance(gpu, dict):
+                continue
+            index = gpu.get('index')
+            if type(index) is not int or not 0 <= index < 64:
+                continue
+            for field in ('memory_used_mib', 'utilization_percent', 'power_watts'):
+                values[f'gpu_{index}_{field}'] = gpu.get(field)
+        for name, value in values.items():
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                continue
+            entry = self.metrics.setdefault(name, [0, 0.0, 0.0])
+            entry[0] += 1
+            entry[1] += value
+            entry[2] = max(entry[2], value)
+
+    def snapshot(self):
+        return {'samples': self.samples, 'metrics': {
+            name: {'samples': n, 'mean': total / n, 'peak': peak}
+            for name, (n, total, peak) in self.metrics.items()},
+            'scope': 'dashboard lifetime; arithmetic means and peaks of host/device-wide samples, not GPU execution time'}
+
+
 def create_app(config, transport=None, resource_reader=resources):
     key = os.environ.get(config.api_key_env, '')
+    summary = ResourceSummary()
+    hardware = {'host': {}, 'gpus': [], 'gpu_signal': 'unavailable'}
+    hardware_sampled_at = None
+    log_failures = 0
+    async def sample():
+        nonlocal hardware, hardware_sampled_at
+        try:
+            value = await asyncio.to_thread(resource_reader)
+            if not isinstance(value, dict) or not isinstance(value.get('host'), dict) or not isinstance(value.get('gpus'), list):
+                raise ValueError('invalid resource sample')
+            summary.add(value)
+            hardware = value
+            hardware_sampled_at = time.time()
+        except (OSError, ValueError, TypeError):
+            hardware = {'host': {}, 'gpus': [], 'gpu_signal': 'unavailable'}
+            hardware_sampled_at = None
+
+    async def collect():
+        nonlocal log_failures
+        last_log = time.monotonic()
+        while True:
+            await asyncio.sleep(2)
+            await sample()
+            now = time.monotonic()
+            if config.performance_log_interval_seconds and now - last_log >= config.performance_log_interval_seconds:
+                write = asyncio.create_task(asyncio.to_thread(append_snapshot, config.state_dir, summary.snapshot(),
+                                                               name='resource-performance.jsonl'))
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    await asyncio.gather(write, return_exceptions=True)
+                    raise
+                except (OSError, ValueError):
+                    log_failures += 1
+                last_log = now
+
     # Loopback transport must not follow an operator's HTTP proxy or redirects.
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{config.port}', transport=transport,
                                      trust_env=False, follow_redirects=False, timeout=3) as client:
             app.state.client = client
-            yield
+            await sample()
+            task = asyncio.create_task(collect())
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     lock = asyncio.Lock()
     cached, sampled_at = None, float('-inf')
@@ -105,9 +203,10 @@ def create_app(config, transport=None, resource_reader=resources):
             except (httpx.HTTPError, ValueError):
                 state = None
                 ready = False
-            hardware = await asyncio.to_thread(resource_reader)
             cached = {'service': 'available' if state is not None and ready else 'unavailable', 'admission': state,
-                      'resources': hardware, 'sampled_at_unix': time.time(),
+                      'resources': hardware, 'resources_sampled_at_unix': hardware_sampled_at,
+                      'resource_summary': summary.snapshot(),
+                      'resource_log_failures': log_failures, 'sampled_at_unix': time.time(),
                       'scope': 'host/device-wide samples; no inference performance claims'}
             sampled_at = time.monotonic()
             return cached

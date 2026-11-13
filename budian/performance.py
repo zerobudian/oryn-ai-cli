@@ -57,7 +57,7 @@ class PerformanceStats:
                 'scope': 'current gateway instance; successful requests with backend usage only; TTFT observed on streaming content; rates include queue/transport and idle time, not GPU kernel timings'}
 
 
-def append_snapshot(directory, snapshot, maximum_bytes=10 * 1024 * 1024):
+def append_snapshot(directory, snapshot, maximum_bytes=10 * 1024 * 1024, *, name='performance.jsonl'):
     """Append an internally generated aggregate; two bounded private files, no payloads."""
     import json
     import os
@@ -68,14 +68,16 @@ def append_snapshot(directory, snapshot, maximum_bytes=10 * 1024 * 1024):
         raise ValueError('performance snapshot exceeds log size limit')
     root = Path(directory)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = root / 'performance.jsonl'
+    if name not in {'performance.jsonl', 'resource-performance.jsonl'}:
+        raise ValueError('invalid performance log name')
+    path = root / name
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     fd = os.open(path, flags, 0o600)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError('performance log must be a regular file')
         if os.fstat(fd).st_size + len(encoded) > maximum_bytes:
-            os.replace(path, root / 'performance.jsonl.1')
+            os.replace(path, root / (name + '.1'))
             os.close(fd)
             fd = None
             fd = os.open(path, flags, 0o600)

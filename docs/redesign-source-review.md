@@ -12,5 +12,6 @@
 | mixed_precision/marlin.can_implement | 需要检查平台、权重量化类型、group_size 和 TP 分区 | 仅凭 Ada 型号或 bits=4 不承诺 kernel 可运行；实际检查留给固定上游分发器 |
 | auto_awq._convert_awq_to_standard_format | 全层解包/重排，可能同时持有较大的暂存张量 | 列为加载峰值内存优化候选；未提供 GPU 测量或应用未经验证的重构 |
 | 自有 MX converter | packed .qweight 可能绕过旧 .weight 整数保护 | 已在配方和执行入口拒绝 AWQ/GPTQ 与未标明格式的 packed 整数源，CPU 回归保护 |
+| speculative.py 与 V2 speculator | `enable_adaptive_verification` 的字段说明仍写仅 DSpark；同一版本验证逻辑存在非 DSpark 分支，V2 speculator 中通用 `OnlineAcceptanceEstimator` 由该开关启用 | 上游文档和代码的支持范围表述不一致；源码合同仅证明路径存在，不能证明任意 Qwen/MTP、attention backend 或量化组合运行正确，列入真实模型/GPU 前向验收 |
 
 下一阶段仍需对真正执行的调度、MTP/AV、KV 各状态类型、多模态处理和内核接口完成逐项审查。没有目标权重/GPU时，应区分静态接口证据、真实 CPU 运算、模拟进程/缓存与实际 CUDA forward，不能互相替代。
