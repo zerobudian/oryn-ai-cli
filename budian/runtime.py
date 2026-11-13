@@ -154,6 +154,8 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    from .modes import resource_policy
+    expected['resource_policy'] = resource_policy(config)
     from .admission import policy as admission_policy
     expected['admission_policy'] = admission_policy(config)
     if config.mtp_enabled and config.mtp_adaptive_verification:

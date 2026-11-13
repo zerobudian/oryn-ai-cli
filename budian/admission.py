@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass
 import math
 import re
+from .modes import concurrency_ceiling, resource_policy
 
 
 class AdmissionError(Exception):
@@ -47,8 +48,8 @@ def metric_values(text):
 class Admission:
     def __init__(self, config, now):
         self.config = config
-        self.hard_limit = config.max_num_seqs
-        self.hard_tokens = config.admission_token_budget or config.max_model_len * config.max_num_seqs
+        self.hard_limit = concurrency_ceiling(config)
+        self.hard_tokens = config.admission_token_budget or config.max_model_len * self.hard_limit
         self.limit, self.token_limit = self.hard_limit, self.hard_tokens
         self.waiting, self.running = [], {}
         self.counter = 0
@@ -120,10 +121,13 @@ class Admission:
                 self.event(now, 'resource_pressure')
         elif usage is not None and usage <= self.config.admission_kv_low_watermark:
             self.healthy_windows += 1
-            if self.healthy_windows >= 3 and now - self.last_change >= self.config.admission_cooldown_seconds:
+            required_windows = 2 if self.config.serving_mode == 'ultra' else 3
+            if self.healthy_windows >= required_windows and now - self.last_change >= self.config.admission_cooldown_seconds:
                 if self.ttft_ewma is None or self.ttft_ewma <= self.config.admission_target_ttft_seconds:
-                    self.limit = min(self.hard_limit, self.limit + 1)
-                    self.token_limit = min(self.hard_tokens, self.token_limit + self.config.max_model_len)
+                    growth = (min(max(1, self.hard_limit // 8), max(1, len(self.waiting)))
+                              if self.config.serving_mode == 'ultra' and self.workload() == 'throughput' else 1)
+                    self.limit = min(self.hard_limit, self.limit + growth)
+                    self.token_limit = min(self.hard_tokens, self.token_limit + self.config.max_model_len * growth)
                     self.event(now, 'sustained_headroom')
                     self.last_change = now
                 self.healthy_windows = 0
@@ -228,17 +232,24 @@ class Admission:
         if not math.isfinite(seconds) or seconds < 0:
             return
         self.ttft_ewma = seconds if self.ttft_ewma is None else .2 * seconds + .8 * self.ttft_ewma
-        if (self.config.adaptive_admission and self.samples >= 3 and
+        if (self.config.adaptive_admission and self.samples >= 3 and self.workload() == 'throughput' and
                 self.ttft_ewma > self.config.admission_target_ttft_seconds and
                 now - self.last_change >= self.config.admission_cooldown_seconds):
             self.limit = max(1, self.limit - 1)
             self.last_change = now
             self.event(now, 'observed_ttft_pressure')
 
+    def workload(self):
+        count = len(self.running) + len(self.waiting)
+        return 'idle' if count == 0 else 'latency' if count == 1 else 'throughput'
+
     def snapshot(self, now):
         self.refresh(now)
         return {'enabled': self.config.adaptive_admission, 'concurrency_limit': self.limit,
                 'hard_concurrency_limit': self.hard_limit, 'active_sequences': self.active,
+                'engine_hard_concurrency_limit': self.config.max_num_seqs,
+                'active_requests': len(self.running), 'workload_objective': self.workload(),
+                'resource_policy': resource_policy(self.config),
                 'waiting_requests': len(self.waiting), 'reserved_tokens': self.reserved_tokens,
                 'token_budget': self.token_limit, 'hard_token_budget': self.hard_tokens,
                 'context_hard_limit': min(131072, self.config.max_model_len),
@@ -250,7 +261,7 @@ class Admission:
 
 def policy(config):
     """Stable configuration fingerprint, not a claim of device capacity."""
-    names = ['max_num_seqs', 'max_model_len', 'max_output_tokens', 'adaptive_admission']
+    names = ['max_num_seqs', 'max_model_len', 'max_output_tokens', 'adaptive_admission', 'serving_mode']
     names += [name for name in config.__dataclass_fields__ if name.startswith('admission_')]
     return {'schema': 1, 'settings': {name: getattr(config, name) for name in names},
             'runtime_hot_changes': False, 'device_capacity_measured': False}

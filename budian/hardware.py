@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from .optimization import architecture
+from .modes import gpu_target
 
 
 def detect():
@@ -58,7 +59,7 @@ def recommend(report, hardware, config):
               "status": "estimate_only", "gpu_recommendations": [],
               "assumptions": "single GPU; full-attention unsharded KV only; on-disk weights are a lower bound; 20% free memory reserved for runtime; no invented MX savings"}
     for gpu in hardware["gpus"]:
-        budget = min(gpu["free_mib"] * 2**20, gpu["total_mib"] * 2**20 * config.gpu_memory_utilization) * 0.8
+        budget = min(gpu["free_mib"] * 2**20, gpu["total_mib"] * 2**20 * gpu_target(config)) * 0.8
         remaining = budget - report["weight_bytes"]
         cap = max(0, min(config.max_model_len, int(remaining / (kv_per_token * config.max_num_seqs)))) if kv_per_token else None
         row = {"gpu": gpu["name"], "estimated_context_at_requested_concurrency": cap,

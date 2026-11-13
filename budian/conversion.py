@@ -52,11 +52,23 @@ def inventory(root):
 
 def template(base):
     report = inspect_model(base, full_hash=True)
+    reject_packed_source(report)
     return {"schema": 1, "base_fingerprint": report["fingerprint"],
             "adapter_fingerprints": [], "runtime_groups": {},
             "tensors": {n: {"target": "preserve", "role": v["role_candidate"],
                             "updates": []} for n, v in report["tensors"].items()},
             "note": "Set explicit dequantization and adapter tensor mappings before converting; no inferred FP8 scales or LoRA targets."}
+
+
+def reject_packed_source(report):
+    quant = report.get('quantization_config')
+    method = quant.get('quant_method') if isinstance(quant, dict) else None
+    if isinstance(method, str) and method.lower() in {'awq', 'gptq'}:
+        raise ValueError('packed AWQ/GPTQ sources require their native loader; MX conversion is unsupported')
+    if any(name.endswith(('.qweight', '.qzeros', '.weight_packed')) and
+           value['dtype'] in {'I8', 'I16', 'I32', 'I64', 'U8', 'U16', 'U32', 'U64'}
+           for name, value in report['tensors'].items()):
+        raise ValueError('packed integer weight storage requires a supported format-specific converter')
 
 
 def adapter_fingerprint(root):
@@ -314,19 +326,20 @@ def publish_directory(staging, destination):
 
 
 def convert(base, recipe, destination, adapter_paths=()):
-    import torch
-    from safetensors import safe_open
-    from safetensors.torch import save_file
     if not isinstance(recipe, dict):
         raise ValueError("recipe must be a JSON object")
     base, destination = Path(base).resolve(), Path(destination).resolve()
     if destination.exists() or destination.is_relative_to(base) or any(destination.is_relative_to(Path(p).resolve()) for p in adapter_paths):
         raise ValueError("destination must be a new directory outside the inputs")
     report = inspect_model(base, full_hash=True)
+    reject_packed_source(report)
     if report.get("native_loading"):
         raise ValueError("NVFP4 native checkpoints are loading-only compatibility; use the original export, not the MX converter")
     if report["adapter_config"] is not None or report["unmerged_adapter_tensors"]:
         raise ValueError("base must be a base/merged checkpoint; pass adapters separately")
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
     adapter_hashes = [adapter_fingerprint(p) for p in adapter_paths]
     if recipe.get("base_fingerprint") != report["fingerprint"] or recipe.get("adapter_fingerprints") != adapter_hashes:
         raise ValueError("recipe does not bind the exact base and adapter contents")

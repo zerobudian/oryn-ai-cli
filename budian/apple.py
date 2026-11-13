@@ -43,7 +43,8 @@ def memory_plan(config, device):
     available = device.get('memory_available')
     if not all(type(v) is int and v > 0 for v in (total, recommended, available)) or available > total:
         raise ValueError('Metal did not establish the unified-memory capacity')
-    reserve = config.host_ram_reserve_gib * 2**30
+    from .modes import host_reserve
+    reserve = host_reserve(config) * 2**30
     if not finite_number(reserve) or reserve >= total:
         raise ValueError('unified-memory reserve leaves no inference budget')
     safe = min(recommended, int(total - reserve), int(available - reserve))

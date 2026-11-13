@@ -130,6 +130,7 @@ def cache_pressure(metrics, threshold):
 
 def create_app(config, backend_key, transport=None, clock=time.monotonic):
     active = 0
+    static_requests = 0
     epoch = clock()
     pressure_pending = False
     mm_dirty = False
@@ -350,7 +351,9 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     def state_snapshot():
         value = admission.snapshot(clock())
         if not config.adaptive_admission:
-            value.update(active_sequences=active, reserved_tokens=None, reason='static_legacy', waiting_requests=0)
+            objective = 'idle' if static_requests == 0 else 'latency' if static_requests == 1 else 'throughput'
+            value.update(active_sequences=active, active_requests=static_requests, workload_objective=objective,
+                         reserved_tokens=None, reason='static_legacy', waiting_requests=0)
         return value
 
     @app.get('/v1/oryn/status')
@@ -391,9 +394,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian"}]}
 
     async def release(cost=1, ticket=None, outcome='completed'):
-        nonlocal active, mm_dirty
+        nonlocal active, static_requests, mm_dirty
         async with lock:
             active -= cost
+            if ticket is None:
+                static_requests -= 1
             if ticket is not None:
                 admission.finish(ticket, clock(), outcome)
             if active == 0 and mm_used and not caching:
@@ -456,7 +461,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error('request deadline exceeded', 504, 'server_error', code='request_deadline_exceeded')
 
     async def complete(request, deadline):
-        nonlocal active, mm_used, preparing
+        nonlocal active, static_requests, mm_used, preparing
         received_at = deadline - config.request_timeout_seconds
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
@@ -611,6 +616,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     except httpx.HTTPError:
                         return error("cache reset unavailable", 503, "server_error")
                 active += cost
+                static_requests += 1
         # No await between reservation and installing its finalizer.
         upstream = None
         handed_off = False

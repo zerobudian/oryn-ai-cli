@@ -51,6 +51,7 @@ class Config:
     max_model_len: int = 32768
     max_num_seqs: int = 4
     adaptive_admission: bool = True
+    admission_max_concurrency: int | None = None
     responses_fragment_buffering: bool = True
     admission_queue_size: int = 32
     admission_queue_timeout_seconds: float = 30
@@ -66,7 +67,8 @@ class Config:
     admission_aging_seconds: float = 10
     admission_tokenize_timeout_seconds: float = 2
     tensor_parallel_size: int = 1
-    gpu_memory_utilization: float = 0.85
+    serving_mode: str = 'standard'
+    gpu_memory_utilization: float | None = None
     kv_cache_dtype: str = "auto"
     retention: str = "zdr"
     cache_ttl_seconds: int = 900
@@ -89,7 +91,7 @@ class Config:
     mtp_cpu_cost_optimization: bool = True
     mtp_profile_context_len: int | None = None
     cpu_kv_cache_gib: float | None = 0
-    host_ram_reserve_gib: float = 8
+    host_ram_reserve_gib: float | None = None
     gpu_kv_cycle_seconds: int = 600
     host_kv_cycle_seconds: int = 1800
     evidence_path: str = "evidence.json"
@@ -120,6 +122,13 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if self.admission_max_concurrency is not None and (type(self.admission_max_concurrency) is not int or
+                type(self.max_num_seqs) is not int or not 1 <= self.admission_max_concurrency <= self.max_num_seqs):
+            raise ValueError('admission_max_concurrency must be null or within max_num_seqs')
+        if self.serving_mode not in ('standard', 'ultra'):
+            raise ValueError('serving_mode must be standard or ultra')
+        if self.serving_mode == 'ultra' and self.safety_backend != 'disabled':
+            raise ValueError('Ultra mode cannot enable the safety module')
         if (not finite_number(self.performance_log_interval_seconds) or
                 not 0 <= self.performance_log_interval_seconds <= 3600):
             raise ValueError('performance_log_interval_seconds must be from 0 to 3600; 0 disables logging')
@@ -185,7 +194,7 @@ class Config:
             raise ValueError('host KV cycle must be at least the GPU cycle')
         for name in ('cpu_kv_cache_gib', 'host_ram_reserve_gib'):
             value = getattr(self, name)
-            if value is None and name == 'cpu_kv_cache_gib':
+            if value is None:
                 continue
             if type(value) not in {int, float} or not finite_number(value) or value < 0:
                 raise ValueError(f'{name} must be a finite nonnegative number')
@@ -202,7 +211,7 @@ class Config:
             for name in fields:
                 if not isinstance(getattr(obj, name), str) or not getattr(obj, name):
                     raise ValueError(f"{name} must be a nonempty string")
-        for obj, fields in ((self, ("gpu_memory_utilization", "temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds", "cache_pressure_threshold")),
+        for obj, fields in ((self, ("temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds", "cache_pressure_threshold")),
                             (self.repository, ("min_free_gib",))):
             for name in fields:
                 if type(getattr(obj, name)) not in {int, float}:
@@ -239,7 +248,7 @@ class Config:
             raise ValueError("max_model_len must be 1..131072")
         if not 1 <= self.max_num_seqs <= 64 or not 1 <= self.tensor_parallel_size <= 1024:
             raise ValueError("invalid concurrency / tensor parallel size")
-        if not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
+        if self.gpu_memory_utilization is not None and (not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1):
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
         if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}:
             raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")

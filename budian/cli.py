@@ -37,7 +37,7 @@ def serve(args):
                             ("gpu_memory_utilization", "gpu_memory_utilization"), ("retention", "retention"),
                             ("api_compatibility", "api_compatibility"), ("verification_mode", "verification_mode"),
                             ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend"),
-                            ("backend", "inference_backend")):
+                            ("backend", "inference_backend"), ("mode", "serving_mode")):
         value = getattr(args, argument)
         if value is not None:
             setattr(config, field, value)
@@ -47,7 +47,7 @@ def serve(args):
         if args.dtype is None:
             config.activation_dtype = 'auto'
         config.enable_auto_tool_choice = False
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "adaptive_admission", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "adaptive_admission", "admission_max_concurrency", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -184,6 +184,7 @@ def main():
     server.add_argument("--modelscope-revision", help="MC revision; its checksum manifest must also be configured")
     server.add_argument("--host")
     server.add_argument('--backend', choices=['auto', 'vllm', 'mlx'])
+    server.add_argument('--mode', choices=['standard', 'ultra'])
     server.add_argument('--enable-vision', dest='vision_enabled', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--port", type=int)
     server.add_argument("--backend-port", type=int)
@@ -193,6 +194,7 @@ def main():
     server.add_argument("--max-num-seqs", type=int)
     server.add_argument('--adaptive-admission', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument('--admission-queue-size', type=int)
+    server.add_argument('--admission-max-concurrency', type=int)
     server.add_argument('--admission-queue-timeout-seconds', type=float)
     server.add_argument('--admission-token-budget', type=int)
     server.add_argument('--admission-long-prompt-tokens', type=int)

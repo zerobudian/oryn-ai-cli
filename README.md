@@ -6,7 +6,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。当前版本保留 FP8／FP4 权重兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4 权重，后续不再为目标投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
+> Ada 专项方向转为 INT4，Blackwell 专项方向为 FP4；保留其他显卡源码。当前版本保留旧 FP8 兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4／INT4 权重，后续不再投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
@@ -53,6 +53,8 @@ oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
 监督进程仍在运行时，vLLM 子进程意外退出会先清理旧进程，再按原有配置有限重启；默认最多 3 次，可设置 `backend_restart_limit` 为 0 关闭。中断的请求不会自动重放，监督进程自身退出、机器重启和启动超时等情况尚不由此恢复。
 
 本地监控面板随服务在 `127.0.0.1:8008` 启动，打开即可查看，不需要浏览器填写 API 密钥。提供浅深色、中英文和独立资源曲线；端口映射及当前指标范围见 [监控面板说明](docs/dashboard.md)。
+
+可用 `--mode standard` 或 `--mode ultra` 选择资源与准入策略。Ultra 根据当前实际请求数量区分单请求低延迟目标和多请求吞吐目标，保留手动覆盖、压力收缩与静态回退；运行时控制边界和未实测项见 [Standard／Ultra](docs/standard-ultra.md)。
 
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载

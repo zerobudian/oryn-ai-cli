@@ -66,7 +66,9 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `admission_tokenize_timeout_seconds` | `2` | (0,30] 秒；文本精确计数失败回退明确标记的估计，不重复视觉处理。 |
 | `mtp_cpu_cost_optimization` | `true` | 全 SM120 + 单步 adaptive MTP + 专项策略及精确源哈希时，绑定 CPU 单步累乘/总量复用优化；未知版本回退。不会开启实验 D2H。 |
 | `tensor_parallel_size` | `1` | TP GPU 数量，正整数。 |
-| `gpu_memory_utilization` | `0.85` | 用户启动显存比例 (0,1)；CPU KV 模式还受额外余量限制。 |
+| `serving_mode` | `standard` | Standard 或 Ultra Fast；CLI `--mode standard/ultra`。见 [模式策略](standard-ultra.md)。 |
+| `gpu_memory_utilization` | `null` | 自动采用 Standard 0.85 / Ultra 0.92；显式比例保持优先，启动还受实测 2GiB 余量约束。 |
+| `admission_max_concurrency` | `null` | 前端准入上限，显式值须不超过引擎 max_num_seqs；自动值按 Standard/Ultra 确定，不热改引擎。 |
 | `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
 | `retention` | `"zdr"` | zdr / kv / logs_and_kv；应用留存策略，不承诺物理内存擦除。 |
 | `cache_ttl_seconds` | `900` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒。 |
@@ -87,7 +89,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |
 | `mtp_profile_context_len` | `null` | null 使用合法继承值或 min(8192,max_model_len)；显式值须在总上下文内。 |
 | `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB，ZDR 禁止。 |
-| `host_ram_reserve_gib` | `8` | CPU KV 预算和运行压力检查的主机内存余量。 |
+| `host_ram_reserve_gib` | `null` | 自动采用 Standard 8GiB / Ultra 4GiB；显式值优先，用于主机资源预算和压力检查。 |
 | `gpu_kv_cycle_seconds` | `600` | CPU KV 模式下全局 GPU 清理周期，1..3600 秒。 |
 | `host_kv_cycle_seconds` | `1800` | CPU KV 模式下全局整代清理周期，至少 GPU 周期，最多 3600 秒。 |
 | `evidence_path` | `"evidence.json"` | 验收记录路径；人工 passed 不是独立测量证明。 |

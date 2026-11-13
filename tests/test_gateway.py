@@ -68,6 +68,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             request = {"messages": [{"role": "user", "content": "test"}]}
             task = asyncio.create_task(client.post("/v1/chat/completions", json=request))
             await entered.wait()
+            observed = (await client.get('/v1/oryn/status')).json()
+            self.assertEqual(observed['active_requests'], 1)
+            self.assertEqual(observed['workload_objective'], 'latency')
             self.assertEqual((await client.post("/v1/chat/completions", json=request)).status_code, 429)
             unblock.set()
             self.assertEqual((await task).status_code, 200)

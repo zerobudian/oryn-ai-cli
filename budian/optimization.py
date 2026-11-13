@@ -40,8 +40,12 @@ def resolve(config, hardware):
     automatic = next(iter(families)) if len(families) == 1 and len(devices) == config.tensor_parallel_size else "portable"
     requested = config.performance_profile
     profile = automatic if requested == "auto" else requested
+    int4 = None
     if requested == 'auto' and profile == 'ada':
-        profile = 'portable'  # Blackwell is the maintained target; keep upstream compatibility.
+        from .int4 import checkpoint
+        int4 = checkpoint(config.repository.path)
+        if int4 is None:
+            profile = 'portable'
     problems = []
     if requested not in {"auto", "portable"} and automatic != requested:
         problems.append("requested architecture profile does not match every selected GPU")
@@ -72,6 +76,8 @@ def resolve(config, hardware):
     if config.activation_dtype == "bfloat16" and any(str(g["compute_capability"]).split(".")[0].isdigit() and int(str(g["compute_capability"]).split(".")[0]) < 8 for g in devices):
         problems.append("BF16 activation requires a compatible GPU; select half/auto with a compatible checkpoint")
     signature = {"profile": profile, "options": options, "activation_dtype": config.activation_dtype}
+    if int4 is not None:
+        signature['int4_checkpoint'] = int4
     if profile != "portable" and config.rtx_architecture_optimization and eligible(devices):
         signature["rtx_kernel_policy"] = "sm89_marlin_sm120_native_v1"
     return {**signature, "signature": hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest(),
