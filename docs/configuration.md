@@ -99,6 +99,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `load_timeout_seconds` | `1800` | 后端加载等待 1..7200 秒。 |
 | `shutdown_timeout_seconds` | `30` | 停止时的等待预算 1..120 秒，之后清理进程组。 |
 | `backend_restart_limit` | `3` | vLLM 子进程意外退出时最多重启次数，0 禁用；同一服务生命周期内累计，指数退避。启动超时、配置错误、MLX 健康故障和用户停止不自动重试；请求不会重放。 |
+| `performance_log_interval_seconds` | `30` | 写入无内容性能汇总的周期；0 关闭，最大 3600 秒。ZDR 允许该统计日志，独立于请求日志。 |
 | `performance_profile` | `"auto"` | auto / portable / ada / blackwell_sm100 / blackwell_sm120；Ada auto 走 portable。 |
 | `rtx_architecture_optimization` | `true` | 开启合适 SM120 budian_mx 层的专项选择；portable 时关闭。 |
 | `activation_dtype` | `"bfloat16"` | 激活 dtype，bfloat16/auto/half/float32；不是整模型权重精度开关。 |

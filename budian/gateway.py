@@ -23,6 +23,7 @@ from .host_kv import runtime_pressure, CacheCycles
 from .vision import validate_inline, ImageInputError, update_ascii
 from .admission import Admission, AdmissionError, metric_values
 from .request_budget import prompt_budget, StreamTiming, SSEGate
+from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
 from .backends import selected
 
 
@@ -135,6 +136,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     mm_used = False
     lock = asyncio.Lock()
     admission = Admission(config, clock())
+    performance = PerformanceStats(time.monotonic())
     changed = asyncio.Event()
     preparing = 0
     last_pressure_clear = float('-inf')
@@ -279,13 +281,36 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     @asynccontextmanager
     async def lifespan(app):
         task = None
+        statistics_task = None
+        async def save_statistics():
+            snapshot = performance.snapshot(time.monotonic())
+            write = asyncio.create_task(asyncio.to_thread(append_snapshot, config.state_dir, snapshot))
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                # Keep ownership until the file write has ended, so the final
+                # flush cannot race a detached rotation in a cancelled thread.
+                await asyncio.gather(write, return_exceptions=True)
+                raise
+            except (OSError, ValueError):
+                performance.counts['log_write_failures'] += 1
+        async def statistics_loop():
+            while True:
+                await asyncio.sleep(config.performance_log_interval_seconds)
+                await save_statistics()
         try:
             # Establish the reserve guard before accepting traffic instead of
             # returning 429 until the first periodic check five seconds later.
             await probe_resources()
             task = asyncio.create_task(sweep())
+            if config.performance_log_interval_seconds:
+                statistics_task = asyncio.create_task(statistics_loop())
             yield
         finally:
+            if statistics_task is not None:
+                statistics_task.cancel()
+                await asyncio.gather(statistics_task, return_exceptions=True)
+                await save_statistics()
             if task is not None:
                 task.cancel()
                 try:
@@ -305,6 +330,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         app.add_middleware(IngressLimit, limit=config.max_num_seqs+config.admission_queue_size,
                            key=public_key, state=app.state, reject=reject_ingress,
                            timeout=config.request_timeout_seconds)
+    app.add_middleware(RequestCounter, stats=performance)
 
     @app.get("/health")
     async def health():
@@ -332,7 +358,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if not authorized(request):
             return error('invalid API key', 401, 'authentication_error')
         async with lock:
-            return {**state_snapshot(), 'preparing_requests': preparing,
+            return {**state_snapshot(), 'performance': performance.snapshot(time.monotonic()), 'preparing_requests': preparing,
                     'ingress_requests': getattr(getattr(app.state, 'ingress', None), 'active', 0),
                     'ingress_limit': getattr(getattr(app.state, 'ingress', None), 'limit', None),
                     'resource_signal': resource_signal,
@@ -351,6 +377,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             lines = [f'oryn_{name} {snapshot[name]}' for name in names if snapshot[name] is not None]
             lines += [f'oryn_requests_{name}_total {value}' for name, value in snapshot['counts'].items()]
             lines += [f'oryn_cache_{name}_total {value}' for name, value in cache_counts.items()]
+            measured = performance.snapshot(time.monotonic())
+            for name in ('input_tokens', 'output_tokens', 'input_tokens_per_second', 'output_tokens_per_second',
+                         'total_tokens_per_second', 'ttft_p50_seconds', 'ttft_mean_seconds', 'fastest_ttft_seconds'):
+                if measured[name] is not None:
+                    lines.append(f'oryn_performance_{name} {measured[name]}')
         return Response('\n'.join(lines)+'\n', media_type='text/plain')
 
     @app.get("/v1/models")
@@ -426,6 +457,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
 
     async def complete(request, deadline):
         nonlocal active, mm_used, preparing
+        received_at = deadline - config.request_timeout_seconds
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         if maintenance_failed:
@@ -584,6 +616,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         handed_off = False
         finalized = False
         outcome = 'failed'
+        observed_ttft, observed_usage = None, None
         async def finalize():
             nonlocal finalized
             if finalized:
@@ -593,7 +626,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 if upstream is not None:
                     await upstream.aclose()
             finally:
-                await release(cost, ticket, outcome)
+                try:
+                    await release(cost, ticket, outcome)
+                finally:
+                    performance.record(outcome, time.monotonic() - received_at, observed_ttft, observed_usage)
 
         async def backend_io(awaitable):
             """Watch disconnect only after the request body has been consumed."""
@@ -671,13 +707,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 response_headers["X-Budian-Safety"] = upstream.headers["x-budian-safety"]
             if body.get("stream"):
                 async def chunks():
-                    nonlocal outcome
+                    nonlocal outcome, observed_ttft, observed_usage
                     timing = StreamTiming(cost)
                     gate = SSEGate()
                     try:
                         async with asyncio.timeout(max(0, deadline - time.monotonic())):
                             async for chunk in upstream.aiter_bytes():
                                 if timing.feed(chunk):
+                                    observed_ttft = time.monotonic() - received_at
                                     async with lock:
                                         admission.first_token(time.monotonic() - started_io, clock())
                                 relayed = gate.feed(chunk)
@@ -685,6 +722,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                     yield relayed
                                 if gate.saw_done:
                                     break
+                        observed_usage = timing.usage
                         if timing.error:
                             outcome = 'failed'
                         elif timing.terminal:
@@ -717,6 +755,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             except (ValueError, RecursionError):
                 return error('invalid upstream response', 502, 'server_error')
             outcome = 'completed'
+            observed_usage = usage_counts(result.get('usage'))
             return Response(content, media_type="application/json", headers=response_headers)
         except ClientDisconnect:
             outcome = 'cancelled'

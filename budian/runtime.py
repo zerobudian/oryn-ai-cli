@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from .hardware import detect
@@ -251,6 +252,12 @@ def start(config, config_path):
                 child.wait()
             _children.pop(child.pid, None)
             raise
+    def reap_child():
+        # A detached service may remove its state record just before exiting.
+        # Reap it even if the caller never asks for status again.
+        child.wait()
+        _children.pop(child.pid, None)
+    threading.Thread(target=reap_child, name='oryn-service-reaper', daemon=True).start()
     time.sleep(0.3)
     if child.poll() is not None:
         raise ValueError("supervisor exited during startup; inspect budian status (no content logs in ZDR)")

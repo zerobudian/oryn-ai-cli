@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 
 import httpx
+from .performance import usage_counts
 
 from .backends import selected
 
@@ -71,6 +72,7 @@ class StreamTiming:
         self.error = False
         self.disabled = False
         self.dropping_line = False
+        self.usage = None
 
     @property
     def terminal(self):
@@ -96,6 +98,9 @@ class StreamTiming:
                 continue  # A sentinel without a finish/error packet is not success.
             try:
                 item = json.loads(line[5:])
+                observed_usage = usage_counts(item.get('usage'))
+                if observed_usage is not None:
+                    self.usage = observed_usage
                 if item.get('error'):
                     self.error = True
                 for choice in item.get('choices', []):

@@ -101,6 +101,7 @@ class Config:
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
     backend_restart_limit: int = 3
+    performance_log_interval_seconds: float = 30
     performance_profile: str = "auto"
     rtx_architecture_optimization: bool = True
     activation_dtype: str = "bfloat16"
@@ -119,6 +120,9 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if (not finite_number(self.performance_log_interval_seconds) or
+                not 0 <= self.performance_log_interval_seconds <= 3600):
+            raise ValueError('performance_log_interval_seconds must be from 0 to 3600; 0 disables logging')
         import ipaddress
         if not isinstance(self.dashboard_host, str):
             raise ValueError('dashboard_host must be an IP address')
