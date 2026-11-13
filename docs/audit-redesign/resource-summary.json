@@ -1,8 +1,8 @@
 {
   "scope": "Synthetic CPU aggregation with tracemalloc enabled; excludes nvidia-smi, filesystem and inference",
   "samples": 10000,
-  "elapsed_seconds": 0.420778955998685,
-  "microseconds_per_sample": 42.0778955998685,
-  "tracemalloc_peak_bytes": 1218,
+  "elapsed_seconds": 0.4633853959967382,
+  "microseconds_per_sample": 46.33853959967382,
+  "tracemalloc_peak_bytes": 1370,
   "metric_series": 5
 }

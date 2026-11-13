@@ -8,7 +8,7 @@
 
 目前已接入准入状态、活动序列、队列、动态与硬并发上限、原生 KV 池使用率、整机可用内存，以及可取得的 GPU 显存、利用率和功耗。面板进程即使没有访客也每约两秒独立采样，按可用样本计算 GPU 显存、利用率、功耗和整机 CPU、内存的算术平均与峰值；CPU 使用率来自两次 `/proc/stat` 的计数差，第一条无 CPU 值。GPU/主机采样是整机值，不等于 Oryn 进程独占资源，也不能证明模型推理性能；采样均值不是按时间加权或精确能耗。页面曲线历史最多保存 120 点且不落盘，采样时间和样本数可从只读状态接口查看。
 
-合成 CPU 汇总开销可用 `python tools/benchmark_resource_summary.py --output /tmp/resource-summary.json` 复测。一轮 10000 次、启用 tracemalloc 的结果约 42 微秒/次，峰值追踪分配约 1.2 KiB，原始记录见 [CPU 样本](audit-redesign/resource-summary.json)。这是纯内存汇总，不包括 `nvidia-smi`、磁盘日志和推理开销，不代表 GPU 吞吐或服务性能。
+合成 CPU 汇总开销可用 `python tools/benchmark_resource_summary.py --output /tmp/resource-summary.json` 复测。一轮 10000 次、启用 tracemalloc 的结果约 46 微秒/次，峰值追踪分配约 1.3 KiB，原始记录见 [CPU 样本](audit-redesign/resource-summary.json)。这是纯内存汇总，不包括 `nvidia-smi`、磁盘日志和推理开销，不代表 GPU 吞吐或服务性能。
 
 已接入当前网关实例的输入/输出 token 总量、平均输入/输出/总吞吐、流式 TTFT 的最近样本 P50、生命周期均值/最小值，以及请求输出速度 P50。仅成功且有后端 usage 的请求计入 token 总量；缺失 usage 不估算，状态中提供样本覆盖计数。流式客户端需要后端实际返回 usage（例如支持时使用 stream_options.include_usage）；非流式输出没有首 token 到达时刻，不能伪造 TTFT。
 

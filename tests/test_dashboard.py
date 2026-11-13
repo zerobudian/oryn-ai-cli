@@ -53,6 +53,11 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(row['memory_used_mib'])
             self.assertIsNone(row['power_watts'])
             self.assertEqual(row['memory_total_mib'], 49152)
+            probe.return_value.stdout = '0, Synthetic GPU, 3, 2, 101, 250\n'
+            row = resources()['gpus'][0]
+            self.assertIsNone(row['memory_used_mib'])
+            self.assertIsNone(row['utilization_percent'])
+            self.assertEqual(row['power_watts'], 250)
         for value in (True, 0, 65536, 6006, 8001):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 Config(dashboard_port=value).validate()
@@ -69,6 +74,19 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics['host_memory_used_bytes']['mean'], 60)
         self.assertEqual(metrics['host_cpu_utilization_percent']['mean'], 60)
         self.assertNotIn('gpu_0_utilization_percent', metrics)
+
+    def test_malformed_and_extreme_samples_do_not_corrupt_summary(self):
+        summary = ResourceSummary()
+        summary.add({'host': {'cpu_jiffies': [10**400, 1]},
+                     'gpus': [{'index': 0, 'memory_used_mib': 3, 'memory_total_mib': 2,
+                               'utilization_percent': 101, 'power_watts': 1e308}]})
+        summary.add({'host': {'cpu_jiffies': [100, 20]},
+                     'gpus': [{'index': 0, 'power_watts': 1e308}]})
+        metrics = summary.snapshot()['metrics']
+        self.assertEqual(metrics['gpu_0_power_watts']['mean'], 1e308)
+        self.assertNotIn('gpu_0_memory_used_mib', metrics)
+        self.assertNotIn('gpu_0_utilization_percent', metrics)
+        self.assertNotIn('host_cpu_utilization_percent', metrics)
 
     async def test_sampling_and_content_free_logging_without_a_viewer(self):
         with tempfile.TemporaryDirectory() as directory:

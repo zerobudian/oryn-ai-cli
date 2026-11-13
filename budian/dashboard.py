@@ -72,6 +72,10 @@ def resources():
                     values.append(value if math.isfinite(value) and value >= 0 else None)
                 except ValueError:
                     values.append(None)
+            if values[2] is not None and values[2] > 100:
+                values[2] = None
+            if values[0] is not None and values[1] is not None and values[0] > values[1]:
+                values[0] = None
             gpus.append(dict(index=int(row[0]), name=row[1][:256], memory_used_mib=values[0],
                              memory_total_mib=values[1], utilization_percent=values[2], power_watts=values[3]))
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -93,7 +97,7 @@ class ResourceSummary:
         values = {}
         cpu = host.get('cpu_jiffies')
         if (isinstance(cpu, list) and len(cpu) == 2 and
-                all(type(v) is int and v >= 0 for v in cpu) and cpu[1] <= cpu[0]):
+                all(type(v) is int and 0 <= v < 2**64 for v in cpu) and cpu[1] <= cpu[0]):
             if self.previous_cpu is not None:
                 delta = cpu[0] - self.previous_cpu[0]
                 idle = cpu[1] - self.previous_cpu[1]
@@ -111,19 +115,28 @@ class ResourceSummary:
             if type(index) is not int or not 0 <= index < 64:
                 continue
             for field in ('memory_used_mib', 'utilization_percent', 'power_watts'):
-                values[f'gpu_{index}_{field}'] = gpu.get(field)
+                value = gpu.get(field)
+                if field == 'utilization_percent' and finite_number(value) and value > 100:
+                    continue
+                if field == 'memory_used_mib' and finite_number(value):
+                    capacity = gpu.get('memory_total_mib')
+                    if finite_number(capacity) and capacity >= 0 and value > capacity:
+                        continue
+                values[f'gpu_{index}_{field}'] = value
         for name, value in values.items():
             if not finite_number(value) or value < 0:
                 continue
             entry = self.metrics.setdefault(name, [0, 0.0, 0.0])
             entry[0] += 1
-            entry[1] += value
+            # The running sum can overflow even when every sample is finite.
+            # Maintain the mean directly; both operands are nonnegative.
+            entry[1] += (value - entry[1]) / entry[0]
             entry[2] = max(entry[2], value)
 
     def snapshot(self):
         return {'samples': self.samples, 'metrics': {
-            name: {'samples': n, 'mean': total / n, 'peak': peak}
-            for name, (n, total, peak) in self.metrics.items()},
+            name: {'samples': n, 'mean': mean, 'peak': peak}
+            for name, (n, mean, peak) in self.metrics.items()},
             'scope': 'dashboard lifetime; arithmetic means and peaks of host/device-wide samples, not GPU execution time'}
 
 
