@@ -13,5 +13,8 @@
 | auto_awq._convert_awq_to_standard_format | 全层解包/重排，可能同时持有较大的暂存张量 | 列为加载峰值内存优化候选；未提供 GPU 测量或应用未经验证的重构 |
 | 自有 MX converter | packed .qweight 可能绕过旧 .weight 整数保护 | 已在配方和执行入口拒绝 AWQ/GPTQ 与未标明格式的 packed 整数源，CPU 回归保护 |
 | speculative.py 与 V2 speculator | `enable_adaptive_verification` 的字段说明仍写仅 DSpark；同一版本验证逻辑存在非 DSpark 分支，V2 speculator 中通用 `OnlineAcceptanceEstimator` 由该开关启用 | 上游文档和代码的支持范围表述不一致；源码合同仅证明路径存在，不能证明任意 Qwen/MTP、attention backend 或量化组合运行正确，列入真实模型/GPU 前向验收 |
+| scheduler.schedule | `long_prefill_token_threshold` 仅在运行与等待请求合计大于一时生效；可选 adaptive 门限按 token budget 公平份额设下界；KV 不足时按策略选择可安全释放的请求抢占 | 沿用上游调度，不把网关动态限额称为运行期修改引擎调度。预填公平性和抢占成本仍需目标负载实测 |
+| scheduler.reset_prefix_cache | `reset_running_requests=true` 会抢占运行请求并丢弃过期输出；默认仅在可重置时清理，外部 connector reset 是独立操作 | 桥接层禁止重置运行请求；失败保持保护，不能宣称单会话到期删除或所有硬件状态均已擦除 |
+| V2 adaptive_verification | 实际初始化检查 attention backend 是否支持变长 CUDA graph，失败时明确建议关闭 AV；源码类/flag 存在不证明该检查通过 | 自动 MTP 结构探测后的 AV 仍可能在真实 backend 初始化时报错；记录为阻塞性实机兼容风险，不能把结构探测当成可运行性证明或吞掉 CUDA 错误热切换 |
 
 下一阶段仍需对真正执行的调度、MTP/AV、KV 各状态类型、多模态处理和内核接口完成逐项审查。没有目标权重/GPU时，应区分静态接口证据、真实 CPU 运算、模拟进程/缓存与实际 CUDA forward，不能互相替代。
