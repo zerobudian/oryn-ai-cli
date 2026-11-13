@@ -37,7 +37,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | 字段 | 默认值 | 含义与约束 |
 |---|---|---|
 | `host` | `"127.0.0.1"` | 公网关监听地址；后端固定监听 loopback。 |
-| `port` | `8000` | 公网关端口，1..65535。 |
+| `port` | `6006` | 公网关端口，1..65535。 |
 | `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
 | `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
 | `api_compatibility` | `"compatible"` | compatible 默认兼容规范化；strict 检查原始支持字段。 |

@@ -116,7 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--url", default="http://127.0.0.1:8000")
+    parser.add_argument("--url", default="http://127.0.0.1:6006")
     parser.add_argument("--model", default="budian")
     parser.add_argument("--api-key-env", default="BUDIAN_API_KEY")
     parser.add_argument("--reference-url")

@@ -24,6 +24,13 @@ def fixture(root):
 
 
 class CoreTests(unittest.TestCase):
+    def test_default_api_port_and_explicit_legacy_port(self):
+        self.assertEqual(Config().validate().port, 6006)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'config.json'
+            path.write_text(json.dumps({'port': 8000}))
+            self.assertEqual(load(path).port, 8000)
+
     def test_invalid_model_metadata_has_clear_validation_errors(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

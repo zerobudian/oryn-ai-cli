@@ -22,7 +22,7 @@ oryn serve /absolute/path/to/merged-model --served-model-name budian \
   --dtype bfloat16 --max-model-len 32768 --max-num-seqs 4
 ```
 
-路径必须是已正确合并且结构受框架支持的检查点。首次运行自动保存配置并生成 .budian/api-key（0600），只打印密钥文件路径。不要将该文件提交到仓库。默认监听 127.0.0.1:8000；局域网可设置 --host 0.0.0.0，客户端仍需密钥。Ctrl-C 结束前台服务。主模型仓库目前待配置，没有预设私有权重或替代模型。
+路径必须是已正确合并且结构受框架支持的检查点。首次运行自动保存配置并生成 .budian/api-key（0600），只打印密钥文件路径。不要将该文件提交到仓库。默认监听 127.0.0.1:6006；局域网可设置 --host 0.0.0.0，客户端仍需密钥。Ctrl-C 结束前台服务。主模型仓库目前待配置，没有预设私有权重或替代模型。
 
 OpenAI SDK 示例（需另外安装 openai）：
 
@@ -30,7 +30,7 @@ OpenAI SDK 示例（需另外安装 openai）：
 from pathlib import Path
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8000/v1",
+client = OpenAI(base_url="http://127.0.0.1:6006/v1",
                 api_key=Path(".budian/api-key").read_text().strip())
 response = client.chat.completions.create(
     model="budian", messages=[{"role": "user", "content": "你好"}])

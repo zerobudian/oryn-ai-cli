@@ -38,7 +38,7 @@ class Config:
     mlx_cache_limit_mib: int = 256
     mlx_prefill_step_size: int = 512
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 6006
     backend_port: int = 8001
     served_model_name: str = "budian"
     api_compatibility: str = "compatible"

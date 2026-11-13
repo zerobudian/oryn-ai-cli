@@ -13,7 +13,7 @@
     "connectivity_timeout_seconds": 3.0
   },
   "host": "127.0.0.1",
-  "port": 8000,
+  "port": 6006,
   "backend_port": 8001,
   "served_model_name": "budian",
   "api_compatibility": "compatible",

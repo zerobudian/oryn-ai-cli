@@ -41,14 +41,14 @@ python -m pip install .
 # 前台运行，使用已合并、带正确量化配置的本地模型
 oryn serve /path/to/model --served-model-name budian --max-model-len 32768
 # 常用参数沿用 vLLM 习惯
-oryn serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
+oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
   --dtype bfloat16 --gpu-memory-utilization 0.85 \
   --tool-call-parser qwen3_coder --reasoning-parser qwen3
 ```
 
 `--tool-call-parser` 必须与实际模板和输出格式相符；未指定时从本地模板识别明确的 tool/think 标记，不按模型商品名猜测。可用 `--no-enable-auto-tool-choice` 关闭自动工具调用。
 
-首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:8000/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
+首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:6006/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
 
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
