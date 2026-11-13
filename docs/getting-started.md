@@ -95,6 +95,14 @@ OpenJEV 已移除，旧 `openjev_06` 配置会报错而不会自动改用其他�
 
 ## 审查、构建与问题定位
 
+Linux 可以生成独立的 systemd 用户服务单元，用于监督进程崩溃后有限重启，并按现有配置重新启动 API、模型和监控。生成只写新文件，不安装、不启动，也不覆盖已有文件：
+
+```bash
+oryn --config /absolute/path/budian.json systemd-unit --output /absolute/path/oryn.service
+```
+
+核对生成内容后，在目标服务器将其安装到用户 systemd 目录并启用。生成器记录当前 Python 可执行路径，虚拟环境被移动或删除后需重新生成。默认 API 密钥文件由服务复用；如果先前通过环境变量提供自定义密钥，请用 `--environment-file /absolute/path/private.env` 提供已有的 systemd EnvironmentFile，文件内容不会被复制进单元。保护该文件权限；默认用户服务通常需配置 linger 才能在用户未登录时随机器启动。具体行为取决于服务器 systemd 配置；服务故障快速重复发生时触发重启频率限制，不会无限高速重试。systemd 重启不会恢复中断请求的生成或重放工具调用；GPU、内存不足或模型文件缺失也不会被自动修复。
+
 ```bash
 python -m pip install '.[audit,conversion]'
 python -m unittest discover -s tests -v

@@ -143,6 +143,9 @@ def main():
     sub.add_parser('admission-plan', help='show bounded adaptive admission policy without loading weights')
     recover = sub.add_parser('restore-ready-config', help='write last-ready configuration to a new file; does not restart')
     recover.add_argument('--output', required=True)
+    unit = sub.add_parser('systemd-unit', help='write a user-service unit for process recovery; does not install or start it')
+    unit.add_argument('--output', required=True)
+    unit.add_argument('--environment-file', help='existing systemd EnvironmentFile for a custom API key, if required')
     sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
@@ -256,6 +259,10 @@ def main():
         if args.action == 'restore-ready-config':
             from .recovery import restore
             output(restore(config, args.output))
+            return
+        if args.action == 'systemd-unit':
+            from .systemd_unit import create
+            output(create(args.config, args.output, args.environment_file))
             return
         if args.action == "config":
             if args.config_action == "set":
