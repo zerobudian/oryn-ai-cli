@@ -38,6 +38,8 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 |---|---|---|
 | `host` | `"127.0.0.1"` | 公网关监听地址；后端固定监听 loopback。 |
 | `port` | `6006` | 公网关端口，1..65535。 |
+| `dashboard_port` | `8008` | 只读监控面板端口；与 API/后端端口分离，null 禁用。直接访问，不要求浏览器输入 API 密钥。 |
+| `dashboard_host` | `127.0.0.1` | 面板监听 IP；云平台端口映射需要对外监听时可显式设为 `0.0.0.0`。 |
 | `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
 | `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
 | `api_compatibility` | `"compatible"` | compatible 默认兼容规范化；strict 检查原始支持字段。 |

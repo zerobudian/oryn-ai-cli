@@ -244,11 +244,14 @@ class ProcessTests(unittest.TestCase):
                 (folder / "__init__.py").write_text("")
             (root / "vllm/entrypoints/openai/api_server.py").write_text(FAKE_BACKEND)
             c = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / "state"),
+                       dashboard_port=free_port(),
                        mtp_enabled=mtp, mtp_draft_tokens=4 if mtp else 1,
                        max_num_seqs=1, load_timeout_seconds=15, shutdown_timeout_seconds=3,
                        admission_queue_timeout_seconds=.05)
             while c.port == c.backend_port:
                 c.backend_port = free_port()
+            while c.dashboard_port in (c.port, c.backend_port):
+                c.dashboard_port = free_port()
             path = root / "config.json"
             c.save(path)
             c = load(path)
@@ -301,6 +304,10 @@ class ProcessTests(unittest.TestCase):
                         self.assertEqual(observed["profile"], "8192")
                         self.assertEqual(status(c)["mtp_plan"]["mode"], "adaptive")
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}
+                    panel = f'http://127.0.0.1:{c.dashboard_port}'
+                    self.assertEqual(client.get(panel + '/').status_code, 200)
+                    self.assertEqual(client.get(panel + '/api/status', headers={'Authorization': 'Bearer wrong'}).status_code, 200)
+                    self.assertEqual(client.get(panel + '/api/status').json()['service'], 'available')
                     self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
                     if foreground:
                         before = path.read_bytes()

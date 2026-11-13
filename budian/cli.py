@@ -138,6 +138,7 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init")
     sub.add_parser("gpu")
+    sub.add_parser('dashboard', help='run the local monitoring panel using the configured API key')
     sub.add_parser('backend-plan')
     sub.add_parser('admission-plan', help='show bounded adaptive admission policy without loading weights')
     recover = sub.add_parser('restore-ready-config', help='write last-ready configuration to a new file; does not restart')
@@ -241,6 +242,10 @@ def main():
             serve(args)
             return
         config = load(args.config)
+        if args.action == 'dashboard':
+            from .dashboard import main as dashboard_main
+            dashboard_main(args.config)
+            return
         if args.action == 'admission-plan':
             from .admission import policy
             output(policy(config))

@@ -40,6 +40,8 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 6006
     backend_port: int = 8001
+    dashboard_port: int | None = 8008
+    dashboard_host: str = '127.0.0.1'
     served_model_name: str = "budian"
     api_compatibility: str = "compatible"
     verification_mode: str = "standard"
@@ -117,6 +119,16 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        import ipaddress
+        if not isinstance(self.dashboard_host, str):
+            raise ValueError('dashboard_host must be an IP address')
+        try:
+            ipaddress.ip_address(self.dashboard_host)
+        except ValueError:
+            raise ValueError('dashboard_host must be an IP address') from None
+        if self.dashboard_port is not None and (type(self.dashboard_port) is not int or
+                not 1 <= self.dashboard_port <= 65535 or self.dashboard_port in (self.port, self.backend_port)):
+            raise ValueError('dashboard_port must be null or a distinct port from 1 to 65535')
         if type(self.backend_restart_limit) is not int or not 0 <= self.backend_restart_limit <= 10:
             raise ValueError('backend_restart_limit must be an integer from 0 to 10')
         from .cuda_compat import version

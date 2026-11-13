@@ -41,4 +41,4 @@ license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"
 include = ["budian*"]
 
 [tool.setuptools.package-data]
-budian = ["licenses/*.txt", "patches/*.json"]
+budian = ["licenses/*.txt", "patches/*.json", "dashboard_assets/*.html", "dashboard_assets/*.css", "dashboard_assets/*.js"]

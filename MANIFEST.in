@@ -10,4 +10,5 @@ recursive-include tests *.py
 recursive-include tests *.json
 recursive-include tools *.py
 recursive-include budian/patches *.json
+recursive-include budian/dashboard_assets *.html *.css *.js
 recursive-include upstream/patches *.patch *.md

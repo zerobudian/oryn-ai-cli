@@ -38,11 +38,16 @@ async def run(path):
     config = load(path)
     claim_service(config)
     stop_event = asyncio.Event()
+    dashboard = None
     try:
+        if config.dashboard_port is not None:
+            dashboard = subprocess.Popen([sys.executable, '-m', 'budian.dashboard', str(Path(path).resolve())],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True)
         attempts = 0
         while True:
             try:
-                await _run(config, path, stop_event)
+                await _run(config, path, stop_event, dashboard)
                 break
             except BackendExited as exc:
                 if stop_event.is_set():
@@ -75,14 +80,25 @@ async def run(path):
             previous = json.loads(state.read_text()).get("phase")
         except (OSError, ValueError, AttributeError):
             previous = None
-        if previous not in {"backend_failed", "load_timeout"}:
+        if previous not in {"backend_failed", "load_timeout", "dashboard_failed"}:
             write_metadata(state, {"phase": "failed", "error_type": type(exc).__name__})
         raise
     finally:
+        if dashboard is not None:
+            try:
+                os.killpg(dashboard.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            if dashboard.poll() is None:
+                try:
+                    await asyncio.to_thread(dashboard.wait, timeout=3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(dashboard.pid, signal.SIGKILL)
+                    await asyncio.to_thread(dashboard.wait)
         release_service(config)
 
 
-async def _run(config, path, stop_event=None):
+async def _run(config, path, stop_event=None, dashboard=None):
     if stop_event is None:
         stop_event = asyncio.Event()
     Path(config.state_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -166,6 +182,9 @@ async def _run(config, path, stop_event=None):
                 if stopping:
                     health("stopping")
                     return
+                if dashboard is not None and dashboard.poll() is not None:
+                    health('dashboard_failed')
+                    raise ValueError('monitoring panel failed to start')
                 if backend.poll() is not None:
                     health("backend_failed")
                     if engine == 'vllm':
@@ -190,6 +209,11 @@ async def _run(config, path, stop_event=None):
             failures = 0
             try:
                 while backend.poll() is None:
+                    if dashboard is not None and dashboard.poll() is not None:
+                        backend_unhealthy = True
+                        health('dashboard_failed')
+                        server.should_exit = True
+                        return
                     if monitor is not None:
                         try:
                             response = await monitor.get(f'http://127.0.0.1:{config.backend_port}/health', timeout=2)

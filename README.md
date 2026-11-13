@@ -52,6 +52,8 @@ oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
 
 监督进程仍在运行时，vLLM 子进程意外退出会先清理旧进程，再按原有配置有限重启；默认最多 3 次，可设置 `backend_restart_limit` 为 0 关闭。中断的请求不会自动重放，监督进程自身退出、机器重启和启动超时等情况尚不由此恢复。
 
+本地监控面板随服务在 `127.0.0.1:8008` 启动，打开即可查看，不需要浏览器填写 API 密钥。提供浅深色、中英文和独立资源曲线；端口映射及当前指标范围见 [监控面板说明](docs/dashboard.md)。
+
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
 python -m pip install '.[huggingface]'
