@@ -37,3 +37,5 @@
 - 已封住 MX 转换器错误接收 AWQ/GPTQ 和未声明格式的 packed 整数权重路径：模板和执行均在张量分配前拒绝，避免移除量化配置后错误保留 `.qweight`。回归包含声明格式与无 metadata 的 packed 张量。
 
 本轮已核对的具体上游接口与结论见 [源码接口核查](redesign-source-review.md)，不将这些局部核查描述成完整审计通过。
+
+本阶段审计结果和扫描告警处置见 [阶段审查记录](review-redesign-03db.md)。
