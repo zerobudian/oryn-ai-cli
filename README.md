@@ -50,6 +50,8 @@ oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
 
 首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:6006/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
 
+监督进程仍在运行时，vLLM 子进程意外退出会先清理旧进程，再按原有配置有限重启；默认最多 3 次，可设置 `backend_restart_limit` 为 0 关闭。中断的请求不会自动重放，监督进程自身退出、机器重启和启动超时等情况尚不由此恢复。
+
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
 python -m pip install '.[huggingface]'

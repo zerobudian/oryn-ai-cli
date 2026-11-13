@@ -295,7 +295,7 @@ def status(config):
         health = json.loads((state / "health.json").read_text())
         if not isinstance(health, dict):
             raise ValueError("invalid health record")
-        if not running and health.get("phase") in {"ready", "loading", "starting", "binding"}:
+        if not running and health.get("phase") in {"ready", "loading", "starting", "binding", "recovering"}:
             health = {"phase": "exited", "last_phase": health["phase"]}
     except (OSError, ValueError):
         health = {}
@@ -326,7 +326,7 @@ def release_service(config):
         current = status(config)
         if current.get("pid") == os.getpid():
             (state / "service.json").unlink(missing_ok=True)
-            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping"}:
+            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping", "recovering"}:
                 write_metadata(state / "health.json", {"phase": "stopped"})
 
 

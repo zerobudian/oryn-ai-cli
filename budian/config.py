@@ -98,6 +98,7 @@ class Config:
     cache_reset_timeout_seconds: float = 10
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
+    backend_restart_limit: int = 3
     performance_profile: str = "auto"
     rtx_architecture_optimization: bool = True
     activation_dtype: str = "bfloat16"
@@ -116,6 +117,8 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if type(self.backend_restart_limit) is not int or not 0 <= self.backend_restart_limit <= 10:
+            raise ValueError('backend_restart_limit must be an integer from 0 to 10')
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
         if type(self.adaptive_admission) is not bool:

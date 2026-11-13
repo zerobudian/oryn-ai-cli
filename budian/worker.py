@@ -26,11 +26,48 @@ from .backends import selected
 from .upstream_patches import policy as patch_policy
 
 
+class BackendExited(ValueError):
+    """The backend process terminated unexpectedly; cleanup is required before retry."""
+
+    def __init__(self, message, exit_code):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 async def run(path):
     config = load(path)
     claim_service(config)
+    stop_event = asyncio.Event()
     try:
-        await _run(config, path)
+        attempts = 0
+        while True:
+            try:
+                await _run(config, path, stop_event)
+                break
+            except BackendExited as exc:
+                if stop_event.is_set():
+                    break
+                if attempts >= config.backend_restart_limit:
+                    write_metadata(Path(config.state_dir) / 'health.json',
+                                   {'phase': 'backend_failed', 'reason': 'backend_exited',
+                                    'exit_code': exc.exit_code, 'restart_attempt': attempts,
+                                    'restart_limit': config.backend_restart_limit})
+                    raise
+                attempts += 1
+                delay = min(2 ** (attempts - 1), 30)
+                write_metadata(Path(config.state_dir) / 'health.json',
+                               {'phase': 'recovering', 'reason': 'backend_exited',
+                                'exit_code': exc.exit_code,
+                                'restart_attempt': attempts, 'restart_limit': config.backend_restart_limit,
+                                'retry_delay_seconds': delay})
+                loop = asyncio.get_running_loop()
+                for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                    loop.add_signal_handler(sig, stop_event.set)
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=delay)
+                    break
+                except TimeoutError:
+                    pass
     except BaseException as exc:
         state = Path(config.state_dir) / "health.json"
         # Metadata only, never exception text that could contain request data.
@@ -45,7 +82,9 @@ async def run(path):
         release_service(config)
 
 
-async def _run(config, path):
+async def _run(config, path, stop_event=None):
+    if stop_event is None:
+        stop_event = asyncio.Event()
     Path(config.state_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
     # No core dump containing request buffers. Swap/system monitoring is an operator responsibility.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -110,6 +149,7 @@ async def _run(config, path):
     def terminate():
         nonlocal stopping
         stopping = True
+        stop_event.set()
         if server:
             server.should_exit = True
         signal_backend(signal.SIGTERM)
@@ -128,6 +168,8 @@ async def _run(config, path):
                     return
                 if backend.poll() is not None:
                     health("backend_failed")
+                    if engine == 'vllm':
+                        raise BackendExited("inference backend exited during loading", backend.returncode)
                     raise ValueError("inference backend exited during loading")
                 try:
                     r = await client.get(f"http://127.0.0.1:{config.backend_port}/health", timeout=2)
@@ -176,6 +218,8 @@ async def _run(config, path):
         try:
             await server.serve()
             if (backend_unhealthy or backend.poll() is not None) and not stopping:
+                if engine == 'vllm' and backend.poll() is not None:
+                    raise BackendExited("inference backend exited while serving", backend.returncode)
                 raise ValueError("inference backend exited while serving")
         finally:
             watcher.cancel()
