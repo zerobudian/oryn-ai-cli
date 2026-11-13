@@ -19,6 +19,7 @@ from budian.gateway import create_app
 
 async def validate(count, seed):
     rng = random.Random(seed)
+    sentinel = 'oryn_zdr_request_secret_8e6d1f36'
     values = [None, [], {}, True, False, 0, -1, 10**400, 1e308, '', 'x', '\ud800',
               [None], {'type': []}, ['x']]
     fields = ['stream', 'n', 'temperature', 'top_p', 'tools', 'tool_choice', 'stream_options',
@@ -34,9 +35,9 @@ async def validate(count, seed):
                 headers={'Authorization': 'Bearer synthetic'}) as client:
             for i in range(count):
                 route = ('/v1/chat/completions', '/v1/completions', '/v1/responses')[i % 3]
-                body = {'input': 'x'} if route.endswith('responses') else (
-                    {'prompt': 'x'} if route == '/v1/completions' else
-                    {'messages': [{'role': 'user', 'content': 'x'}]})
+                body = {'input': sentinel} if route.endswith('responses') else (
+                    {'prompt': sentinel} if route == '/v1/completions' else
+                    {'messages': [{'role': 'user', 'content': sentinel}]})
                 if i % 5 == 0 and 'messages' in body:
                     body['messages'][0][rng.choice(['role', 'content', 'tool_calls', 'tool_call_id'])] = rng.choice(values)
                 else:
@@ -48,10 +49,15 @@ async def validate(count, seed):
             response = await client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'x'}]})
             if response.status_code != 200:
                 raise AssertionError('capacity leaked after malformed requests')
-        if list(Path(directory).iterdir()):
-            raise AssertionError('ZDR request path wrote a file')
+        for file in Path(directory).iterdir():
+            if file.name not in {'performance.jsonl', 'performance.jsonl.1'}:
+                raise AssertionError('ZDR wrote an unexpected file')
+            for line in file.read_text().splitlines():
+                snapshot = json.loads(line)
+                if sentinel in line or not isinstance(snapshot, dict) or 'counts' not in snapshot:
+                    raise AssertionError('ZDR performance log contains request content or malformed data')
     return {'seed': seed, 'requests': count, 'statuses': dict(statuses), 'unhandled_exceptions': 0,
-            'final_valid_request_passed': True, 'zdr_directory_empty': True,
+            'final_valid_request_passed': True, 'zdr_request_content_not_persisted': True,
             'scope': 'actual ASGI gateway with synthetic backend; bounded deterministic combinations, not exhaustive inputs or GPU execution'}
 
 

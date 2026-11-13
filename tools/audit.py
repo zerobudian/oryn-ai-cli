@@ -5,6 +5,7 @@ import compileall
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -84,7 +85,10 @@ def main():
                 "tests": [args.test_python, str(root / "tools/run_tests.py"),
                           "--summary", str(output / "tests-summary.json")]}
     for label, command in commands.items():
-        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300)
+        env = dict(os.environ)
+        if label == 'tests' and args.upstream:
+            env['ORYN_VLLM_SOURCE'] = str(Path(args.upstream).resolve())
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300, env=env)
         (output / (label + (".json" if label != "tests" else ".txt"))).write_text(result.stdout if label != "tests" else result.stdout + result.stderr)
         if label != "bandit":
             checks[label] = result.returncode == 0

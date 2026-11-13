@@ -100,7 +100,10 @@ class SpeculationTests(unittest.TestCase):
                 self.assertEqual(plan(config,{})['mode'],'fixed')
 
     def test_locked_upstream_contains_the_audited_model_loaders(self):
-        root=Path('/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm')
+        upstream = os.environ.get('ORYN_VLLM_SOURCE')
+        root = Path(upstream) / 'vllm' if upstream else Path('/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm')
+        if upstream and not root.is_dir():
+            self.fail('configured upstream source is unavailable')
         if not root.is_dir():
             self.skipTest('fixed upstream source unavailable')
         for family in ('qwen3_5','qwen3_5_text','qwen3_5_moe','qwen3_5_moe_text','qwen3_next'):
