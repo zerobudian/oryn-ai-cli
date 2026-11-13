@@ -84,7 +84,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 strict 对 Responses 原始字段也生效。无法编码的 Unicode 在进入后端前返回400。`/health` 在后端故障、资源保护或缓存维护待完成时返回503，不能只看后端进程还活着来判断服务可接收请求。
 
-默认 ZDR；可切换为 kv 或 logs_and_kv。TTL 默认900秒、最多3600秒，按全局周期排空和压力清理；在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
+默认 ZDR 允许内存 KV，但不写请求内容；data_retention 显式记录请求日志。GPU-only 全局周期默认600秒；精确的按会话命中重置仍待实现，见 [ZDR 与内存 KV](zdr-memory-kv.md)。在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
 
 ```bash
 oryn config set retention kv

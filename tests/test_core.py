@@ -149,7 +149,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn("precision_map must cover every actual tensor exactly", result["problems"])
             cmd = command(c, {})
             self.assertNotIn("--quantization", cmd)
-            self.assertIn("--no-enable-prefix-caching", cmd)
+            self.assertIn("--enable-prefix-caching", cmd)
 
 
 if __name__ == "__main__":

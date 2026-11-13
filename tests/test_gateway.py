@@ -37,11 +37,29 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, **extra):
         return await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "private fixture"}], **extra})
 
-    async def test_zdr_does_not_write_content_or_prefix_namespace(self):
+    async def test_zdr_keeps_memory_prefix_namespace_without_content_logs(self):
         self.assertEqual((await self.post()).status_code, 200)
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
-        self.assertNotIn("cache_salt", json.loads(self.seen[0].content))
+        self.assertIn("cache_salt", json.loads(self.seen[0].content))
         self.assertEqual(self.seen[0].headers["authorization"], "Bearer private")
+
+    async def test_zdr_reuses_only_explicit_matching_session_and_can_disable_kv(self):
+        for session in ('one','one','other'):
+            await self.client.post('/v1/chat/completions',json={'messages':[{'role':'user','content':'private fixture'}]},
+                                   headers={'X-Budian-Session':session})
+        salts=[json.loads(row.content)['cache_salt'] for row in self.seen]
+        self.assertEqual(salts[0],salts[1])
+        self.assertNotEqual(salts[0],salts[2])
+        self.assertFalse((Path(self.temp.name)/'requests.jsonl').exists())
+        config=Config(state_dir=self.temp.name,adaptive_admission=False,kv_retention_enabled=False)
+        captured=[]
+        def handler(request):
+            captured.append(json.loads(request.content))
+            return httpx.Response(200,json={'choices':[]})
+        app=create_app(config,'private',httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app),base_url='http://test',headers={'Authorization':'Bearer test-key'}) as client:
+            self.assertEqual((await client.post('/v1/chat/completions',json={'messages':[{'role':'user','content':'text'}]})).status_code,200)
+        self.assertNotIn('cache_salt',captured[0])
 
     async def test_auth_and_engine_field_rejection(self):
         r = await self.client.post("/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json={})
@@ -173,7 +191,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.json()['cache_maintenance_pending'])
 
     async def test_content_logging_is_only_in_explicit_log_mode(self):
-        self.config.retention = "logs_and_kv"
+        self.config.retention = "data_retention"
         app = create_app(self.config, "private", httpx.MockTransport(lambda request: httpx.Response(200, json={})))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key"}) as client:
             r = await client.post("/v1/chat/completions", json={"messages": [{"role":"user","content":"explicit log fixture"}]})

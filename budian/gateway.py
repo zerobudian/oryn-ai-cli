@@ -24,7 +24,7 @@ from .vision import validate_inline, ImageInputError, update_ascii
 from .admission import Admission, AdmissionError, metric_values
 from .request_budget import prompt_budget, StreamTiming, SSEGate
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
-from .backends import selected
+from .backends import selected, memory_kv_enabled
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -151,7 +151,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{config.backend_port}",
                                headers={"Authorization": f"Bearer {backend_key}"},
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
-    caching = config.retention != "zdr"
+    caching = memory_kv_enabled(config)
+    image_retention = config.retention in {'data_retention', 'logs_and_kv'}
     resources_blocked = config.cpu_kv_cache_gib != 0
     resource_signal = 'unavailable' if config.adaptive_admission else 'disabled'
     cycles = CacheCycles(epoch, config.gpu_kv_cycle_seconds, config.host_kv_cycle_seconds) if resources_blocked else None
@@ -361,7 +362,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if not authorized(request):
             return error('invalid API key', 401, 'authentication_error')
         async with lock:
-            return {**state_snapshot(), 'performance': performance.snapshot(time.monotonic()), 'preparing_requests': preparing,
+            return {**state_snapshot(), 'performance': performance.snapshot(time.monotonic()), 'retention_mode': config.retention, 'kv_retention_enabled': caching, 'preparing_requests': preparing,
                     'ingress_requests': getattr(getattr(app.state, 'ingress', None), 'active', 0),
                     'ingress_limit': getattr(getattr(app.state, 'ingress', None), 'limit', None),
                     'resource_signal': resource_signal,
@@ -401,7 +402,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 static_requests -= 1
             if ticket is not None:
                 admission.finish(ticket, clock(), outcome)
-            if active == 0 and mm_used and not caching:
+            if active == 0 and mm_used and not image_retention:
                 mm_dirty = True
                 try:
                     await clear_multimodal()
@@ -683,8 +684,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     for part in message["content"]:
                         if part["type"] == "image_url":
                             mm_used = True
-                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching else secrets.token_hex(32)
-            if config.retention == "logs_and_kv":
+                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching and image_retention else secrets.token_hex(32)
+            if config.retention in {'data_retention', 'logs_and_kv'}:
                 path = Path(config.state_dir) / "requests.jsonl"
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)

@@ -71,7 +71,8 @@ class Config:
     gpu_memory_utilization: float | None = None
     kv_cache_dtype: str = "auto"
     retention: str = "zdr"
-    cache_ttl_seconds: int = 900
+    kv_retention_enabled: bool = True
+    cache_ttl_seconds: int = 600
     cache_pressure_threshold: float = 0.95
     api_key_env: str = "BUDIAN_API_KEY"
     request_timeout_seconds: int = 3600
@@ -122,6 +123,12 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if type(self.kv_retention_enabled) is not bool:
+            raise ValueError('kv_retention_enabled must be boolean')
+        if self.cpu_kv_cache_gib != 0 and not self.kv_retention_enabled:
+            raise ValueError('CPU KV offload requires enabled KV retention')
+        if self.retention in ('zdr', 'kv') and self.safety_backend != 'disabled':
+            raise ValueError('ZDR mode cannot enable the safety module')
         if self.admission_max_concurrency is not None and (type(self.admission_max_concurrency) is not int or
                 type(self.max_num_seqs) is not int or not 1 <= self.admission_max_concurrency <= self.max_num_seqs):
             raise ValueError('admission_max_concurrency must be null or within max_num_seqs')
@@ -198,8 +205,6 @@ class Config:
                 continue
             if type(value) not in {int, float} or not finite_number(value) or value < 0:
                 raise ValueError(f'{name} must be a finite nonnegative number')
-        if self.cpu_kv_cache_gib != 0 and self.retention == 'zdr':
-            raise ValueError('CPU KV offload requires explicit non-ZDR retention')
         if self.cpu_kv_cache_gib is None and self.verification_mode == 'verified':
             raise ValueError('verified mode requires a fixed CPU KV pool size to bind acceptance evidence')
         if not isinstance(self.repository, Repository):
@@ -254,8 +259,8 @@ class Config:
             raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")
         if self.kv_cache_dtype == "bfloat16" and self.activation_dtype != "bfloat16":
             raise ValueError("explicit BF16 KV requires bfloat16 activation in this vLLM backend")
-        if self.retention not in {"zdr", "kv", "logs_and_kv"}:
-            raise ValueError("retention: zdr / kv / logs_and_kv")
+        if self.retention not in {"zdr", "data_retention", "kv", "logs_and_kv"}:
+            raise ValueError("retention: zdr / data_retention (legacy aliases: kv / logs_and_kv)")
         if not 1 <= self.cache_ttl_seconds <= 3600:
             raise ValueError("cache TTL must be 1..3600 seconds")
         if not finite_number(self.cache_pressure_threshold) or not 0 < self.cache_pressure_threshold <= 1:

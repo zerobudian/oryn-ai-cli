@@ -85,7 +85,7 @@ oryn stop
 | 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
 | 面向消费级与低成本云 GPU | 主力维护 Blackwell（SM120）架构专项适配与调优策略，Ada 默认回到上游路径，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
-| 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
+| 决定请求如何留存 | 默认 ZDR 允许内存 KV，data_retention 显式保留请求日志；内存 KV 与日志独立配置 |
 | 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
 
@@ -134,7 +134,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 ## 缓存、决策和硬件
 
-默认 ZDR，另有仅 KV、日志+KV；TTL 默认 900 秒、上限 3600 秒，按全局缓存周期排空后清理。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。物理资源压力/到期仍安全排空。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
+默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 显式写请求日志，两者均可写不含请求内容的性能汇总。可用 `--no-kv-retention` 关闭 KV 保留。当前 GPU-only 全局周期默认 600 秒，CPU 池仍使用全局代次；按会话命中重置的 10＋30 分钟策略尚未完成。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
 
 这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 

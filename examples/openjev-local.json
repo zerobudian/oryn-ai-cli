@@ -21,7 +21,7 @@
   "tensor_parallel_size": 1,
   "gpu_memory_utilization": 0.85,
   "kv_cache_dtype": "auto",
-  "retention": "zdr",
+  "retention": "data_retention",
   "cache_ttl_seconds": 900,
   "api_key_env": "BUDIAN_API_KEY",
   "request_timeout_seconds": 3600,

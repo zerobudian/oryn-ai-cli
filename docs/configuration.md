@@ -70,8 +70,9 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `gpu_memory_utilization` | `null` | 自动采用 Standard 0.85 / Ultra 0.92；显式比例保持优先，启动还受实测 2GiB 余量约束。 |
 | `admission_max_concurrency` | `null` | 前端准入上限，显式值须不超过引擎 max_num_seqs；自动值按 Standard/Ultra 确定，不热改引擎。 |
 | `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
-| `retention` | `"zdr"` | zdr / kv / logs_and_kv；应用留存策略，不承诺物理内存擦除。 |
-| `cache_ttl_seconds` | `900` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒。 |
+| `retention` | `"zdr"` | zdr 不写请求内容；data_retention 显式写请求日志。旧 kv/logs_and_kv 别名仍可读，kv 按无请求日志策略。 |
+| `kv_retention_enabled` | `true` | vLLM 内存前缀 KV 保留，与请求日志独立；ZDR 允许。`--no-kv-retention` 可关闭。Apple 后端仍不保留跨请求 KV。 |
+| `cache_ttl_seconds` | `600` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒；逐会话命中计时尚未实现。 |
 | `cache_pressure_threshold` | `0.95` | vLLM KV pool gauge 清理阈值 (0,1]，与整卡显存压力不同。 |
 | `api_key_env` | `"BUDIAN_API_KEY"` | 保存外部网关密钥的环境变量名；配置不保存实际密钥。 |
 | `request_timeout_seconds` | `3600` | 后端 HTTP 超时，正整数秒；不是严格总生成墙钟时限。 |
@@ -88,7 +89,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `mtp_draft_tokens` | `1` | 草稿长度上限 1..8；不是最佳长度或每步固定预算。 |
 | `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |
 | `mtp_profile_context_len` | `null` | null 使用合法继承值或 min(8192,max_model_len)；显式值须在总上下文内。 |
-| `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB，ZDR 禁止。 |
+| `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB。ZDR 允许原生 CPU 池，但要求 RAM-backed shm，拒绝磁盘回退。 |
 | `host_ram_reserve_gib` | `null` | 自动采用 Standard 8GiB / Ultra 4GiB；显式值优先，用于主机资源预算和压力检查。 |
 | `gpu_kv_cycle_seconds` | `600` | CPU KV 模式下全局 GPU 清理周期，1..3600 秒。 |
 | `host_kv_cycle_seconds` | `1800` | CPU KV 模式下全局整代清理周期，至少 GPU 周期，最多 3600 秒。 |

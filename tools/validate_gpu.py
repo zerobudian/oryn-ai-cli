@@ -73,7 +73,7 @@ def engine_kwargs(config, plan):
               "gpu_memory_utilization": gpu_utilization(config, plan.get('selected_gpus', [])),
               # Config validation restricts explicit BF16 KV to BF16 activation.
               "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
-              "enable_prefix_caching": config.retention != "zdr", "disable_log_stats": True}
+              "enable_prefix_caching": config.kv_retention_enabled, "disable_log_stats": True}
     rename = {"chunked_prefill": "enable_chunked_prefill"}
     kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
     kwargs.update(host['engine_options'])

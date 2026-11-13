@@ -47,7 +47,7 @@ def serve(args):
         if args.dtype is None:
             config.activation_dtype = 'auto'
         config.enable_auto_tool_choice = False
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "adaptive_admission", "admission_max_concurrency", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "kv_retention_enabled", "adaptive_admission", "admission_max_concurrency", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
@@ -203,7 +203,8 @@ def main():
     server.add_argument("--gpu-memory-utilization", type=float)
     server.add_argument("--kv-cache-dtype")
     server.add_argument("--api-key")
-    server.add_argument("--retention", choices=["zdr", "kv", "logs_and_kv"])
+    server.add_argument("--retention", choices=["zdr", "data_retention", "kv", "logs_and_kv"])
+    server.add_argument('--kv-retention', dest='kv_retention_enabled', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--api-compatibility", choices=["compatible", "strict"])
     server.add_argument("--verification-mode", choices=["standard", "verified"])
     server.add_argument("--performance-profile", choices=["auto", "portable", "ada", "blackwell_sm100", "blackwell_sm120"])

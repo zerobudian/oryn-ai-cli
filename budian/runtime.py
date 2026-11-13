@@ -19,7 +19,7 @@ from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
 from .cuda_compat import plan as cuda_plan
-from .backends import selected
+from .backends import selected, memory_kv_enabled
 from .upstream_patches import policy as patch_policy
 
 _children = {}
@@ -59,7 +59,7 @@ def command(config, report, execution=None, host=None, config_path=None):
         cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
         cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
-    cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
+    cmd.append('--enable-prefix-caching' if memory_kv_enabled(config) else '--no-enable-prefix-caching')
     if config.mtp_enabled:
         mtp = speculation_plan(config)
         cmd += ["--speculative-config", json.dumps(mtp["speculative_config"])]
@@ -67,7 +67,7 @@ def command(config, report, execution=None, host=None, config_path=None):
             cmd += ["--compilation-config", json.dumps(mtp["engine_options"]["compilation_config"])]
     if config.safety_backend != "disabled":
         cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
-    if config.retention != "zdr" or config.vision_enabled:
+    if memory_kv_enabled(config) or config.vision_enabled:
         cmd += ["--middleware", "budian.backend_cache.BackendCacheMiddleware"]
     protocol = resolve_protocol(config)
     if protocol["enable_auto_tool_choice"]:
@@ -192,7 +192,7 @@ def preflight(config):
             checks += ['mtp_nonblocking_d2h_stability', 'mtp_nonblocking_d2h_benchmark']
     if config.kv_cache_dtype != "auto":
         checks += ["kv_scale_quality"]
-    if config.retention != "zdr":
+    if memory_kv_enabled(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
     if config.vision_enabled:
         checks += ["vision_weights_and_input"]
