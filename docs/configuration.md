@@ -113,9 +113,9 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `cudagraph_capture_sizes` | `null` | null 自动；或排序、唯一的正整数列表；eager 时不传。 |
 | `attention_backend` | `null` | null 沿用上游；显式 backend 必须实际支持。 |
 | `moe_backend` | `"auto"` | auto 默认；显式覆盖不会被本项目专项选择擅自替换。 |
-| `safety_backend` | `"disabled"` | disabled / openjev_06 / decider_08；本地进程内，可关闭。 |
+| `safety_backend` | `"disabled"` | disabled / decider_08；OpenJEV 已移除，旧值 `openjev_06` 显式报错。 |
 | `safety_model_path` | `"models/decision/待配置"` | 独立决策模型目录；默认占位，不是主模型地址。 |
-| `safety_base_path` | `"models/decision/qwen3-0.6b"` | OpenJev LoRA 的本地基础模型目录。 |
+| `safety_base_path` | `"models/decision/qwen3-0.6b"` | 旧配置兼容字段，当前不使用。 |
 | `safety_device` | `"cpu"` | cpu 或 cuda:<逻辑索引>，与主模型资源分配独立核对。 |
 | `safety_max_state_tokens` | `2048` | 决策输入预算 1..32768；超出不偷偷截断，按未完成处理。 |
 | `safety_deny_threshold` | `0.8` | 拒绝概率阈值 [0.5,1]；不能用阈值替代准确率评测。 |

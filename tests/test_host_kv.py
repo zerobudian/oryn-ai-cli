@@ -21,7 +21,7 @@ class HostKVTests(unittest.TestCase):
             Config(cpu_kv_cache_gib=8,kv_retention_enabled=False).validate()
         for retention in ('zdr','kv'):
             with self.subTest(retention=retention), self.assertRaises(ValueError):
-                Config(retention=retention,safety_backend='openjev_06').validate()
+                Config(retention=retention,safety_backend='decider_08').validate()
 
     def test_large_finite_gib_settings_fail_capacity_checks_without_overflow(self):
         memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}

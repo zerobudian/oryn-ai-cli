@@ -89,15 +89,9 @@ strict 对 Responses 原始字段也生效。无法编码的 Unicode 在进入�
 ```bash
 oryn config set retention kv
 oryn config set cache_ttl_seconds 900
-# 本地 OpenJev，可关闭；不调用分类 HTTP API：
-python -m pip install '.[safety-openjev,huggingface]'
-oryn config set safety_backend openjev_06
-oryn safety-download
-oryn config set safety_timeout_action allow
-oryn config set safety_timeout_seconds 0.25
 ```
 
-决策未完成/超时默认放行并丢弃迟到结果；明确拒绝403，模型故障503，主推理超时504。CPU 公开小模型的历史时延超过默认250ms，且有已知误判；请查看 gpu-and-local-decision.md，不把开关启用等同于准确分类保证。MTP/视觉需要真实模型支持并独立验证，当前没有私有模型验收结论。
+OpenJEV 已移除，旧 `openjev_06` 配置会报错而不会自动改用其他模型；保留的 decider 默认关闭，ZDR 和 Ultra 不允许开启。MTP/视觉需要真实模型支持并独立验证，当前没有私有模型验收结论。
 
 ## 审查、构建与问题定位
 

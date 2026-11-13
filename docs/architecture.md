@@ -59,11 +59,11 @@ CLI / JSON 配置
 
 对于含 Mamba/线性注意力状态的模型，reset_prefix_cache 的覆盖范围必须通过安装版本源码和实际请求验证。未验证前禁用保留模式。压力清理依赖 vLLM 块驱逐策略；不宣称它天然满足按会话的 TTL/LRU 要求。
 
-## 本地前置决策（0.2.0 更新）
+## 本地前置决策
 
-根据用户指定，采用 OpenJev-0.6B / decider-0.8b 路线，取代先前的 HTTP 分类 sidecar。两种模型都通过 Python 在 vLLM API 进程中运行，由 `--middleware budian.local_safety.LocalSafetyMiddleware` 加载，不调用分类 API、不另开分类端口。
+OpenJEV 集成已移除。剩余可选的 decider 默认为关闭，通过 Python 在 vLLM API 进程中运行，由 `--middleware budian.local_safety.LocalSafetyMiddleware` 加载，不调用分类 API、不另开分类端口；ZDR 和 Ultra 禁止启用。
 
-`openjev_06` 保留真实 LoRA、标量头和校准温度，使用作者 uncached 路径的本地 CPU/CUDA 适配器；不是把基础 Qwen 当作已经训练的决策模型。`decider_08` 使用固定源码版本的官方 Decider Python 接口，关闭其私有 schema/graph 缓存。运行时仅加载本地模型，HF/Transformers 置于离线模式。
+`decider_08` 使用固定源码版本的官方 Decider Python 接口，关闭其私有 schema/graph 缓存。运行时仅加载本地模型，HF/Transformers 置于离线模式。
 
 按用户要求，时限内返回就执行结果，超时/无法完整检查则默认放行。HTTP 返回 `X-Budian-Safety: incomplete-allow` 表示这一分支；可显式设 `safety_timeout_action=reject`。明确拒绝返回 403，模型故障/无效结果返回错误。总预算覆盖排队和计算等待，且未完成的原生 forward 不会导致无界后台队列；单一执行槽位直到实际调用结束才释放。
 

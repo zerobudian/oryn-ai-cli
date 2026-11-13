@@ -15,7 +15,7 @@ class AuditRunnerTests(unittest.TestCase):
             old = root / "budian"
             old.mkdir()
             (old / "__init__.py").write_text("raise RuntimeError('obsolete installed package was imported')\n")
-            for name in ("validate_gpu.py", "validate_openjev.py", "validate_decider.py", "validate_local_middleware.py"):
+            for name in ("validate_gpu.py", "validate_decider.py", "validate_local_middleware.py"):
                 with self.subTest(script=name):
                     result = subprocess.run([sys.executable, str(project / "tools" / name), "--help"],
                         cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True, timeout=20)

@@ -9,6 +9,10 @@ from budian.modes import gpu_target, host_reserve
 
 
 class ModeTests(unittest.TestCase):
+    def test_removed_openjev_is_not_silently_replaced(self):
+        with self.assertRaisesRegex(ValueError, 'OpenJEV has been removed'):
+            Config(retention='data_retention', safety_backend='openjev_06').validate()
+
     def test_modes_resources_and_explicit_overrides(self):
         standard = Config().validate()
         ultra = Config(serving_mode='ultra').validate()
@@ -20,7 +24,7 @@ class ModeTests(unittest.TestCase):
             c = Config(serving_mode=mode, gpu_memory_utilization=.99)
             self.assertEqual(gpu_utilization(c,[{'total_mib':32768,'free_mib':32768}]),30/32)
         with self.assertRaises(ValueError):
-            Config(serving_mode='ultra',safety_backend='openjev_06').validate()
+            Config(serving_mode='ultra',safety_backend='decider_08').validate()
 
     def test_ceiling_and_manual_disable(self):
         for mode, ceiling in (('standard',24),('ultra',32)):

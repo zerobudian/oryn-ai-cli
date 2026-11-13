@@ -5,11 +5,12 @@ Budian's original source code is licensed under the Apache License, Version 2.0.
 Third-party code, dependencies, and model weights retain their own notices
 and license terms. See LICENSE, THIRD_PARTY_NOTICES.md, and licenses/.
 
-budian/openjev06.py adapts the OpenJev v0.3 prompt/readout and uncached
+Earlier versions of budian/openjev06.py adapted the OpenJev v0.3 prompt/readout and uncached
 scalar-head inference path from IamBusy/OpenJev-Vision, Apache-2.0,
 commit c3daafec4319a23a2c5a5e9b3c7d7da25cb283a3.
 Changes include local-only loading, application safety classification,
 uncached evaluation, dtype selection, and bounded-deadline integration.
+The integration has been removed; its original archive and license are retained.
 
 vLLM and Mapika/decider are separate upstream projects under Apache-2.0.
 Original upstream archives and their embedded notices are preserved unchanged
