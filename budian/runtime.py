@@ -334,9 +334,11 @@ def release_service(config):
         fcntl.flock(guard, fcntl.LOCK_EX)
         current = status(config)
         if current.get("pid") == os.getpid():
-            (state / "service.json").unlink(missing_ok=True)
             if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping", "recovering"}:
                 write_metadata(state / "health.json", {"phase": "stopped"})
+            # Removing the service record publishes "not running". Do it
+            # only after the last state write so observers cannot race cleanup.
+            (state / "service.json").unlink(missing_ok=True)
 
 
 def stop(config):

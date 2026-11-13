@@ -14,11 +14,26 @@ from unittest.mock import patch, MagicMock
 import httpx
 
 from budian.config import Config, load
-from budian.runtime import start, status, stop, write_metadata
+from budian.runtime import claim_service, release_service, start, status, stop, write_metadata
 from budian.recovery import save_ready, read_ready, restore
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_release_publishes_stopped_state_before_removing_service_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(state_dir=directory)
+            claim_service(config)
+            state = Path(directory)
+            write_metadata(state / 'health.json', {'phase': 'ready'})
+            def observe(path, value):
+                self.assertTrue((state / 'service.json').exists())
+                self.assertTrue(status(config)['running'])
+                return write_metadata(path, value)
+            with patch('budian.runtime.write_metadata', side_effect=observe):
+                release_service(config)
+            self.assertFalse(status(config)['running'])
+            self.assertEqual(status(config)['phase'], 'stopped')
+
     def test_last_ready_is_hashed_private_config_and_restore_never_overwrites(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
