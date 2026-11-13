@@ -174,7 +174,9 @@ def role(name):
     return "unclassified", "manual_review"
 
 
-def inspect_model(directory, full_hash=False):
+def inspect_model(directory, full_hash=False, *, include_fingerprint=True):
+    if full_hash and not include_fingerprint:
+        raise ValueError('full hashing requires a fingerprint')
     if not str(directory).strip():
         raise ValueError("model URL/path is not configured; training is not complete and no default model is substituted")
     root = Path(directory).resolve()
@@ -213,11 +215,14 @@ def inspect_model(directory, full_hash=False):
         if set(weight_map) != set(tensors) or any(tensors[k]["file"] != v for k, v in weight_map.items()):
             raise ValueError("safetensors index does not match actual shard tensors")
     text_config = config.get("text_config", config)
-    artifact = {"config_sha256": digest(config_file), "files": manifest}
-    for path in sorted(root.iterdir()):
-        if path.is_file() and path.suffix in {".json", ".model", ".txt", ".tiktoken", ".jinja", ".py"}:
-            artifact[path.name] = digest(path)
-    fingerprint = hashlib.sha256(json.dumps(artifact, sort_keys=True).encode()).hexdigest()
+    artifact = {"files": manifest}
+    fingerprint = None
+    if include_fingerprint:
+        artifact["config_sha256"] = digest(config_file)
+        for path in sorted(root.iterdir()):
+            if path.is_file() and path.suffix in {".json", ".model", ".txt", ".tiktoken", ".jinja", ".py"}:
+                artifact[path.name] = digest(path)
+        fingerprint = hashlib.sha256(json.dumps(artifact, sort_keys=True).encode()).hexdigest()
     return {
         "path": str(root), "fingerprint": fingerprint, "full_hash": full_hash,
         "architectures": config.get("architectures", []),

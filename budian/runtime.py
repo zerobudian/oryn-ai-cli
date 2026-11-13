@@ -60,8 +60,8 @@ def command(config, report, execution=None, host=None, config_path=None):
     if config.vision_enabled:
         cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
     cmd.append('--enable-prefix-caching' if memory_kv_enabled(config) else '--no-enable-prefix-caching')
-    if config.mtp_enabled:
-        mtp = speculation_plan(config)
+    mtp = speculation_plan(config)
+    if mtp['mode'] != 'disabled':
         cmd += ["--speculative-config", json.dumps(mtp["speculative_config"])]
         if mtp["engine_options"]:
             cmd += ["--compilation-config", json.dumps(mtp["engine_options"]["compilation_config"])]
@@ -158,7 +158,7 @@ def preflight(config):
     expected['resource_policy'] = resource_policy(config)
     from .admission import policy as admission_policy
     expected['admission_policy'] = admission_policy(config)
-    if config.mtp_enabled and config.mtp_adaptive_verification:
+    if mtp['mode'] == 'adaptive':
         expected['mtp_cpu_cost_optimization'] = config.mtp_cpu_cost_optimization
     if config.vision_enabled:
         expected['vision_limits'] = {name: getattr(config, name) for name in
@@ -184,7 +184,7 @@ def preflight(config):
     if evidence.get("environment") != expected:
         evidence_problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
-    if config.mtp_enabled:
+    if mtp['mode'] != 'disabled':
         checks += ["mtp_weights_loaded", "mtp_quality", "mtp_decode_benchmark"]
         if mtp["mode"] == "adaptive":
             checks += ["mtp_adaptive_kernel_execution", "mtp_adaptive_quality", "mtp_adaptive_benchmark"]

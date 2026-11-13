@@ -81,7 +81,7 @@ class OptimizationTests(unittest.TestCase):
         self.assertTrue(resolve(Config(), {"gpus": [gpu(0, "7.5")]} )["problems"])
 
     def test_native_safety_uses_middleware_no_classifier_url(self):
-        c = Config(safety_backend="decider_08")
+        c = Config(safety_backend="decider_08", retention="data_retention")
         cmd = command(c, {}, resolve(c, {"gpus": []}))
         self.assertIn("budian.local_safety.LocalSafetyMiddleware", cmd)
         with self.assertRaises(ValueError):

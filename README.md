@@ -142,7 +142,7 @@ OpenJev-0.6B / decider-0.8b 是可关闭的本地进程内决策模块，不调�
 
 Ada、Blackwell SM100/SM120 和 portable 配置族分别保留；调度值是可调候选，不宣称未经实测的收益。FP8 KV 与权重 MXFP8 独立配置，显式 BF16 KV 使用 bfloat16。视觉/MTP 可配置启用，仍需实际权重支持。
 
-MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-verification` 保留固定路径。配置、兼容限制与 CPU 验测见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)。MTP 本身仍需真实权重支持并显式启用。
+MTP 默认按实际模型结构、权重组和所装 vLLM 能力自动选择，明确不支持或证据不足时保留普通推理；也可显式启用或关闭。启用后默认使用上游自适应验证，可用 `--no-enable-adaptive-verification` 保留固定路径。具体自动识别范围、兼容限制与 CPU 验测见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)；结构检查不代替真实权重、质量或性能验收。
 
 ## 审计、构建和恢复
 

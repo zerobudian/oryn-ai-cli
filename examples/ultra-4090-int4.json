@@ -16,7 +16,7 @@
   "kv_cache_dtype": "bfloat16",
   "retention": "zdr",
   "safety_backend": "disabled",
-  "mtp_enabled": true,
+  "mtp_enabled": null,
   "mtp_adaptive_verification": true,
   "cpu_kv_cache_gib": 0
 }

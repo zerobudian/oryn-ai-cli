@@ -85,7 +85,7 @@ class Config:
     vision_max_image_bytes: int = 16 * 1024 * 1024
     vision_max_image_pixels: int = 20_000_000
     vision_max_total_pixels: int = 40_000_000
-    mtp_enabled: bool = False
+    mtp_enabled: bool | None = None
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
     mtp_nonblocking_confidence_copy: bool = False
@@ -123,6 +123,8 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if self.mtp_enabled is not None and type(self.mtp_enabled) is not bool:
+            raise ValueError('mtp_enabled must be boolean or null (auto)')
         if type(self.kv_retention_enabled) is not bool:
             raise ValueError('kv_retention_enabled must be boolean')
         if self.cpu_kv_cache_gib != 0 and not self.kv_retention_enabled:
@@ -226,7 +228,7 @@ class Config:
                      "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
-        for name in ("vision_enabled", "mtp_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
+        for name in ("vision_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if not finite_number(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
