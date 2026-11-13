@@ -8,4 +8,6 @@
 
 当前回收仍是原生 LRU 加安全空闲时全局 reset：GPU-only 默认 600 秒，CPU 模式保留旧代次语义。现有接口不能直接表达逐会话 GPU 10 分钟后再 CPU 30 分钟、命中重置且选择性物理回收；该项尚未实现，不能把全局代次替换命名后当作完成。在途块不强删，清理失败不能提前推进代次或轮换盐。
 
+固定上游 `vllm/v1/kv_offload/base.py` 的 `lookup`、`touch` 和 `prepare_load/store` 以 `OffloadKey` 块及请求级 `ReqContext.req_id` 工作；`prepare_load` 会保护块直到 `complete_load`。`cpu/manager.py` 在空间不足时只通过策略驱逐无引用块。它们没有直接接受网关 `x-budian-session` 并提供按会话失效的公开接口，也没有保证 GPU 10 分钟后才搬至 CPU。要实现所需语义，需要跨网关、scheduler 和 connector 建立经过审计的会话与块归属、命中时钟和引用保护，并在目标 GPU 上验证复制、活动请求及混合状态；单纯记录网关请求时间或轮换 salt 只能改变可见性，不能证明物理驱逐。
+
 本轮有 CPU/ASGI 隔离、日志、配置和参数检查；没有真实 GPU→RAM→GPU 搬运或目标模型缓存命中性能数据。应用不写请求内容不等于操作系统物理擦除保证，部署时仍须管理 OS swap、转储、代理和既有日志。
