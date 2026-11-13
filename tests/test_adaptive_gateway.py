@@ -222,6 +222,20 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.state.admission.counts['completed'], 1)
         self.assertEqual(self.app.state.admission.reserved_tokens, 0)
 
+    async def test_error_after_oversized_partial_stream_starts_a_new_event(self):
+        class Interrupted(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: ' + b'x' * (1024 * 1024 + 1)
+                raise httpx.ReadError('synthetic transport failure')
+        async def generation(request):
+            return httpx.Response(200, stream=Interrupted())
+        c = self.client(generation)
+        r = await self.post(c, stream=True)
+        self.assertIn(b'\n\ndata: {"error":', r.content)
+        self.assertIn(b'upstream stream interrupted', r.content)
+        self.assertEqual(self.app.state.admission.counts['failed'], 1)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
     async def test_short_text_auto_counting_skips_extra_tokenizer_round_trip(self):
         self.config.max_model_len = 32768
         c = self.client()
