@@ -6,11 +6,13 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。发行权重面向 FP8 / FP4，BF16 仍用于敏感层和 KV。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
+> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。当前版本保留 FP8／FP4 权重兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4 权重，后续不再为目标投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
-> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。测试矩阵仍为既定 FP8／FP4（现有 MX 路径）权重 × BF16／FP8 KV，共四组；见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
+> **下一阶段目标已调整：从 35B 转向千问 27B MTP。** 目标模型权重采用 FP4；后续不再为该目标投入 FP8 权重优化。KV 仅使用 BF16 或 FP8，明确不使用 FP4 KV。精确模型版本、仓库与训练产物仍待确认。下一阶段计划包含默认 8008 端口的可定制监控面板、崩溃后恢复原服务配置，以及 MTP 动态接受/验证策略优化。逐包调试上游源码列为后续审计任务，本阶段不宣称已完成。见 [下一阶段路线](docs/next-phase-roadmap.md)。
+
+> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。当前版本的一般兼容验收矩阵仍保留 FP8／FP4 权重 × BF16／FP8 KV；27B 新目标只规划 FP4 权重 × BF16／FP8 KV，不规划 FP8 权重或 FP4 KV。见 [推荐与接入边界](docs/nvfp4-compatibility.md)和[下一阶段路线](docs/next-phase-roadmap.md)。
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
