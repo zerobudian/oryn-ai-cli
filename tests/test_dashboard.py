@@ -7,7 +7,7 @@ from unittest.mock import patch
 import httpx
 
 from budian.config import Config
-from budian.dashboard import ResourceSummary, create_app, resources
+from budian.dashboard import ResourceSummary, create_app, last_interruption, resources
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -84,3 +84,20 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(records[0]['metrics']['host_memory_used_bytes']['mean'], 70)
             self.assertGreaterEqual(records[0]['samples'], 2)
             self.assertNotIn('messages', str(records))
+
+    def test_interruption_reader_only_returns_known_content_free_fields(self):
+        from pathlib import Path
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'last-interruption.json'
+            self.assertIsNone(last_interruption(directory))
+            path.write_text(json.dumps({'kind': 'backend_exited', 'exit_code': 17, 'time_unix': 123,
+                                        'restart_attempt': 1, 'request': 'private'}))
+            result = last_interruption(directory)
+            self.assertEqual(result['exit_code'], 17)
+            self.assertNotIn('request', result)
+            path.write_text('{broken')
+            self.assertIsNone(last_interruption(directory))
+            path.write_text(json.dumps({'kind': 'backend_exited', 'exit_code': 17, 'time_unix': 10**400,
+                                        'restart_attempt': 1}))
+            self.assertIsNone(last_interruption(directory))

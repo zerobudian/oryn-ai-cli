@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import csv
 import io
+import json
 import math
 import os
 from pathlib import Path
@@ -12,9 +13,28 @@ import time
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
+from .config import finite_number
 from .performance import append_snapshot
 
 ASSETS = Path(__file__).with_name('dashboard_assets')
+
+
+def last_interruption(directory):
+    """Read only the content-free, explicitly recognized supervisor record."""
+    try:
+        path = Path(directory) / 'last-interruption.json'
+        if path.stat().st_size > 4096:
+            return None
+        value = json.loads(path.read_text())
+        timestamp, exit_code, attempt = value['time_unix'], value['exit_code'], value['restart_attempt']
+        if (value['kind'] != 'backend_exited' or type(timestamp) not in (int, float) or
+                not 0 <= timestamp <= 253402300799 or type(exit_code) is not int or
+                not -255 <= exit_code <= 255 or type(attempt) is not int or not 1 <= attempt <= 2**31):
+            return None
+        return {'kind': 'backend_exited', 'exit_code': exit_code, 'time_unix': timestamp,
+                'restart_attempt': attempt}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def resources():
@@ -82,7 +102,7 @@ class ResourceSummary:
             self.previous_cpu = cpu[:]
         else:
             self.previous_cpu = None
-        if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in (total, available)) and available <= total:
+        if all(finite_number(v) and v >= 0 for v in (total, available)) and available <= total:
             values['host_memory_used_bytes'] = total - available
         for gpu in hardware.get('gpus', []):
             if not isinstance(gpu, dict):
@@ -93,7 +113,7 @@ class ResourceSummary:
             for field in ('memory_used_mib', 'utilization_percent', 'power_watts'):
                 values[f'gpu_{index}_{field}'] = gpu.get(field)
         for name, value in values.items():
-            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            if not finite_number(value) or value < 0:
                 continue
             entry = self.metrics.setdefault(name, [0, 0.0, 0.0])
             entry[0] += 1
@@ -194,7 +214,6 @@ def create_app(config, transport=None, resource_reader=resources):
                         data.extend(chunk)
                         if len(data) > 262144:
                             raise ValueError('oversized status')
-                    import json
                     state = json.loads(data) if response.status_code == 200 else None
                     if state is not None and not isinstance(state, dict):
                         raise ValueError('invalid status')
@@ -206,6 +225,7 @@ def create_app(config, transport=None, resource_reader=resources):
             cached = {'service': 'available' if state is not None and ready else 'unavailable', 'admission': state,
                       'resources': hardware, 'resources_sampled_at_unix': hardware_sampled_at,
                       'resource_summary': summary.snapshot(),
+                      'last_interruption': await asyncio.to_thread(last_interruption, config.state_dir),
                       'resource_log_failures': log_failures, 'sampled_at_unix': time.time(),
                       'scope': 'host/device-wide samples; no inference performance claims'}
             sampled_at = time.monotonic()

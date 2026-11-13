@@ -161,6 +161,10 @@ class ProcessTests(unittest.TestCase):
                     self.fail(f'backend did not recover: {status(config)}')
                 self.assertTrue(marker.exists())
                 self.assertEqual(status(config)['pid'], launched['pid'])
+                interruption = json.loads((root / 'state/last-interruption.json').read_text())
+                self.assertEqual(interruption['kind'], 'backend_exited')
+                self.assertEqual(interruption['exit_code'], 17)
+                self.assertEqual(interruption['restart_attempt'], 1)
                 with httpx.Client(trust_env=False, timeout=5) as client:
                     self.assertEqual(client.get(f'http://127.0.0.1:{config.port}/health').status_code, 200)
                 self.assertEqual(load(path).backend_port, config.backend_port)

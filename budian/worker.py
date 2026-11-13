@@ -52,6 +52,9 @@ async def run(path):
             except BackendExited as exc:
                 if stop_event.is_set():
                     break
+                write_metadata(Path(config.state_dir) / 'last-interruption.json',
+                               {'kind': 'backend_exited', 'exit_code': exc.exit_code,
+                                'time_unix': time.time(), 'restart_attempt': attempts + 1})
                 if attempts >= config.backend_restart_limit:
                     write_metadata(Path(config.state_dir) / 'health.json',
                                    {'phase': 'backend_failed', 'reason': 'backend_exited',
