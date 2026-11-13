@@ -202,6 +202,26 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.state.admission.counts['failed'], 1)
         self.assertEqual(self.app.state.admission.reserved_tokens, 0)
 
+    async def test_unterminated_oversized_stream_emits_separate_error_and_releases_budget(self):
+        async def generation(request):
+            return httpx.Response(200, content=b'data: ' + b'x' * (1024 * 1024 + 1))
+        c = self.client(generation)
+        r = await self.post(c, stream=True)
+        self.assertIn(b'\n\ndata: {"error":', r.content)
+        self.assertIn(b'upstream stream ended without a terminal result', r.content)
+        self.assertEqual(self.app.state.admission.counts['failed'], 1)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
+    async def test_oversized_stream_with_separate_terminal_still_succeeds(self):
+        async def generation(request):
+            content = b'data: {"choices":[{"delta":{"content":"' + b'x' * (1024 * 1024) + b'"}}]}\n\n'
+            return httpx.Response(200, content=content + b'data: {"choices":[{"index":0,"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        c = self.client(generation)
+        r = await self.post(c, stream=True)
+        self.assertNotIn(b'"error"', r.content)
+        self.assertEqual(self.app.state.admission.counts['completed'], 1)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
     async def test_short_text_auto_counting_skips_extra_tokenizer_round_trip(self):
         self.config.max_model_len = 32768
         c = self.client()

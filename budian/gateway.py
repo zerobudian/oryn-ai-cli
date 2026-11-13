@@ -734,23 +734,23 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                             outcome = 'failed'
                         elif timing.terminal:
                             outcome = 'completed'
-                        elif timing.disabled:
-                            # Large valid SDK packets still pass through unchanged.
-                            outcome = 'stream_terminal_unobserved'
                         else:
                             outcome = 'failed'
-                            yield b'data: {"error":{"message":"upstream stream ended without a terminal result","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                            # A forwarded partial oversized line must not absorb
+                            # the subsequent error event into the same SSE line.
+                            separator = b'\n\n' if gate.long_line else b''
+                            yield separator + b'data: {"error":{"message":"upstream stream ended without a terminal result","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                             return
                         yield b'data: [DONE]\n\n'
                     except (TimeoutError, httpx.TimeoutException):
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"request deadline exceeded","type":"server_error","code":"504"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"request deadline exceeded","type":"server_error","code":"504"}}\n\ndata: [DONE]\n\n'
                     except httpx.HTTPError:
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                     except Exception:
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"upstream stream failed","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"upstream stream failed","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                 handed_off = True
                 outcome = 'cancelled'
                 return ManagedStreamingResponse(chunks(), cleanup=finalize, media_type="text/event-stream", headers=response_headers)
