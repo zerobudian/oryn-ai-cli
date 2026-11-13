@@ -131,7 +131,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps({"status": "outside_validation_scope", "real_forward": False,
             "native_loading": native,
-            "reason": "NVFP4 is compatibility-only; acceptance remains FP8/FP4 weights with BF16/FP8 KV"}, indent=2))
+            "reason": "NVFP4 is compatibility-only; acceptance is INT4/MXFP4 weights with BF16/FP8 KV"}, indent=2))
         raise SystemExit(2)
     if selected(config) != 'vllm':
         target = Path(a.output)

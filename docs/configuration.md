@@ -2,7 +2,7 @@
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
-本表逐项对应当前 Config / Repository 的全部字段。完整 BF16 模型不是发行目标；`activation_dtype=bfloat16` 和 BF16 KV/敏感层仍保留。FP8/FP4 权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换。
+本表逐项对应当前 Config / Repository 的全部字段。当前模型目标是 INT4 和 FP4；`activation_dtype=bfloat16` 和 BF16/FP8 KV、敏感层仍保留。权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换；FP8 基座转换能力作为兼容性保留，不是新的 FP8 发行模型目标。
 
 ## 仓库字段
 
