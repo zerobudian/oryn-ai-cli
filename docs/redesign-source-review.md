@@ -10,7 +10,7 @@
 | cpu/manager 的缓存策略 | ref_cnt 保护活动传输，驱逐和元数据相互协调 | 未绕过 manager 修改 allocator 指针；保留原生 LRU 与 reset_running_requests=false |
 | auto_awq/auto_gptq | 已整合到 mixed-precision linear 分发 | 不使用过时 awq_marlin/gptq_marlin 模块名硬编码加载，也不在权重重排后切换不匹配 kernel |
 | mixed_precision/marlin.can_implement | 需要检查平台、权重量化类型、group_size 和 TP 分区 | 仅凭 Ada 型号或 bits=4 不承诺 kernel 可运行；实际检查留给固定上游分发器 |
-| auto_awq._convert_awq_to_standard_format | 全层解包/重排，可能同时持有较大的暂存张量 | 列为加载峰值内存优化候选；未提供 GPU 测量或应用未经验证的重构 |
+| auto_awq._convert_awq_to_standard_format | 全层解包/重排，可能同时持有较大的暂存张量 | 新增可逆、显式启用且仅 SM89 的实验分块补丁；固定源码 CPU 位级对照通过，实际 GPU 数值和显存收益未验，默认关闭 |
 | 自有 MX converter | packed .qweight 可能绕过旧 .weight 整数保护 | 已在配方和执行入口拒绝 AWQ/GPTQ 与未标明格式的 packed 整数源，CPU 回归保护 |
 | speculative.py 与 V2 speculator | `enable_adaptive_verification` 的字段说明仍写仅 DSpark；同一版本验证逻辑存在非 DSpark 分支，V2 speculator 中通用 `OnlineAcceptanceEstimator` 由该开关启用 | 上游文档和代码的支持范围表述不一致；源码合同仅证明路径存在，不能证明任意 Qwen/MTP、attention backend 或量化组合运行正确，列入真实模型/GPU 前向验收 |
 | scheduler.schedule | `long_prefill_token_threshold` 仅在运行与等待请求合计大于一时生效；可选 adaptive 门限按 token budget 公平份额设下界；KV 不足时按策略选择可安全释放的请求抢占 | 沿用上游调度，不把网关动态限额称为运行期修改引擎调度。预填公平性和抢占成本仍需目标负载实测 |

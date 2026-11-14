@@ -2,6 +2,25 @@
 
 固定原始来源：vllm-project/vllm `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`，Apache-2.0。原始完整归档和其中的所有架构/第三方源码保持不变。提供单文件可逆补丁与有哈希门禁的 CPU 方法适配，没有发布到 vLLM 官方仓库。
 
+## 0003：实验性 Ada AWQ 分块重排
+
+固定上游的 AWQ 线性权重加载在 `auto_awq.py` 一次解包整层、调整顺序并重新打包。新候选按最多 2048 个输入行分块生成相同的 INT32 打包输出，减少单次临时张量的理论上界；零点处理及后续上游 kernel 选择不变。这是**加载阶段**的候选，不是新的推理 kernel，也不意味着 decode 或吞吐加速。
+
+补丁只针对已固定的原始源码哈希；应用它本身需要显式操作。应用后还要在服务启动前显式设置 `ORYN_AWQ_CHUNKED_REPACK=1`，且实际权重在 CUDA 设备、计算能力为 SM89、bits=4 时才进入候选；其他条件走未改动的上游分支。全局 `BUDIAN_RTX_OPTIMIZATION=off` 优先关闭候选。未启用环境变量也可立即回退原分支，但需重启服务；若需恢复源码，停止服务后使用 `--revert` 并重新构建/安装或切回原 wheel。未知源码哈希拒绝应用。分块期间分配失败、CUDA 错误或 OOM 会向上传播，不会把部分重排的权重交给其他 kernel；应终止受影响进程并重新加载。不要在正在运行的实例上切换实现。
+
+`preflight` 在请求实验开关时把候选补丁哈希加入证据环境，并要求单独提供已安装源码、CUDA 位级结果、加载稳定性和显存测量证据；旧基线证据不能直接覆盖实验配置。这里记录的是**请求和候选哈希**，不是实际加载或执行证明。当前无 GPU 证据，严格 `verified` 模式不会凭 CPU 测试通过该实验。
+
+```bash
+python tools/apply_upstream_patches.py --patch awq-sm89-chunked --source /path/to/separate-vllm
+python tools/apply_upstream_patches.py --patch awq-sm89-chunked --source /path/to/separate-vllm --apply
+# 使用匹配工具链重新构建并安装；仅在实验服务启动前显式设置：
+ORYN_AWQ_CHUNKED_REPACK=1 oryn serve /path/to/real-awq-model
+# 停止服务，撤销并重新构建/安装：
+python tools/apply_upstream_patches.py --patch awq-sm89-chunked --source /path/to/separate-vllm --revert
+```
+
+位级 CPU 测试使用原始归档中的真实上游函数，覆盖多种形状、2048 行分块边界、INT32 符号位、关闭开关和非 CUDA 基线路径，检查哈希门禁、统一 diff 与原样撤销。一轮单线程合成 CPU 对照见 [原始数据](../../docs/audit-redesign/awq-chunked-cpu.json)：8192×128 个打包 INT32 输入的输出 SHA256 相同；进程 RSS 高水位增量约 71.8 MiB 对 30.1 MiB，耗时约 249 ms 对 77 ms。RSS 是近似采样，单次 CPU 合成实验不能外推真实 4090 的显存峰值、启动速度或任何推理性能。尚未验证 CUDA 数值、真实 AWQ 权重、TP 分片、4090 48GB 或长期稳定性；候选保持默认关闭。
+
 ## 0001：SM120 MTP 置信度非阻塞 D2H
 
 固定上游的 AdaptiveVerificationManager.record_confidences 每步等待另一份双缓冲 D2H event 完成，随后切换供 CPU 预算估计读取的缓冲。补丁增加显式开关：当 event 未完成时，刷新当前 GPU 置信度，但保持已完成的 CPU 估计、待重置列表和缓冲索引，不等待、不覆盖 in-flight staging buffer，也不再排入一份 D2H。event 完成后照常处理请求重置、换槽和复制。

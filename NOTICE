@@ -34,3 +34,7 @@ vLLM commit ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 (Apache-2.0).
 Modifications elide a redundant single-step cumulative product, reuse a
 computed token sum, and add exact-source/SM120 gating and rollback controls.
 Original vLLM copyright, license and source archive are retained.
+
+The optional AWQ SM89 chunked-repacking patch modifies vLLM's auto_awq.py
+from the same fixed upstream commit. It preserves original attribution,
+changes only the gated weight-loading path, and is disabled by default.

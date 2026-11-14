@@ -1,4 +1,4 @@
-"""Check by default; explicitly apply/revert the pinned experimental MTP patch."""
+"""Check by default; explicitly apply/revert a pinned optional upstream patch."""
 from pathlib import Path
 import argparse
 import json
@@ -11,7 +11,7 @@ from budian.upstream_patches import apply
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True)
-    parser.add_argument('--patch', choices=['mtp-sm120', 'av-cpu-costs'], default='mtp-sm120')
+    parser.add_argument('--patch', choices=['mtp-sm120', 'av-cpu-costs', 'awq-sm89-chunked'], default='mtp-sm120')
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--apply', action='store_true')
     actions.add_argument('--revert', action='store_true')

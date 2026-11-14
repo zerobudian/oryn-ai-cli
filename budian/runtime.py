@@ -169,6 +169,12 @@ def preflight(config):
     expected["mtp_plan"] = mtp
     if config.mtp_nonblocking_confidence_copy:
         expected['upstream_patch_policy'] = patched
+    awq_experiment = os.environ.get('ORYN_AWQ_CHUNKED_REPACK') == '1'
+    if awq_experiment:
+        from .upstream_patches import manifest
+        awq_manifest = manifest('awq-sm89-chunked')
+        expected['awq_chunked_repack'] = {'requested': True,
+                                         'candidate_patch_sha256': awq_manifest['patched_sha256']}
     expected['host_kv_plan'] = host_kv_plan(config)
     try:
         expected["local_safety"] = local_manifest(config)
@@ -180,7 +186,7 @@ def preflight(config):
     evidence_problems = []
     native = report.get("native_loading")
     if native:
-        evidence_problems.append("NVFP4 is reserved native-loader compatibility, excluded from the FP8/FP4 release validation matrix")
+        evidence_problems.append("NVFP4 is reserved native-loader compatibility, excluded from the INT4/MXFP4 release validation matrix")
     if evidence.get("environment") != expected:
         evidence_problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
@@ -190,6 +196,9 @@ def preflight(config):
             checks += ["mtp_adaptive_kernel_execution", "mtp_adaptive_quality", "mtp_adaptive_benchmark"]
         if config.mtp_nonblocking_confidence_copy:
             checks += ['mtp_nonblocking_d2h_stability', 'mtp_nonblocking_d2h_benchmark']
+    if awq_experiment:
+        checks += ['awq_chunked_installed_source', 'awq_chunked_cuda_bitwise',
+                   'awq_chunked_loading_stability', 'awq_chunked_memory_benchmark']
     if config.kv_cache_dtype != "auto":
         checks += ["kv_scale_quality"]
     if memory_kv_enabled(config):

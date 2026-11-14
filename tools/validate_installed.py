@@ -76,6 +76,7 @@ def main():
     from budian.upstream_patches import manifest
     check('installed upstream patch manifest matches source', manifest() == json.loads((project/'budian/patches/mtp-sm120.json').read_text()))
     check('installed CPU cost patch manifest matches source', manifest('av-cpu-costs') == json.loads((project/'budian/patches/av-cpu-costs.json').read_text()))
+    check('installed experimental AWQ patch manifest matches source', manifest('awq-sm89-chunked') == json.loads((project/'budian/patches/awq-sm89-chunked.json').read_text()))
     from budian import av_cpu
     check('CPU optimization imports without NumPy or CUDA initialization', av_cpu.np is None)
     from budian.response_client import final_response, final_response_async
@@ -125,6 +126,7 @@ def main():
         check('wheel MLX-LM MIT license preserved', archive.read('budian/licenses/MLX-LM-MIT.txt') == (project/'budian/licenses/MLX-LM-MIT.txt').read_bytes())
         check('wheel MLX-VLM MIT license preserved', archive.read('budian/licenses/MLX-VLM-MIT.txt') == (project/'budian/licenses/MLX-VLM-MIT.txt').read_bytes())
         check('wheel CPU patch recipe matches source', archive.read('budian/patches/av-cpu-costs.json') == (project/'budian/patches/av-cpu-costs.json').read_bytes())
+        check('wheel AWQ patch recipe matches source', archive.read('budian/patches/awq-sm89-chunked.json') == (project/'budian/patches/awq-sm89-chunked.json').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
         check('removed OpenJEV adapter absent from sdist', f'oryn_ai_cli-{version}/budian/openjev06.py' not in archive.getnames())

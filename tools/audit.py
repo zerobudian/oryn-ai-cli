@@ -59,6 +59,10 @@ def source_contract(root):
     results.append({'symbol': 'CPU single-step AV optimization exact original file hash',
                     'matched': hashlib.sha256(av.encode()).hexdigest() == json.loads(
                         (Path(__file__).resolve().parents[1] / 'budian/patches/av-cpu-costs.json').read_text())['original_sha256']})
+    awq = (root / 'vllm/model_executor/layers/quantization/auto_awq.py').read_bytes()
+    results.append({'symbol': 'experimental SM89 AWQ repack exact original file hash',
+                    'matched': hashlib.sha256(awq).hexdigest() == json.loads(
+                        (Path(__file__).resolve().parents[1] / 'budian/patches/awq-sm89-chunked.json').read_text())['original_sha256']})
     return results
 
 
