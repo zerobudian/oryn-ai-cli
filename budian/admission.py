@@ -31,17 +31,28 @@ def metric_values(text):
     names = {'kv_cache_usage_perc', 'gpu_cache_usage_perc', 'num_requests_running',
              'num_requests_waiting', 'spec_decode_num_draft_tokens_total',
              'spec_decode_num_accepted_tokens_total'}
+    speculative = {'spec_decode_num_draft_tokens_total', 'spec_decode_num_accepted_tokens_total'}
     values = {}
+    series = {}
+    ambiguous = False
     for line in text.splitlines():
-        match = re.match(r'^vllm:(\w+)(?:\{[^\n]*\})?\s+([^\s]+)(?:\s|$)', line)
+        match = re.match(r'^vllm:(\w+)(\{[^}\n]*\})?\s+([^\s]+)(?:\s|$)', line)
         if not match or match[1] not in names:
             continue
+        if match[1] in speculative:
+            if match[1] in series:
+                ambiguous = True
+            series[match[1]] = match[2] or ''
         try:
-            number = float(match[2])
+            number = float(match[3])
         except ValueError:
             continue
-        if math.isfinite(number) and number >= 0 and (not match[1].endswith('usage_perc') or number <= 1):
+        if (math.isfinite(number) and number >= 0 and (not match[1].endswith('usage_perc') or number <= 1)
+                and (match[1] not in speculative or number <= 2**53)):
             values[match[1]] = max(values.get(match[1], 0), number)
+    if ambiguous or set(series) != speculative or not speculative <= values.keys() or len(set(series.values())) != 1:
+        for name in speculative:
+            values.pop(name, None)
     return values
 
 
@@ -66,6 +77,7 @@ class Admission:
         self.counts = Counter()
         self.events = deque(maxlen=128)
         self.last_spec = None
+        self.last_spec_at = None
         self.mtp = {'status': 'insufficient_data', 'runtime_hot_tuning': False}
         self.revision = 0
         self._choice_revision = -1
@@ -91,6 +103,9 @@ class Admission:
         return max(1, min(60, math.ceil(duration / max(1, self.active) * (1 + len(self.waiting)))))
 
     def refresh(self, now):
+        if (self.last_spec_at is not None and
+                now - self.last_spec_at > self.config.admission_metrics_stale_seconds):
+            self.invalidate_mtp('stale')
         if (self.config.adaptive_admission and self.metrics_at is not None and
                 now - self.metrics_at > self.config.admission_metrics_stale_seconds and not self.metrics_stale):
             # Stale data never restores a limit that was reduced under pressure.
@@ -99,7 +114,33 @@ class Admission:
             self.healthy_windows = 0
             self.event(now, 'telemetry_stale_hold')
 
-    def observe(self, values, now, resource_pressure=False):
+    def invalidate_mtp(self, reason='unavailable'):
+        self.last_spec = self.last_spec_at = None
+        self.mtp = {'status': reason, 'runtime_hot_tuning': False}
+
+    def observe_mtp(self, values, now):
+        drafted, accepted = values.get('spec_decode_num_draft_tokens_total'), values.get('spec_decode_num_accepted_tokens_total')
+        if (type(drafted) not in (int, float) or type(accepted) not in (int, float) or
+                not 0 <= accepted <= drafted <= 2**53):
+            self.invalidate_mtp()
+            return
+        if self.last_spec is None:
+            self.mtp = {'status': 'insufficient_data', 'runtime_hot_tuning': False}
+        else:
+            d, a = drafted - self.last_spec[0], accepted - self.last_spec[1]
+            if d > 0 and 0 <= a <= d:
+                self.mtp = {'status': 'acceptance_only_not_speedup', 'acceptance_ratio': a / d,
+                            'runtime_hot_tuning': False,
+                            'recommendation': 'measure_paired_draft_verify_cost_before_changing_mtp'}
+            elif d == 0 and a == 0:
+                self.mtp = {'status': 'no_new_drafts', 'runtime_hot_tuning': False}
+            else:
+                self.mtp = {'status': 'counter_reset_or_invalid', 'runtime_hot_tuning': False}
+        self.last_spec, self.last_spec_at = (drafted, accepted), now
+
+    def observe(self, values, now, resource_pressure=False, *, metrics_available=True):
+        if metrics_available:
+            self.observe_mtp(values, now)
         if not self.config.adaptive_admission:
             return
         self.revision += 1
@@ -133,16 +174,6 @@ class Admission:
                 self.healthy_windows = 0
         else:
             self.healthy_windows = 0
-        drafted, accepted = values.get('spec_decode_num_draft_tokens_total'), values.get('spec_decode_num_accepted_tokens_total')
-        if drafted is not None and accepted is not None:
-            if self.last_spec is not None:
-                d, a = drafted - self.last_spec[0], accepted - self.last_spec[1]
-                if d > 0 and 0 <= a <= d:
-                    self.mtp = {'status': 'acceptance_only_not_speedup', 'acceptance_ratio': a / d,
-                                'runtime_hot_tuning': False,
-                                'recommendation': 'measure_paired_draft_verify_cost_before_changing_mtp'}
-            self.last_spec = (drafted, accepted)
-
     def enqueue(self, sequences, tokens, prompt_tokens, estimated, now):
         self.refresh(now)
         if sequences > self.hard_limit or tokens > self.hard_tokens:

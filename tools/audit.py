@@ -55,6 +55,15 @@ def source_contract(root):
     results.append({'symbol': 'native free-block LRU preserves active refcounts and owns eviction',
                     'matched': all(x in pool for x in ('if block.ref_cnt == 0:', 'self.free_block_queue.remove(block)',
                                   'self._maybe_evict_cached_block(block)', 'blocks_to_evict_last.append(block)'))})
+    metrics = (root / 'vllm/v1/metrics/loggers.py').read_text()
+    metric_stats = (root / 'vllm/v1/metrics/stats.py').read_text()
+    results.append({'symbol': 'native token counters and cached-inclusive prompt accounting',
+                    'matched': all(s in metrics for s in ('name="vllm:prompt_tokens"',
+                                  'name="vllm:generation_tokens"',
+                                  'counter_prompt_tokens[engine_idx].inc(iteration_stats.num_prompt_tokens)'))
+                    and all(s in metric_stats for s in ('return self.prompt_token_stats.total',
+                            'self.total += prefill_stats.num_prompt_tokens',
+                            'self.cached_tokens += prefill_stats.num_cached_tokens'))})
     av = (root / 'vllm/v1/worker/gpu/spec_decode/adaptive_verification.py').read_text()
     results.append({'symbol': 'CPU single-step AV optimization exact original file hash',
                     'matched': hashlib.sha256(av.encode()).hexdigest() == json.loads(

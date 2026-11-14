@@ -240,7 +240,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
             await probe_resources()
-            if caching or config.adaptive_admission:
+            if caching or config.adaptive_admission or config.dashboard_port is not None or config.performance_log_interval_seconds:
                 try:
                     async with client.stream('GET', '/metrics', timeout=2) as metrics:
                         data = bytearray()
@@ -253,6 +253,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                             values = metric_values(text)
                             async with lock:
                                 admission.observe(values, clock(), resources_blocked)
+                                performance.native_throughput.observe(text, time.monotonic())
                                 # Repeated high samples must not continually wipe hot prefixes.
                                 high = caching and cache_pressure(text, config.cache_pressure_threshold)
                                 if high and config.adaptive_admission:
@@ -262,11 +263,18 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                     pressure_pending = True
                                     last_pressure_clear = clock()
                                 notify()
+                        else:
+                            performance.native_throughput.unavailable()
+                            async with lock:
+                                admission.invalidate_mtp()
                 except (httpx.HTTPError, ValueError, UnicodeError):
-                    pass  # Native vLLM eviction remains authoritative when metrics are unavailable.
+                    performance.native_throughput.unavailable()
+                    async with lock:
+                        admission.invalidate_mtp()
+                    # Native vLLM eviction remains authoritative when metrics are unavailable.
             async with lock:
                 if resources_blocked:
-                    admission.observe({}, clock(), resource_pressure=True)
+                    admission.observe({}, clock(), resource_pressure=True, metrics_available=False)
                 if active == 0 and mm_dirty:
                     try:
                         await clear_multimodal()
@@ -386,6 +394,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                          'total_tokens_per_second', 'ttft_p50_seconds', 'ttft_mean_seconds', 'fastest_ttft_seconds'):
                 if measured[name] is not None:
                     lines.append(f'oryn_performance_{name} {measured[name]}')
+            native = measured['native_engine_throughput']
+            if native['peak'] is not None:
+                lines.append(f"oryn_engine_observed_peak_total_tokens_per_second {native['peak']['total_tokens_per_second']}")
+                lines.append(f"oryn_engine_observed_peak_window_seconds {native['peak']['window_seconds']}")
         return Response('\n'.join(lines)+'\n', media_type='text/plain')
 
     @app.get("/v1/models")

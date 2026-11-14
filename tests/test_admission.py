@@ -82,6 +82,42 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(a.mtp['runtime_hot_tuning'])
         self.assertNotIn('speedup', a.mtp)
 
+    def test_mtp_metrics_never_mix_multiple_or_mismatched_engine_series(self):
+        draft = 'vllm:spec_decode_num_draft_tokens_total'
+        accepted = 'vllm:spec_decode_num_accepted_tokens_total'
+        values = metric_values(f'{draft}{{engine="0"}} 100\n{accepted}{{engine="0"}} 60\n')
+        self.assertEqual(values['spec_decode_num_draft_tokens_total'], 100)
+        self.assertEqual(values['spec_decode_num_accepted_tokens_total'], 60)
+        for text in (f'{draft}{{engine="0"}} 100\n{accepted}{{engine="1"}} 60\n',
+                     f'{draft}{{engine="0"}} 100\n{draft}{{engine="1"}} 200\n{accepted}{{engine="0"}} 60\n',
+                     f'{draft}{{engine="0"}} 100\n{draft}{{engine="1"}} NaN\n{accepted}{{engine="0"}} 60\n',
+                     f'{draft}{{engine="0"}} 100\n'):
+            parsed = metric_values(text)
+            self.assertNotIn('spec_decode_num_draft_tokens_total', parsed)
+            self.assertNotIn('spec_decode_num_accepted_tokens_total', parsed)
+
+    def test_mtp_metrics_invalidate_stale_reset_and_recover_in_static_mode(self):
+        controller = Admission(Config(adaptive_admission=False), 0)
+        def counters(draft, accepted):
+            return {'spec_decode_num_draft_tokens_total': draft,
+                    'spec_decode_num_accepted_tokens_total': accepted}
+        controller.observe(counters(100, 70), 1)
+        controller.observe(counters(200, 150), 2)
+        self.assertEqual(controller.mtp['acceptance_ratio'], .8)
+        controller.observe({}, 3, resource_pressure=True, metrics_available=False)
+        self.assertEqual(controller.mtp['acceptance_ratio'], .8)
+        controller.observe({}, 4)
+        self.assertEqual(controller.mtp['status'], 'unavailable')
+        controller.observe(counters(5, 3), 5)
+        self.assertEqual(controller.mtp['status'], 'insufficient_data')
+        controller.observe(counters(15, 8), 6)
+        self.assertEqual(controller.mtp['acceptance_ratio'], .5)
+        controller.observe(counters(2, 1), 7)
+        self.assertEqual(controller.mtp['status'], 'counter_reset_or_invalid')
+        controller.observe(counters(2, 1), 8)
+        self.assertEqual(controller.mtp['status'], 'no_new_drafts')
+        self.assertEqual(controller.snapshot(100)['mtp']['status'], 'stale')
+
     def test_disabled_controller_retains_static_limits(self):
         a = Admission(Config(adaptive_admission=False, max_num_seqs=8), 0)
         for now in range(10):

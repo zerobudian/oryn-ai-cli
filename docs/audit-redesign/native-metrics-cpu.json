@@ -1,0 +1,31 @@
+{
+  "scope": "Synthetic CPU parsing only; 1000 unrelated Prometheus lines; no GPU or inference throughput",
+  "lines": 1005,
+  "bytes": 42019,
+  "rounds": 7,
+  "iterations_per_round": 100,
+  "median_seconds_per_scrape": {
+    "admission_only": 0.0006705579700064845,
+    "admission_and_throughput": 0.0009912773100222694
+  },
+  "raw_seconds_per_scrape": {
+    "admission_only": [
+      0.0006674410399864428,
+      0.0006791820500075119,
+      0.0007224715399934212,
+      0.0006703375399956712,
+      0.0006265580400213367,
+      0.0006705579700064845,
+      0.0006857622099778382
+    ],
+    "admission_and_throughput": [
+      0.0009910761199716945,
+      0.0010012715299671981,
+      0.0009757459999673302,
+      0.0009912773100222694,
+      0.0009941327499836917,
+      0.0009704478300409391,
+      0.0009945438599970658
+    ]
+  }
+}

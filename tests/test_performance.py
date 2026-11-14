@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -7,13 +8,49 @@ from unittest.mock import patch
 
 import httpx
 
-from budian.performance import PerformanceStats, usage_counts, append_snapshot
+from budian.performance import NativeThroughput, PerformanceStats, engine_token_counters, usage_counts, append_snapshot
 from budian.config import Config
 from budian.gateway import create_app
 from budian.request_budget import StreamTiming
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_native_counter_windows_reset_staleness_and_ambiguous_series(self):
+        def sample(prompt, generated):
+            return (f'vllm:prompt_tokens_total{{model_name="private-model",engine="0"}} {prompt}\n'
+                    f'vllm:generation_tokens_total{{model_name="private-model",engine="0"}} {generated}\n')
+        tracker = NativeThroughput()
+        tracker.observe(sample(100, 20), 0)
+        self.assertIsNone(tracker.snapshot(0)['peak'])
+        tracker.observe(sample(150, 40), 5)
+        row = tracker.snapshot(5)
+        self.assertEqual(row['current']['total_tokens_per_second'], 14)
+        self.assertEqual(row['peak']['generation_tokens_per_second'], 4)
+        self.assertNotIn('private-model', str(row))
+        self.assertEqual(tracker.snapshot(21)['status'], 'stale')
+        tracker.observe(sample(2, 1), 22)
+        self.assertEqual(tracker.snapshot(22)['status'], 'counter_reset')
+        tracker.observe(sample(12, 6), 27)
+        self.assertEqual(tracker.snapshot(27)['peak']['total_tokens_per_second'], 14)
+        tracker.observe(sample(13, 7) + 'vllm:prompt_tokens_total{engine="1"} 2\n', 28)
+        self.assertEqual(tracker.snapshot(28)['status'], 'missing_or_ambiguous_counters')
+        tracker.observe(sample(100, 50), 29)
+        self.assertEqual(tracker.snapshot(29)['status'], 'baseline')
+        tracker.observe(sample(110, 55), 100)
+        self.assertEqual(tracker.snapshot(100)['status'], 'invalid_or_stale_interval')
+        tracker.unavailable()
+        self.assertEqual(tracker.snapshot(100)['status'], 'metrics_unavailable')
+        self.assertIsNone(tracker.snapshot(100)['current'])
+        self.assertEqual(tracker.snapshot(100)['peak']['total_tokens_per_second'], 14)
+
+    def test_native_counter_parser_rejects_invalid_or_missing_values(self):
+        for text in ('', 'vllm:prompt_tokens_total 1\n',
+                     'vllm:prompt_tokens_total NaN\nvllm:generation_tokens_total 1\n',
+                     'vllm:prompt_tokens_total -1\nvllm:generation_tokens_total 1\n',
+                     'vllm:prompt_tokens_total 1e100\nvllm:generation_tokens_total 1\n',
+                     'vllm:prompt_tokens_total{engine="0"} 1\nvllm:generation_tokens_total{engine="1"} 1\n'):
+            self.assertIsNone(engine_token_counters(text))
+
     def test_private_bounded_logs_and_symlink_refusal(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'performance.jsonl'
@@ -59,6 +96,40 @@ class PerformanceTests(unittest.TestCase):
 
 
 class GatewayPerformanceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_background_scrape_exposes_content_free_sampled_peak(self):
+        calls = 0
+        def backend(request):
+            nonlocal calls
+            if request.url.path == '/metrics':
+                calls += 1
+                return httpx.Response(200, text=(
+                    f'vllm:prompt_tokens_total{{model_name="private-model"}} {calls * 10}\n'
+                    f'vllm:generation_tokens_total{{model_name="private-model"}} {calls * 5}\n'
+                    f'vllm:spec_decode_num_draft_tokens_total{{model_name="private-model"}} {calls * 10}\n'
+                    f'vllm:spec_decode_num_accepted_tokens_total{{model_name="private-model"}} {calls * 6}\n'))
+            return httpx.Response(200, json={'success': True})
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, BUDIAN_API_KEY='key'):
+            config = Config(state_dir=directory, adaptive_admission=False, kv_retention_enabled=False,
+                            cache_ttl_seconds=1, performance_log_interval_seconds=0)
+            app = create_app(config, 'backend', httpx.MockTransport(backend))
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test',
+                                             headers={'Authorization': 'Bearer key'}) as client:
+                    async with asyncio.timeout(5):
+                        while True:
+                            row = await client.get('/v1/oryn/status')
+                            native = row.json()['performance']['native_engine_throughput']
+                            if native['peak'] is not None:
+                                break
+                            await asyncio.sleep(.05)
+                    self.assertGreater(native['peak']['total_tokens_per_second'], 0)
+                    self.assertEqual(native['windows'], 1)
+                    self.assertEqual(row.json()['mtp']['acceptance_ratio'], .6)
+                    self.assertNotIn('private-model', row.text)
+                    metrics = await client.get('/metrics')
+                    self.assertIn('oryn_engine_observed_peak_total_tokens_per_second', metrics.text)
+                    self.assertNotIn('private-model', metrics.text)
+
     async def test_zdr_lifespan_flushes_only_aggregate_statistics(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,BUDIAN_API_KEY='key'), patch('budian.gateway.runtime_pressure',return_value=False):
             config = Config(state_dir=directory, adaptive_admission=False)

@@ -1,7 +1,97 @@
 """Bounded content-free request statistics; missing backend usage stays unknown."""
 from collections import Counter, deque
 import math
+import re
 import statistics
+
+
+def engine_token_counters(text):
+    """Accept exactly one valid upstream series for each token counter.
+
+    Multiple series cannot safely be collapsed without tracking their identities
+    and reset events, so leave throughput unavailable rather than miscount.
+    """
+    names = {'prompt_tokens_total', 'generation_tokens_total'}
+    found = {}
+    for line in text.splitlines():
+        match = re.match(r'^vllm:(prompt_tokens_total|generation_tokens_total)(\{[^}\n]*\})?\s+(\S+)(?:\s|$)', line)
+        if not match:
+            continue
+        name = match[1]
+        if name in found:
+            return None
+        try:
+            value = float(match[3])
+        except ValueError:
+            return None
+        # Float counters beyond this lose unit precision.
+        if not math.isfinite(value) or not 0 <= value <= 2**53:
+            return None
+        # Labels are used only transiently to ensure the two series correspond
+        # to the same engine; they are never stored in statistics or logs.
+        found[name] = (match[2] or '', value)
+    if set(found) != names:
+        return None
+    if found['prompt_tokens_total'][0] != found['generation_tokens_total'][0]:
+        return None
+    return found['prompt_tokens_total'][1], found['generation_tokens_total'][1]
+
+
+class NativeThroughput:
+    """Peak observed window means from upstream counters; no per-request data."""
+    def __init__(self, maximum_gap=30, stale_after=15):
+        self.maximum_gap, self.stale_after = maximum_gap, stale_after
+        self.previous = None
+        self.latest = None
+        self.peak = None
+        self.samples = 0
+        self.reason = 'awaiting_counters'
+
+    def observe(self, text, now):
+        counters = engine_token_counters(text)
+        if counters is None:
+            self.previous, self.latest = None, None
+            self.reason = 'missing_or_ambiguous_counters'
+            return
+        previous, self.previous = self.previous, (now, counters)
+        if previous is None:
+            self.latest = None
+            self.reason = 'baseline'
+            return
+        elapsed = now - previous[0]
+        if not math.isfinite(elapsed) or elapsed <= 0 or elapsed > self.maximum_gap:
+            self.latest = None
+            self.reason = 'invalid_or_stale_interval'
+            return
+        if any(current < old for current, old in zip(counters, previous[1], strict=True)):
+            self.latest = None
+            self.reason = 'counter_reset'
+            return
+        prompt, generation = ((current - old) / elapsed for current, old in zip(counters, previous[1], strict=True))
+        total = prompt + generation
+        if not all(math.isfinite(value) for value in (prompt, generation, total)):
+            self.latest = None
+            self.reason = 'invalid_rate'
+            return
+        self.latest = {'prompt_tokens_per_second': prompt, 'generation_tokens_per_second': generation,
+                       'total_tokens_per_second': total, 'window_seconds': elapsed, 'sampled_at': now}
+        if self.peak is None or total > self.peak['total_tokens_per_second']:
+            self.peak = dict(self.latest)
+        self.samples += 1
+        self.reason = 'sampled'
+
+    def unavailable(self):
+        self.previous, self.latest = None, None
+        self.reason = 'metrics_unavailable'
+
+    def snapshot(self, now):
+        current = self.latest
+        stale = current is not None and now - current['sampled_at'] > self.stale_after
+        def public(value):
+            return {key: val for key, val in value.items() if key != 'sampled_at'} if value else None
+        return {'current': None if stale else public(current), 'peak': public(self.peak), 'windows': self.samples,
+                'status': 'stale' if stale else self.reason,
+                'scope': 'single upstream engine; observed counter deltas per sampling window; upstream prompt total includes cached input and may be credited at prefill completion; not instantaneous or GPU-kernel throughput'}
 
 
 def usage_counts(value):
@@ -23,6 +113,7 @@ class PerformanceStats:
         self.ttft_sum = 0.0
         self.ttft_count = 0
         self.fastest_ttft = None
+        self.native_throughput = NativeThroughput()
 
     def record(self, outcome, duration, ttft=None, usage=None):
         self.counts[outcome] += 1
@@ -54,6 +145,7 @@ class PerformanceStats:
                 'request_output_tokens_per_second_p50': statistics.median(self.speeds) if self.speeds else None,
                 'quantile_window_limit': self.ttfts.maxlen, 'ttft_sample_count': self.ttft_count,
                 'usage_sample_count': self.counts['completed'] - self.counts['completed_without_usage'],
+                'native_engine_throughput': self.native_throughput.snapshot(now),
                 'scope': 'current gateway instance; successful requests with backend usage only; TTFT observed on streaming content; rates include queue/transport and idle time, not GPU kernel timings'}
 
 

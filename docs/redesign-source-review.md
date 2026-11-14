@@ -16,5 +16,6 @@
 | scheduler.schedule | `long_prefill_token_threshold` 仅在运行与等待请求合计大于一时生效；可选 adaptive 门限按 token budget 公平份额设下界；KV 不足时按策略选择可安全释放的请求抢占 | 沿用上游调度，不把网关动态限额称为运行期修改引擎调度。预填公平性和抢占成本仍需目标负载实测 |
 | scheduler.reset_prefix_cache | `reset_running_requests=true` 会抢占运行请求并丢弃过期输出；默认仅在可重置时清理，外部 connector reset 是独立操作 | 桥接层禁止重置运行请求；失败保持保护，不能宣称单会话到期删除或所有硬件状态均已擦除 |
 | V2 adaptive_verification | 实际初始化检查 attention backend 是否支持变长 CUDA graph，失败时明确建议关闭 AV；源码类/flag 存在不证明该检查通过 | 自动 MTP 结构探测后的 AV 仍可能在真实 backend 初始化时报错；记录为阻塞性实机兼容风险，不能把结构探测当成可运行性证明或吞掉 CUDA 错误热切换 |
+| v1/metrics/loggers.py 与 stats.py | `vllm:prompt_tokens` 递增的是 `iteration_stats.num_prompt_tokens`，该属性返回 `prompt_token_stats.total`，包含缓存命中；与日志显示的 computed prefill 不同 | 只计算上游计数采样窗口的逻辑 token 速率，注明含缓存及记账时机；不称作实际 GPU 计算吞吐或瞬时峰值，多个引擎序列保持未知 |
 
 下一阶段仍需对真正执行的调度、MTP/AV、KV 各状态类型、多模态处理和内核接口完成逐项审查。没有目标权重/GPU时，应区分静态接口证据、真实 CPU 运算、模拟进程/缓存与实际 CUDA forward，不能互相替代。
