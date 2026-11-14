@@ -61,6 +61,15 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post('/v1/chat/completions',json={'messages':[{'role':'user','content':'text'}]})).status_code,200)
         self.assertNotIn('cache_salt',captured[0])
 
+    async def test_blank_session_headers_use_distinct_private_namespaces(self):
+        body = {'messages': [{'role': 'user', 'content': 'private fixture'}]}
+        for headers in ({}, {'X-Budian-Session': ''}, {'X-Budian-Session': ''},
+                        {'X-Budian-Session': '   '}):
+            response = await self.client.post('/v1/chat/completions', json=body, headers=headers)
+            self.assertEqual(response.status_code, 200)
+        salts = [json.loads(row.content)['cache_salt'] for row in self.seen]
+        self.assertEqual(len(set(salts)), len(salts))
+
     async def test_auth_and_engine_field_rejection(self):
         r = await self.client.post("/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json={})
         self.assertEqual(r.status_code, 401)
