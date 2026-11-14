@@ -150,6 +150,16 @@ class AWQPatchTests(unittest.TestCase):
         helper.assert_not_called()
         self.assertTrue(torch.equal(reference.qweight.data, disabled.qweight.data))
         self.assertTrue(torch.equal(reference.qzeros.data, disabled.qzeros.data))
+        non_ada = SimpleNamespace(qweight=SimpleNamespace(device=torch.device('cuda:0'), data=weight.clone()),
+                                  qzeros=zeros.clone())
+        with patch.dict(os.environ, {'ORYN_AWQ_CHUNKED_REPACK': '1', 'BUDIAN_RTX_OPTIMIZATION': 'auto'}), \
+             patch.object(torch, 'tensor', side_effect=cpu_tensor), \
+             patch.object(torch, 'arange', side_effect=cpu_arange), \
+             patch.object(torch.cuda, 'get_device_capability', return_value=(12, 0)):
+            patched(non_ada, 'qweight', 'qzeros', 4)
+        helper.assert_not_called()
+        self.assertTrue(torch.equal(reference.qweight.data, non_ada.qweight.data))
+        self.assertTrue(torch.equal(reference.qzeros.data, non_ada.qzeros.data))
 
     def test_chunk_allocation_failure_propagates_without_fallback(self):
         repack = load_function(definitions(self.patched.decode())['_oryn_repack_awq_chunked'], {'torch': torch})

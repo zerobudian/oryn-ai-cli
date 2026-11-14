@@ -1,6 +1,6 @@
 # RTX Blackwell SM120 架构适配与待验证调优
 
-**当前策略（0.3.9）：Blackwell 是主力维护目标。Ada auto 使用 portable，运行期关闭本项目 SM89 Kernel override。** 下文的 Ada 候选表保留为历史设计及显式旧配置参考；不能把它理解为当前自动启用或仍维护的执行路径。RTX 5090、RTX PRO 5000/6000 Blackwell 按实际 SM120 与显存检测。
+**当前目标：Ada 使用实际 AWQ/GPTQ INT4 检查点，Blackwell 使用实际 FP4 检查点。** Ada 自动策略只有在配置明确声明 AWQ/GPTQ bits=4 时才进入相应调度候选，否则回退 portable；原生 kernel 仍由 vLLM 按实际设备、格式和形状选择。RTX 5090、RTX PRO 5000/6000 Blackwell 按实际 SM120 与显存检测。此前 0.3.9“放弃 Ada”的表述已由用户后续要求取代。
 
 0.3.2 审查修复见 [审查报告](review-0.3.2.md)。本页候选策略不是已证明的性能提升。专项路径暂不支持上游 IPC 预处理权重缓存：本地 kernel 选择没有进入其缓存指纹，不能保证打包布局相同，因此明确拒绝该组合。需要上游原有缓存行为时，使用 `BUDIAN_RTX_OPTIMIZATION=off` 关闭专项选择；不能将不同 backend 的缓存直接互换。
 
@@ -8,7 +8,7 @@
 
 按用户确认，“两个”指两种架构。SM89 覆盖 RTX 4080、4090 及双倍显存改装版；SM120 覆盖 5090、RTX Pro 5000/6000 Blackwell。运行时读取真实 compute capability 和显存，不按商品名称推断显存，也不把改装版当作多出 Tensor Core/L2/带宽。
 
-当前 Kernel 选择只对同构 SM120 生效；显式 Ada 旧配置仍可选择历史调度值，但不会启用本项目 SM89 Kernel override。SM100/101/103、SM121、Hopper、Ampere、其他 NVIDIA、ROCm、CPU 及混合架构原有策略均保留。完整 vLLM 原始源码不修改、不裁剪，不全局重排 kernel registry，不设置影响其他平台的全局强制 backend。
+SM120 专项 kernel 候选仍有独立门禁；Ada INT4 沿用上游真实分发，不假定 Marlin 一定可用。另有[默认关闭的 AWQ 分块加载实验](../upstream/patches/README.md)，不改变 kernel 或其他架构路径，且尚未在 GPU 验证。SM100/101/103、SM121、Hopper、Ampere、其他 NVIDIA、ROCm、CPU 及混合架构原有策略均保留。完整 vLLM 原始归档不修改、不裁剪，不全局重排 kernel registry，不设置影响其他平台的全局强制 backend。
 
 ## 官方文档依据
 
@@ -28,7 +28,7 @@ Ada 的 98MB L2 是 AD102 最大实例，不套用到全部 Ada 芯片；新策�
 
 ### 打包权重的执行路径
 
-仅 budian_mx 检查点的自动 backend 使用本地选择器：
+仅 budian_mx 检查点的自动 backend 使用本地选择器。下列 MXFP8 内容是保留的历史兼容路径，当前目标模型不再规划 FP8 权重版本；FP8 KV 仍独立支持。
 
 - 历史 Ada 设计保留 Marlin 候选列表，当前运行期不进入本项目选择器；实际计算由上游负责。
 - SM120 MXFP4 MoE：依次探测 b12x BF16-activation、FlashInfer CUTLASS BF16-activation、Marlin；这些候选均须通过实际 `is_supported_config`。默认不降低 activation 精度。W4A16 路径不声称每个 kernel 都直接使用原生 FP4 MMA；实际算术由所选实现决定。
