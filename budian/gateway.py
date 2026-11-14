@@ -597,10 +597,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             # Session IDs are namespaces within the authenticated deployment, not identities.
             # Without a session header, each request is isolated and cannot reuse another request's cache.
             session = request.headers.get("x-budian-session")
+            if session is not None and len(session) > 256:
+                return error("session header too long", 400)
             if session is None or not session.strip():
                 session = secrets.token_hex(32)
-            if len(session) > 256:
-                return error("session header too long", 400)
         if not config.adaptive_admission and lock.locked():
             return error("cache maintenance in progress", 429, "rate_limit_error")
         if config.adaptive_admission:

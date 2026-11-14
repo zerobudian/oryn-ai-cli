@@ -70,6 +70,14 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         salts = [json.loads(row.content)['cache_salt'] for row in self.seen]
         self.assertEqual(len(set(salts)), len(salts))
 
+    async def test_oversized_session_header_is_rejected_even_if_blank(self):
+        body = {'messages': [{'role': 'user', 'content': 'private fixture'}]}
+        for session in ('x' * 257, ' ' * 257):
+            response = await self.client.post('/v1/chat/completions', json=body,
+                                              headers={'X-Budian-Session': session})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.seen, [])
+
     async def test_auth_and_engine_field_rejection(self):
         r = await self.client.post("/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json={})
         self.assertEqual(r.status_code, 401)
