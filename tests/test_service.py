@@ -100,6 +100,71 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_unexpected_started_gateway_exit_restarts_with_same_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(FAKE_BACKEND)
+            marker = root / 'gateway-exited-once'
+            config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                            dashboard_port=None, load_timeout_seconds=15, shutdown_timeout_seconds=3,
+                            backend_restart_limit=1)
+            while config.port == config.backend_port:
+                config.backend_port = free_port()
+            path = root / 'config.json'
+            config.save(path)
+            script = '''import asyncio,sys,uvicorn
+from pathlib import Path
+from budian.worker import run
+original=uvicorn.Server.serve
+async def serve(self,*args,**kwargs):
+ marker=Path(sys.argv[2])
+ if not marker.exists():
+  marker.write_text('once')
+  self.started=True
+  return
+ return await original(self,*args,**kwargs)
+uvicorn.Server.serve=serve
+asyncio.run(run(sys.argv[1]))
+'''
+            env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key'}
+            worker = subprocess.Popen([sys.executable, '-c', script, str(path), str(marker)], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      start_new_session=True)
+            try:
+                deadline = time.monotonic() + 25
+                while time.monotonic() < deadline:
+                    if ((root / 'state/last-interruption.json').exists() and
+                            status(config).get('phase') == 'ready'):
+                        break
+                    if worker.poll() is not None:
+                        self.fail(f'worker exited unexpectedly: {worker.stderr.read().decode()[-1500:]}')
+                    time.sleep(.1)
+                else:
+                    self.fail(f'gateway did not recover: {status(config)}')
+                event = json.loads((root / 'state/last-interruption.json').read_text())
+                self.assertEqual(event['kind'], 'gateway_exited')
+                self.assertIsNone(event['exit_code'])
+                self.assertEqual(event['restart_attempt'], 1)
+                with httpx.Client(trust_env=False, timeout=5) as client:
+                    self.assertEqual(client.get(f'http://127.0.0.1:{config.port}/health').status_code, 200)
+                self.assertTrue(stop(config)['stop_requested'])
+                worker.wait(timeout=10)
+                self.assertEqual(worker.returncode, 0)
+            finally:
+                if worker.poll() is None:
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(worker.pid, signal.SIGKILL)
+                        worker.wait(timeout=5)
+                worker.stderr.close()
+
     def test_restart_budget_exhaustion_and_stop_during_backoff(self):
         for stop_early in (False, True):
             with self.subTest(stop_early=stop_early), tempfile.TemporaryDirectory() as directory:

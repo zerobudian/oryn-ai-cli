@@ -114,6 +114,15 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             result = last_interruption(directory)
             self.assertEqual(result['exit_code'], 17)
             self.assertNotIn('request', result)
+            path.write_text(json.dumps({'kind': 'gateway_exited', 'exit_code': None, 'time_unix': 123,
+                                        'restart_attempt': 1, 'request': 'private'}))
+            result = last_interruption(directory)
+            self.assertEqual(result['kind'], 'gateway_exited')
+            self.assertIsNone(result['exit_code'])
+            self.assertNotIn('request', result)
+            path.write_text(json.dumps({'kind': 'gateway_exited', 'exit_code': 17, 'time_unix': 123,
+                                        'restart_attempt': 1}))
+            self.assertIsNone(last_interruption(directory))
             path.write_text('{broken')
             self.assertIsNone(last_interruption(directory))
             path.write_text(json.dumps({'kind': 'backend_exited', 'exit_code': 17, 'time_unix': 10**400,

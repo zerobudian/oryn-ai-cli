@@ -27,11 +27,13 @@ def last_interruption(directory):
             return None
         value = json.loads(path.read_text())
         timestamp, exit_code, attempt = value['time_unix'], value['exit_code'], value['restart_attempt']
-        if (value['kind'] != 'backend_exited' or type(timestamp) not in (int, float) or
-                not 0 <= timestamp <= 253402300799 or type(exit_code) is not int or
-                not -255 <= exit_code <= 255 or type(attempt) is not int or not 1 <= attempt <= 2**31):
+        kind = value['kind']
+        valid_exit = (kind == 'backend_exited' and type(exit_code) is int and -255 <= exit_code <= 255 or
+                      kind == 'gateway_exited' and exit_code is None)
+        if (not valid_exit or type(timestamp) not in (int, float) or
+                not 0 <= timestamp <= 253402300799 or type(attempt) is not int or not 1 <= attempt <= 2**31):
             return None
-        return {'kind': 'backend_exited', 'exit_code': exit_code, 'time_unix': timestamp,
+        return {'kind': kind, 'exit_code': exit_code, 'time_unix': timestamp,
                 'restart_attempt': attempt}
     except (OSError, ValueError, TypeError, KeyError):
         return None

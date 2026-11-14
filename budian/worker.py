@@ -29,9 +29,22 @@ from .upstream_patches import policy as patch_policy
 class BackendExited(ValueError):
     """The backend process terminated unexpectedly; cleanup is required before retry."""
 
+    reason = 'backend_exited'
+    failed_phase = 'backend_failed'
+
     def __init__(self, message, exit_code):
         super().__init__(message)
         self.exit_code = exit_code
+
+
+class GatewayExited(BackendExited):
+    """A previously started API server exited without an operator stop."""
+
+    reason = 'gateway_exited'
+    failed_phase = 'gateway_failed'
+
+    def __init__(self):
+        super().__init__('API server exited while serving', None)
 
 
 async def run(path):
@@ -53,18 +66,18 @@ async def run(path):
                 if stop_event.is_set():
                     break
                 write_metadata(Path(config.state_dir) / 'last-interruption.json',
-                               {'kind': 'backend_exited', 'exit_code': exc.exit_code,
+                               {'kind': exc.reason, 'exit_code': exc.exit_code,
                                 'time_unix': time.time(), 'restart_attempt': attempts + 1})
                 if attempts >= config.backend_restart_limit:
                     write_metadata(Path(config.state_dir) / 'health.json',
-                                   {'phase': 'backend_failed', 'reason': 'backend_exited',
+                                   {'phase': exc.failed_phase, 'reason': exc.reason,
                                     'exit_code': exc.exit_code, 'restart_attempt': attempts,
                                     'restart_limit': config.backend_restart_limit})
                     raise
                 attempts += 1
                 delay = min(2 ** (attempts - 1), 30)
                 write_metadata(Path(config.state_dir) / 'health.json',
-                               {'phase': 'recovering', 'reason': 'backend_exited',
+                               {'phase': 'recovering', 'reason': exc.reason,
                                 'exit_code': exc.exit_code,
                                 'restart_attempt': attempts, 'restart_limit': config.backend_restart_limit,
                                 'retry_delay_seconds': delay})
@@ -83,7 +96,7 @@ async def run(path):
             previous = json.loads(state.read_text()).get("phase")
         except (OSError, ValueError, AttributeError):
             previous = None
-        if previous not in {"backend_failed", "load_timeout", "dashboard_failed"}:
+        if previous not in {"backend_failed", "gateway_failed", "load_timeout", "dashboard_failed"}:
             write_metadata(state, {"phase": "failed", "error_type": type(exc).__name__})
         raise
     finally:
@@ -244,10 +257,21 @@ async def _run(config, path, stop_event=None, dashboard=None):
         health("binding")
         try:
             await server.serve()
+            # Uvicorn restores and re-raises captured shutdown signals when
+            # serve() returns; observe them before classifying an unexpected exit.
+            if getattr(server, '_captured_signals', ()):
+                terminate()
+            # Stop readiness publication before yielding for signal callbacks.
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
             if (backend_unhealthy or backend.poll() is not None) and not stopping:
                 if engine == 'vllm' and backend.poll() is not None:
                     raise BackendExited("inference backend exited while serving", backend.returncode)
                 raise ValueError("inference backend exited while serving")
+            if not stopping:
+                if server.started:
+                    raise GatewayExited()
+                raise ValueError('API server failed to start')
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
