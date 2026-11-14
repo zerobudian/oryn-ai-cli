@@ -12,9 +12,30 @@ from budian.performance import NativeThroughput, PerformanceStats, engine_token_
 from budian.config import Config
 from budian.gateway import create_app
 from budian.request_budget import StreamTiming
+from budian.metric_labels import engine_index
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_engine_labels_are_validated_without_extracting_model_content(self):
+        self.assertEqual(engine_index('{model_name="x,engine=\\"3\\"",engine="12"}'), 12)
+        self.assertEqual(engine_index('{engine="0",model_name="x"}'), 0)
+        for labels in ('', '{model_name="x"}', '{engine="-1"}', '{engine="1",engine="2"}',
+                       '{engine="1",}', '{engine="1" garbage}', '{model_name="x,engine=\\"3\\""}'):
+            self.assertIsNone(engine_index(labels))
+
+    def test_native_engine_change_restarts_baseline(self):
+        def sample(engine, prompt, generation):
+            return (f'vllm:prompt_tokens_total{{engine="{engine}"}} {prompt}\n'
+                    f'vllm:generation_tokens_total{{engine="{engine}"}} {generation}\n')
+        tracker = NativeThroughput()
+        tracker.observe(sample(0, 10, 10), 0)
+        tracker.observe(sample(0, 20, 20), 1)
+        tracker.observe(sample(1, 1000, 1000), 2)
+        self.assertEqual(tracker.snapshot(2)['status'], 'baseline')
+        self.assertIsNone(tracker.snapshot(2)['current'])
+        tracker.observe(sample(1, 1010, 1010), 3)
+        self.assertEqual(tracker.snapshot(3)['current']['total_tokens_per_second'], 20)
+
     def test_native_counter_windows_reset_staleness_and_ambiguous_series(self):
         def sample(prompt, generated):
             return (f'vllm:prompt_tokens_total{{model_name="private-model",engine="0"}} {prompt}\n'
@@ -103,10 +124,10 @@ class GatewayPerformanceTests(unittest.IsolatedAsyncioTestCase):
             if request.url.path == '/metrics':
                 calls += 1
                 return httpx.Response(200, text=(
-                    f'vllm:prompt_tokens_total{{model_name="private-model"}} {calls * 10}\n'
-                    f'vllm:generation_tokens_total{{model_name="private-model"}} {calls * 5}\n'
-                    f'vllm:spec_decode_num_draft_tokens_total{{model_name="private-model"}} {calls * 10}\n'
-                    f'vllm:spec_decode_num_accepted_tokens_total{{model_name="private-model"}} {calls * 6}\n'))
+                    f'vllm:prompt_tokens_total{{model_name="private-model",engine="0"}} {calls * 10}\n'
+                    f'vllm:generation_tokens_total{{model_name="private-model",engine="0"}} {calls * 5}\n'
+                    f'vllm:spec_decode_num_draft_tokens_total{{model_name="private-model",engine="0"}} {calls * 10}\n'
+                    f'vllm:spec_decode_num_accepted_tokens_total{{model_name="private-model",engine="0"}} {calls * 6}\n'))
             return httpx.Response(200, json={'success': True})
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, BUDIAN_API_KEY='key'):
             config = Config(state_dir=directory, adaptive_admission=False, kv_retention_enabled=False,

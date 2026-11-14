@@ -96,6 +96,24 @@ class AdmissionTests(unittest.TestCase):
             self.assertNotIn('spec_decode_num_draft_tokens_total', parsed)
             self.assertNotIn('spec_decode_num_accepted_tokens_total', parsed)
 
+    def test_mtp_engine_change_restarts_baseline_even_when_counters_increase(self):
+        controller = Admission(Config(adaptive_admission=False), 0)
+        def scrape(index, draft, accepted):
+            return metric_values(
+                f'vllm:spec_decode_num_draft_tokens_total{{engine="{index}"}} {draft}\n'
+                f'vllm:spec_decode_num_accepted_tokens_total{{engine="{index}"}} {accepted}\n')
+        controller.observe(scrape(0, 100, 50), 1)
+        controller.observe(scrape(0, 200, 100), 2)
+        self.assertEqual(controller.mtp['acceptance_ratio'], .5)
+        controller.observe(scrape(1, 300, 200), 3)
+        self.assertEqual(controller.mtp['status'], 'insufficient_data')
+        controller.observe(scrape(1, 400, 250), 4)
+        self.assertEqual(controller.mtp['acceptance_ratio'], .5)
+        controller.observe(scrape(1, 500, 300), 100)
+        self.assertEqual(controller.mtp['status'], 'insufficient_data')
+        controller.observe(scrape(1, 600, 350), 100)
+        self.assertEqual(controller.mtp['status'], 'insufficient_data')
+
     def test_mtp_metrics_invalidate_stale_reset_and_recover_in_static_mode(self):
         controller = Admission(Config(adaptive_admission=False), 0)
         def counters(draft, accepted):

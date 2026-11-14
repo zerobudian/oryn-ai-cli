@@ -3,6 +3,7 @@ from collections import Counter, deque
 import math
 import re
 import statistics
+from .metric_labels import engine_index
 
 
 def engine_token_counters(text):
@@ -34,7 +35,10 @@ def engine_token_counters(text):
         return None
     if found['prompt_tokens_total'][0] != found['generation_tokens_total'][0]:
         return None
-    return found['prompt_tokens_total'][1], found['generation_tokens_total'][1]
+    index = engine_index(found['prompt_tokens_total'][0])
+    if index is None:
+        return None
+    return found['prompt_tokens_total'][1], found['generation_tokens_total'][1], index
 
 
 class NativeThroughput:
@@ -54,7 +58,7 @@ class NativeThroughput:
             self.reason = 'missing_or_ambiguous_counters'
             return
         previous, self.previous = self.previous, (now, counters)
-        if previous is None:
+        if previous is None or previous[1][2] != counters[2]:
             self.latest = None
             self.reason = 'baseline'
             return
@@ -63,11 +67,11 @@ class NativeThroughput:
             self.latest = None
             self.reason = 'invalid_or_stale_interval'
             return
-        if any(current < old for current, old in zip(counters, previous[1], strict=True)):
+        if any(current < old for current, old in zip(counters[:2], previous[1][:2], strict=True)):
             self.latest = None
             self.reason = 'counter_reset'
             return
-        prompt, generation = ((current - old) / elapsed for current, old in zip(counters, previous[1], strict=True))
+        prompt, generation = ((current - old) / elapsed for current, old in zip(counters[:2], previous[1][:2], strict=True))
         total = prompt + generation
         if not all(math.isfinite(value) for value in (prompt, generation, total)):
             self.latest = None

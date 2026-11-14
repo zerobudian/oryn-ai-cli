@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import math
 import re
 from .modes import concurrency_ceiling, resource_policy
+from .metric_labels import engine_index
 
 
 class AdmissionError(Exception):
@@ -50,9 +51,13 @@ def metric_values(text):
         if (math.isfinite(number) and number >= 0 and (not match[1].endswith('usage_perc') or number <= 1)
                 and (match[1] not in speculative or number <= 2**53)):
             values[match[1]] = max(values.get(match[1], 0), number)
-    if ambiguous or set(series) != speculative or not speculative <= values.keys() or len(set(series.values())) != 1:
+    index = engine_index(next(iter(series.values()), ''))
+    if (ambiguous or set(series) != speculative or not speculative <= values.keys() or
+            len(set(series.values())) != 1 or index is None):
         for name in speculative:
             values.pop(name, None)
+    else:
+        values['_spec_engine'] = index
     return values
 
 
@@ -78,6 +83,7 @@ class Admission:
         self.events = deque(maxlen=128)
         self.last_spec = None
         self.last_spec_at = None
+        self.last_spec_engine = None
         self.mtp = {'status': 'insufficient_data', 'runtime_hot_tuning': False}
         self.revision = 0
         self._choice_revision = -1
@@ -116,6 +122,7 @@ class Admission:
 
     def invalidate_mtp(self, reason='unavailable'):
         self.last_spec = self.last_spec_at = None
+        self.last_spec_engine = None
         self.mtp = {'status': reason, 'runtime_hot_tuning': False}
 
     def observe_mtp(self, values, now):
@@ -124,7 +131,10 @@ class Admission:
                 not 0 <= accepted <= drafted <= 2**53):
             self.invalidate_mtp()
             return
-        if self.last_spec is None:
+        index = values.get('_spec_engine')
+        if (self.last_spec is None or index != self.last_spec_engine or
+                now <= self.last_spec_at or
+                now - self.last_spec_at > self.config.admission_metrics_stale_seconds):
             self.mtp = {'status': 'insufficient_data', 'runtime_hot_tuning': False}
         else:
             d, a = drafted - self.last_spec[0], accepted - self.last_spec[1]
@@ -137,6 +147,7 @@ class Admission:
             else:
                 self.mtp = {'status': 'counter_reset_or_invalid', 'runtime_hot_tuning': False}
         self.last_spec, self.last_spec_at = (drafted, accepted), now
+        self.last_spec_engine = index
 
     def observe(self, values, now, resource_pressure=False, *, metrics_available=True):
         if metrics_available:
