@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -216,6 +217,48 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         p = Path(self.temp.name) / "requests.jsonl"
         self.assertIn("explicit log fixture", p.read_text())
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+
+    async def test_slow_retention_write_does_not_block_loop_or_release_cancelled_slot_early(self):
+        self.config.retention = 'data_retention'
+        self.config.max_num_seqs = 1
+        entered, unblock = threading.Event(), threading.Event()
+        def slow_write(directory, body, lock):
+            entered.set()
+            if not unblock.wait(10):
+                raise TimeoutError('test log writer timed out')
+        app = create_app(self.config, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            with patch('budian.gateway.append_request_log', side_effect=slow_write):
+                task = asyncio.create_task(client.post('/v1/chat/completions', json={
+                    'messages': [{'role': 'user', 'content': 'retention fixture'}]}))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                    health = await asyncio.wait_for(client.get('/health'), 2)
+                    self.assertEqual(health.status_code, 200)
+                    task.cancel()
+                    await asyncio.sleep(.05)
+                    status = await client.get('/v1/oryn/status')
+                    self.assertEqual(status.json()['active_requests'], 1)
+                finally:
+                    unblock.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                status = await client.get('/v1/oryn/status')
+                self.assertEqual(status.json()['active_requests'], 0)
+
+    async def test_concurrent_retained_requests_write_complete_json_records(self):
+        self.config.retention = 'data_retention'
+        self.config.max_num_seqs = 8
+        app = create_app(self.config, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            replies = await asyncio.gather(*(client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'user', 'content': f'record-{i}-' + 'x' * 10000}]}) for i in range(6)))
+        self.assertTrue(all(reply.status_code == 200 for reply in replies))
+        records = [json.loads(line) for line in (Path(self.temp.name) / 'requests.jsonl').read_text().splitlines()]
+        self.assertEqual({row['request']['messages'][0]['content'].split('-')[1] for row in records},
+                         {str(i) for i in range(6)})
 
     async def test_unhashable_roles_and_parts_return_400(self):
         for message in ({"role": [], "content": "test"}, {"role": "user", "content": [{"type": {}}]}):

@@ -12,6 +12,7 @@ import secrets
 import stat
 import time
 import subprocess
+import threading
 
 import httpx
 from fastapi import FastAPI, Request
@@ -25,6 +26,25 @@ from .admission import Admission, AdmissionError, metric_values
 from .request_budget import prompt_budget, StreamTiming, SSEGate
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
 from .backends import selected, memory_kv_enabled
+
+
+def append_request_log(directory, body, lock):
+    """Write one retained request without interleaving concurrent log records."""
+    with lock:
+        path = Path(directory) / "requests.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("request log must be a regular file")
+            os.fchmod(fd, 0o600)
+            f = os.fdopen(fd, "a")
+            fd = None
+            with f:
+                f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -143,6 +163,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     last_pressure_clear = float('-inf')
     cache_counts = {'resets': 0, 'failed_resets': 0}
     pending_cleanups = set()
+    request_log_lock = threading.Lock()
     maintenance_failed = False
     salt_secret = secrets.token_bytes(32)
     public_key = os.environ.get(config.api_key_env)
@@ -634,6 +655,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 static_requests += 1
         # No await between reservation and installing its finalizer.
         upstream = None
+        log_write = None
         handed_off = False
         finalized = False
         outcome = 'failed'
@@ -644,6 +666,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 return
             finalized = True
             try:
+                if log_write is not None:
+                    await asyncio.gather(log_write, return_exceptions=True)
                 if upstream is not None:
                     await upstream.aclose()
             finally:
@@ -700,15 +724,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                             mm_used = True
                             part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching and image_retention else secrets.token_hex(32)
             if config.retention in {'data_retention', 'logs_and_kv'}:
-                path = Path(config.state_dir) / "requests.jsonl"
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    os.close(fd)
-                    raise ValueError("request log must be a regular file")
-                os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "a") as f:
-                    f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
+                log_write = asyncio.create_task(asyncio.to_thread(append_request_log, config.state_dir, body, request_log_lock))
+                await asyncio.shield(log_write)
             started_io = time.monotonic()
             upstream = await backend_io(client.send(client.build_request("POST", request.url.path, json=body), stream=True))
             if upstream.status_code >= 400:
