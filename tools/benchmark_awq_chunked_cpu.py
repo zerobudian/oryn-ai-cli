@@ -58,6 +58,8 @@ def main():
     parser.add_argument('--worker', choices=['original', 'chunked'])
     parser.add_argument('--source')
     args = parser.parse_args()
+    if sys.platform != 'linux':
+        parser.error('RSS high-water units in this benchmark require Linux')
     if args.worker:
         print(json.dumps(worker(Path(args.source).read_text(), args.worker)))
         return
