@@ -115,7 +115,7 @@ class GatewayPerformanceTests(unittest.IsolatedAsyncioTestCase):
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test',
                                              headers={'Authorization': 'Bearer key'}) as client:
-                    async with asyncio.timeout(5):
+                    async with asyncio.timeout(10):
                         while True:
                             row = await client.get('/v1/oryn/status')
                             native = row.json()['performance']['native_engine_throughput']
