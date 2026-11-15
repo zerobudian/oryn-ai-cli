@@ -2,6 +2,21 @@
 
 固定原始来源：vllm-project/vllm `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`，Apache-2.0。原始完整归档和其中的所有架构/第三方源码保持不变。提供单文件可逆补丁与有哈希门禁的 CPU 方法适配，没有发布到 vLLM 官方仓库。
 
+## AWQ MoE `group_size=-1` 加载候选
+
+固定上游的 MoE Marlin 形状检查接受 `group_size=-1`，但 `AutoAWQMoEMethod.create_weights` 直接用 `-1` 除以维度，分配负形状的 scale 张量时失败。同版本的 AutoGPTQ MoE 对此使用每个专家各一组、`CHANNEL` 加载策略。本候选对 AWQ MoE 采用相同的组数和加载策略；普通正数分组保持原有分配路径。当前目标 27B 稠密模型不依赖这个 MoE 修复。
+
+补丁**默认不应用**，仅供明确选择对应格式的独立 vLLM 源码树试验：
+
+```bash
+python tools/apply_upstream_patches.py --patch awq-moe-channel --source /path/to/separate-vllm
+python tools/apply_upstream_patches.py --patch awq-moe-channel --source /path/to/separate-vllm --apply
+# 停止服务后撤销源码；重新构建/安装并重启才能恢复原上游路径
+python tools/apply_upstream_patches.py --patch awq-moe-channel --source /path/to/separate-vllm --revert
+```
+
+固定原始文件哈希与改后哈希见 `budian/patches/awq-moe-channel.json`；未知文件拒绝修改。该补丁和 `awq-sm89-chunked` 修改同一个文件，工具**不支持叠加**，会拒绝另一个补丁已应用的源码；使用独立 checkout，不能强行覆盖。CPU 测试执行原始归档的真实方法，复现负维度并检查单组分配、普通组形状／加载属性和可逆性；它不验证完整 checkpoint 的 loader、权重数值、CUDA kernel 或推理质量，不能视为生产可用或性能收益。真实 AWQ MoE 权重和对应 GPU 验收前不应启用。
+
 ## 0003：实验性 Ada AWQ 分块重排
 
 固定上游的 AWQ 线性权重加载在 `auto_awq.py` 一次解包整层、调整顺序并重新打包。新候选按最多 2048 个输入行分块生成相同的 INT32 打包输出，减少单次临时张量的理论上界；零点处理及后续上游 kernel 选择不变。这是**加载阶段**的候选，不是新的推理 kernel，也不意味着 decode 或吞吐加速。

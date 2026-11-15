@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "path": "vllm/model_executor/layers/quantization/auto_awq.py",
+  "original_sha256": "e9a03bc12a4770c86d5927d1f20a4a655788c30502d7218aff285ec2a542d483",
+  "patched_sha256": "e71d2a88282c5ba27fe9a076d1a7f1ca65a3911de0dbaed7d31325dcad44979f",
+  "default_enabled": false,
+  "target": "Experimental AWQ MoE per-channel group_size=-1 loading; not GPU verified",
+  "replacements": [
+    {
+      "before": "        layer.input_dtype = self.input_dtype\n        extra_weight_attrs.update(\n            {\n                \"is_transposed\": True,\n                \"quant_method\": FusedMoeWeightScaleSupported.GROUP.value,\n            }\n        )\n",
+      "after": "        layer.input_dtype = self.input_dtype\n        strategy = (\n            FusedMoeWeightScaleSupported.CHANNEL.value\n            if self.quant_config.group_size == -1\n            else FusedMoeWeightScaleSupported.GROUP.value\n        )\n        extra_weight_attrs.update(\n            {\n                \"is_transposed\": True,\n                \"quant_method\": strategy,\n            }\n        )\n"
+    },
+    {
+      "before": "        num_groups_w13 = hidden_size // self.quant_config.group_size\n        num_groups_w2 = intermediate_size_per_partition // self.quant_config.group_size\n",
+      "after": "        if self.quant_config.group_size == -1:\n            num_groups_w13 = num_groups_w2 = 1\n        else:\n            num_groups_w13 = hidden_size // self.quant_config.group_size\n            num_groups_w2 = intermediate_size_per_partition // self.quant_config.group_size\n"
+    }
+  ]
+}
