@@ -1,6 +1,6 @@
 # RTX Blackwell SM120 架构适配与待验证调优
 
-**当前策略（0.3.9）：Blackwell 是主力维护目标。Ada auto 使用 portable，运行期关闭本项目 SM89 Kernel override。** 下文的 Ada 候选表保留为历史设计及显式旧配置参考；不能把它理解为当前自动启用或仍维护的执行路径。RTX 5090、RTX PRO 5000/6000 Blackwell 按实际 SM120 与显存检测。
+**当前路径：推荐 RTX 4090、RTX 5090 和 RTX PRO 6000 Blackwell。** Ada 的 INT4 支持目标保留，但当前 auto 使用 portable 上游路径，不启用本项目 SM89 kernel override；下文 Ada 候选不代表已自动启用或完成实测。Blackwell 按实际计算能力、权重格式和显存选择路径。我们的 INT4 和 FP4 模型版本仍在准备，地址待配置。
 
 0.3.2 审查修复见 [审查报告](review-0.3.2.md)。本页候选策略不是已证明的性能提升。专项路径暂不支持上游 IPC 预处理权重缓存：本地 kernel 选择没有进入其缓存指纹，不能保证打包布局相同，因此明确拒绝该组合。需要上游原有缓存行为时，使用 `BUDIAN_RTX_OPTIMIZATION=off` 关闭专项选择；不能将不同 backend 的缓存直接互换。
 

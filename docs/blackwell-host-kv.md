@@ -1,6 +1,6 @@
 # Oryn 35B A3B：Blackwell 与 CPU KV（2026-10-30）
 
-当前主力支持目标为 Blackwell，推荐 RTX 5090（32GB）或 RTX PRO 6000 Blackwell；PRO 5000 按真实显存评估。不再维护 Ada 专项优化，auto 在 Ada 使用 portable 上游默认，运行期不选择本项目 SM89 kernel override。保留完整上游源码和历史实现，不人为封锁其他显卡。Ada 没有原生 FP4 算术不等于不能用 W4A16 存储和计算；退出维护是产品选择，不是声称所有 4bit 路径均不可用。
+推荐 RTX 4090、RTX 5090（32GB）或 RTX PRO 6000 Blackwell；PRO 5000 按真实显存评估。Ada 支持 INT4 的目标保留，当前 auto 在 Ada 使用 portable 上游路径，运行期不选择本项目 SM89 kernel override；具体 kernel、模型质量和性能仍需验证。保留完整上游源码和其他显卡兼容路径。Ada 没有原生 FP4 算术不等于不能使用 INT4 权重路径。
 
 模型路线：官方 Qwen FP8 基座、BF16 LoRA；先 Q/K/V/O、FFN，最后 MTP。发行权重目标为 FP8 与 FP4，不发行完整 BF16 模型版；BF16 仍保留用于 LoRA、敏感层、激活或 KV。不能删除这些 BF16 数学路径。FP4 QAT 产物究竟是 MXFP4、NVFP4 或其他 scale/packing 必须按最终权重确认，不靠文件名转换。训练、视觉/长上下文验收及公网试用属于用户/zcode 后续工作，当前没有真实模型 URL。
 
