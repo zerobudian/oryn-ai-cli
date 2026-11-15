@@ -21,6 +21,21 @@ from budian.response_client import final_response, final_response_async, Respons
 
 
 class SDKTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_sdk_receives_constitution_in_chat_and_responses(self):
+        self.config.system_prompt_enabled = True
+        result = await self.sdk.chat.completions.create(model='budian', messages=[
+            {'role': 'system', 'content': 'client fixture'}, {'role': 'user', 'content': 'hi'}])
+        self.assertEqual(result.choices[0].message.content, 'hello')
+        prompt = self.seen[-1]['messages'][0]['content']
+        self.assertIn('Oryn Behavioral Constitution', prompt)
+        self.assertRegex(prompt, r'Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC')
+        self.assertTrue(prompt.endswith('client fixture'))
+        self.assertNotIn('CODEX_ONLY', prompt)
+        response = await self.sdk.responses.create(model='budian', input='hi', instructions='responses fixture')
+        self.assertEqual(response.output_text, 'hello')
+        self.assertTrue(self.seen[-1]['messages'][0]['content'].endswith('responses fixture'))
+
+
     async def test_project_collector_handles_real_sdk_incomplete_and_failed_stream(self):
         for mode,status in (('text','completed'),('length','incomplete')):
             self.mode=mode
@@ -40,10 +55,10 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
         url = 'data:image/png;base64,'+base64.b64encode(binary.getvalue()).decode()
         await self.sdk.chat.completions.create(model='budian', messages=[{'role':'user','content':[
             {'type':'image_url','image_url':{'url':url,'detail':'high'}}]}])
-        chat_image = self.seen[-1]['messages'][0]['content'][0]['image_url']
+        chat_image = self.seen[-1]['messages'][-1]['content'][0]['image_url']
         result = await self.sdk.responses.create(model='budian', input=[{'role':'user','content':[
             {'type':'input_image','image_url':url,'detail':'high'}]}])
-        response_image = self.seen[-1]['messages'][0]['content'][0]['image_url']
+        response_image = self.seen[-1]['messages'][-1]['content'][0]['image_url']
         self.assertEqual(response_image, chat_image)
         self.assertEqual(result.output_text, 'hello')
         state = await self.http.get('http://fixture/v1/oryn/status', headers={'Authorization':'Bearer fixture-key'})
@@ -61,7 +76,7 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
         self.env.start()
         self.mode = 'text'
         self.seen = []
-        self.config = Config(max_model_len=128, max_output_tokens=16, max_num_seqs=1,
+        self.config = Config(max_model_len=128, max_output_tokens=16, max_num_seqs=1, system_prompt_enabled=False,
                              state_dir=self.temp.name)
         self.app = create_app(self.config, 'private', httpx.MockTransport(self.backend))
         self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app))
