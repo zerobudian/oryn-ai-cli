@@ -4,13 +4,13 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 **用更少的资源，理解真实的人，做好真实的事。**
 
-> **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
+> **推荐显卡：RTX 4090、RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> Ada 不再作为专项维护目标，自动选择上游兼容路径；保留其他显卡源码。发行权重面向 FP8 / FP4，BF16 仍用于敏感层和 KV。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
+> 支持 Ada 和 Blackwell：RTX 4090 面向 INT4 模型，RTX 5090 和 RTX PRO 6000 Blackwell 面向 FP4 模型。当前 Ada 自动使用上游兼容路径，具体 kernel 和性能需按真实权重及显卡验证。BF16 或 FP8 可用于 KV。CPU KV 已接入原生卸载接口，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
 >
-> **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
+> **模型状态：模型尚未完成训练，计划提供 INT4 和 FP4 量化版本；HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
-> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。测试矩阵仍为既定 FP8／FP4（现有 MX 路径）权重 × BF16／FP8 KV，共四组；见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
+> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。旧 FP8／FP4 测试矩阵作为历史兼容记录保留；新目标模型规划 INT4／FP4 权重与 BF16／FP8 KV。见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
@@ -76,7 +76,7 @@ oryn stop
 | 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
 | 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
-| 面向消费级与低成本云 GPU | 主力维护 Blackwell（SM120）架构专项适配与调优策略，Ada 默认回到上游路径，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
+| 面向消费级与低成本云 GPU | 推荐 RTX 4090 使用 INT4，RTX 5090／RTX PRO 6000 Blackwell 使用 FP4；Ada 当前走上游兼容路径，实际可用性及性能需验证 |
 | 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
 | 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
