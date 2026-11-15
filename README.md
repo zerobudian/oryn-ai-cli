@@ -91,6 +91,19 @@ oryn stop
 
 这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
 
+## 可选服务端系统提示词
+
+可以在客户端的系统指令之前加入一段服务端配置的提示词。此功能默认关闭、内容为空；在实际内容准备好后，先填写内容，再启用并重启服务：
+
+```bash
+oryn config set system_prompt '"在此填写系统提示词"'
+oryn config set system_prompt_enabled true
+# 停用后重启服务，保留已填写的内容
+oryn config set system_prompt_enabled false
+```
+
+Chat Completions 和 Responses 使用该功能；已有首条 system 消息时，服务端文本放在其内容之前，其余消息保持原顺序。原始文本 Completions 不注入。提示词会计入上下文预算；模型如何遵循指令仍取决于模型和聊天模板。配置文件、`config show` 和最近就绪配置会包含这段服务端文本；数据留存模式的请求日志也会包含送往后端的合并内容，ZDR 不写请求内容。
+
 ## 模型下载：HF 优先，MC 备用
 
 默认 `repository.provider=auto`。开始远程下载前分别探测 Hugging Face（HF）与魔搭社区（MC／ModelScope）的连通性，优先使用 HF；HF 不可达或下载途中发生网络/临时服务故障时，尝试已配置的 MC 镜像。本地模型目录不联网。检测的是当前网络是否可用，不据此断言用户所在国家或地区。

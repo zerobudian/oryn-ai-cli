@@ -12,6 +12,21 @@ from budian.cli import main
 
 
 class CliTests(unittest.TestCase):
+    def test_system_prompt_can_be_configured_then_enabled_and_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            Config().save(path)
+            command = [sys.executable, '-m', 'budian.cli', '--config', str(path), 'config', 'set']
+            rejected = subprocess.run(command + ['system_prompt_enabled', 'true'], capture_output=True, text=True)
+            self.assertEqual(rejected.returncode, 2)
+            for key, value in (('system_prompt', 'server fixture'), ('system_prompt_enabled', 'true'),
+                               ('system_prompt_enabled', 'false')):
+                result = subprocess.run(command + [key, value], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['system_prompt'], 'server fixture')
+            self.assertFalse(saved['system_prompt_enabled'])
+
     def test_ultra_serve_persists_mode_and_explicit_resource_override(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);model=root/'model';model.mkdir();path=root/'service.json'

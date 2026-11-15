@@ -38,6 +38,61 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, **extra):
         return await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "private fixture"}], **extra})
 
+    async def test_optional_server_system_prompt_preserves_client_order_and_raw_completions(self):
+        self.config.system_prompt = 'server instructions'
+        client_messages = [{'role': 'system', 'content': 'client instructions'}, {'role': 'user', 'content': 'hello'}]
+        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.seen[-1].content)['messages'], client_messages)
+        self.config.system_prompt_enabled = True
+        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
+        self.assertEqual(response.status_code, 200)
+        messages = json.loads(self.seen[-1].content)['messages']
+        self.assertEqual(messages[0]['content'], 'server instructions\n\nclient instructions')
+        self.assertEqual(messages[1], client_messages[1])
+        response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.seen[-1].content)['messages'][0],
+                         {'role': 'system', 'content': 'server instructions'})
+        response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
+        self.assertEqual(response.status_code, 200)
+        raw = json.loads(self.seen[-1].content)
+        self.assertEqual(raw['prompt'], 'raw prompt')
+        self.assertNotIn('messages', raw)
+        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
+
+    async def test_server_system_prompt_preserves_structured_client_system_content(self):
+        self.config.system_prompt_enabled = True
+        self.config.system_prompt = 'server'
+        response = await self.client.post('/v1/chat/completions', json={'messages': [
+            {'role': 'system', 'content': [{'type': 'text', 'text': 'client'}]},
+            {'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.seen[-1].content)['messages'][0]['content'],
+                         [{'type': 'text', 'text': 'server'}, {'type': 'text', 'text': 'client'}])
+
+    async def test_injected_prompt_is_included_in_backend_token_budget(self):
+        self.config.system_prompt_enabled = True
+        self.config.system_prompt = 'server budget fixture'
+        self.config.adaptive_admission = True
+        self.config.admission_token_counting = 'exact'
+        observed = []
+        def handler(request):
+            observed.append((request.url.path, json.loads(request.content)))
+            if request.url.path == '/tokenize':
+                return httpx.Response(200, json={'count': 32760, 'max_model_len': 32768})
+            return httpx.Response(200, json={})
+        app = create_app(self.config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            response = await client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'system', 'content': 'client'}, {'role': 'user', 'content': 'hi'}],
+                'max_tokens': 16})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error']['code'], 'context_length_exceeded')
+        self.assertEqual([path for path, _ in observed], ['/tokenize'])
+        self.assertEqual(observed[0][1]['messages'][0]['content'], 'server budget fixture\n\nclient')
+
     async def test_zdr_keeps_memory_prefix_namespace_without_content_logs(self):
         self.assertEqual((await self.post()).status_code, 200)
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])

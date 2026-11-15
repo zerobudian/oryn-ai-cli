@@ -24,6 +24,15 @@ def fixture(root):
 
 
 class CoreTests(unittest.TestCase):
+    def test_system_prompt_configuration_is_explicit_bounded_and_valid_unicode(self):
+        Config().validate()
+        Config(system_prompt='future prompt').validate()
+        Config(system_prompt_enabled=True, system_prompt='configured').validate()
+        for kwargs in ({'system_prompt_enabled': True}, {'system_prompt_enabled': 'true'},
+                       {'system_prompt': 123}, {'system_prompt': '\ud800'},
+                       {'system_prompt': 'x' * 32769}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Config(**kwargs).validate()
     def test_default_api_port_and_explicit_legacy_port(self):
         self.assertEqual(Config().validate().port, 6006)
         with tempfile.TemporaryDirectory() as d:

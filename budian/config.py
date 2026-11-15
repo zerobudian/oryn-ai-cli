@@ -43,6 +43,8 @@ class Config:
     dashboard_port: int | None = 8008
     dashboard_host: str = '127.0.0.1'
     served_model_name: str = "budian"
+    system_prompt_enabled: bool = False
+    system_prompt: str = ""
     api_compatibility: str = "compatible"
     verification_mode: str = "standard"
     enable_auto_tool_choice: bool = True
@@ -123,6 +125,16 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if type(self.system_prompt_enabled) is not bool or not isinstance(self.system_prompt, str):
+            raise ValueError('system prompt settings require a boolean switch and text')
+        try:
+            prompt_bytes = self.system_prompt.encode('utf-8')
+        except UnicodeEncodeError:
+            raise ValueError('system prompt must be valid Unicode') from None
+        if len(prompt_bytes) > 32768:
+            raise ValueError('system prompt exceeds 32768 UTF-8 bytes')
+        if self.system_prompt_enabled and not self.system_prompt.strip():
+            raise ValueError('set a nonempty system prompt before enabling it')
         if self.safety_backend == 'openjev_06':
             raise ValueError('OpenJEV has been removed; set safety_backend to disabled in the configuration file')
         if self.mtp_enabled is not None and type(self.mtp_enabled) is not bool:

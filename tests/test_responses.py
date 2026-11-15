@@ -11,6 +11,20 @@ from budian.responses import to_chat, from_chat, stream_from_chat, sse_data
 
 
 class ResponsesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_server_prompt_precedes_responses_instructions_once(self):
+        seen = []
+        def handler(request):
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'ok'}, 'finish_reason': 'stop'}]})
+        config = Config(system_prompt_enabled=True, system_prompt='server', adaptive_admission=False)
+        with patch.dict(os.environ, {'BUDIAN_API_KEY': 'test'}):
+            app = create_app(config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test'}) as client:
+            response = await client.post('/v1/responses', json={'instructions': 'client', 'input': 'hello'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(seen[0]['messages'][0], {'role': 'system', 'content': 'server\n\nclient'})
+        self.assertEqual(sum('server' in str(message) for message in seen[0]['messages']), 1)
     async def test_buffer_optimization_off_has_identical_events_with_fixed_ids(self):
         async def chunks():
             for text in ('hello', ' world'):

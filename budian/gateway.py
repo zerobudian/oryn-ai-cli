@@ -133,6 +133,20 @@ def validate_unicode(value):
             pending.extend(item)
 
 
+def inject_system_prompt(messages, prompt):
+    """Place server text before client system instructions without dropping them."""
+    first = messages[0]
+    if first.get('role') == 'system':
+        content = first.get('content')
+        if isinstance(content, str):
+            first['content'] = prompt + ('\n\n' + content if content else '')
+            return
+        if isinstance(content, list):
+            content.insert(0, {'type': 'text', 'text': prompt})
+            return
+    messages.insert(0, {'role': 'system', 'content': prompt})
+
+
 def cache_pressure(metrics, threshold):
     """Read upstream pool utilization, not nvidia-smi allocator reservations."""
     values = []
@@ -580,6 +594,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
+        if request.url.path.endswith('/chat/completions') and config.system_prompt_enabled:
+            inject_system_prompt(body['messages'], config.system_prompt)
         # No client control over cache namespace, routing or engine-only extensions.
         if set(body) - FIELDS:
             return error("unsupported request fields", 400)
