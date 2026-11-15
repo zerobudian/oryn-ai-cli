@@ -24,6 +24,7 @@ from .vision import validate_inline, ImageInputError, update_ascii
 from .admission import Admission, AdmissionError, metric_values
 from .request_budget import prompt_budget, StreamTiming, SSEGate
 from .backends import selected
+from .constitutional_prompt import render_system_prompt
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -110,6 +111,20 @@ def validate_unicode(value):
             pending.extend(item.values())
         elif isinstance(item, list):
             pending.extend(item)
+
+
+def inject_system_prompt(messages, prompt):
+    """Place server text before client system instructions without dropping them."""
+    first = messages[0]
+    if first.get('role') == 'system':
+        content = first.get('content')
+        if isinstance(content, str):
+            first['content'] = prompt + ('\n\n' + content if content else '')
+            return
+        if isinstance(content, list):
+            content.insert(0, {'type': 'text', 'text': prompt})
+            return
+    messages.insert(0, {'role': 'system', 'content': prompt})
 
 
 def cache_pressure(metrics, threshold):
@@ -509,6 +524,12 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
+        if config.system_prompt_enabled:
+            server_prompt = render_system_prompt(config.system_prompt)
+            if request.url.path.endswith('/chat/completions'):
+                inject_system_prompt(body['messages'], server_prompt)
+            else:
+                body['prompt'] = server_prompt + '\n\n' + body['prompt']
         # No client control over cache namespace, routing or engine-only extensions.
         if set(body) - FIELDS:
             return error("unsupported request fields", 400)

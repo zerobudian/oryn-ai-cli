@@ -83,6 +83,21 @@ oryn stop
 
 这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
 
+## 可选服务端系统提示词
+
+默认启用 Oryn 行为宪法：每条推理请求按服务器实际时钟生成 UTC 时间，放在宪法指定的位置，随后再放客户端系统指令。给 Codex 的实现说明不进入模型输入。可通过配置关闭或替换模板，然后重启服务：
+
+```bash
+oryn config set system_prompt_enabled false
+# 重新启用，或按需设置自定义模板
+oryn config set system_prompt_enabled true
+oryn config set system_prompt '"自定义服务端提示词"'
+```
+
+Chat Completions 和 Responses 使用 system 消息注入；已有首条 system 消息时，服务端文本放在其内容之前，其余消息保持原顺序。原始文本 Completions 将这段文本加在原始 prompt 前。自定义模板可用 `{{ORYN_CURRENT_UTC}}` 指定时间位置；省略时时间放在模板开头。时间精确到分钟，每次请求重新读取。旧配置若已明确关闭，保留其设置；若旧配置的提示词为空，必须先填写非空内容再启用。
+
+提示词会计入上下文预算；模型如何遵循指令仍取决于模型和聊天模板，普通 system 消息不会创建隐藏推理通道。配置文件、`config show` 和最近就绪配置会包含这段服务端文本；数据留存模式的请求日志也会包含送往后端的合并内容，ZDR 不写请求内容。
+
 ## 模型下载：HF 优先，MC 备用
 
 默认 `repository.provider=auto`。开始远程下载前分别探测 Hugging Face（HF）与魔搭社区（MC／ModelScope）的连通性，优先使用 HF；HF 不可达或下载途中发生网络/临时服务故障时，尝试已配置的 MC 镜像。本地模型目录不联网。检测的是当前网络是否可用，不据此断言用户所在国家或地区。

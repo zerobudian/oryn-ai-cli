@@ -18,7 +18,7 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.env = patch.dict(os.environ, BUDIAN_API_KEY='test-key')
         self.env.start()
         self.temp = tempfile.TemporaryDirectory()
-        self.config = Config(max_num_seqs=1, max_model_len=128, max_output_tokens=16,
+        self.config = Config(max_num_seqs=1, max_model_len=128, max_output_tokens=16, system_prompt_enabled=False,
                              admission_queue_timeout_seconds=.1, state_dir=self.temp.name)
         self.clients = []
         self.seen = []
