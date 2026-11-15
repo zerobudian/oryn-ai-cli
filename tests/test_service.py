@@ -85,7 +85,7 @@ async def completion(r:Request):
  if b.get('stream'):
   async def chunks():
    yield 'data: {"choices":[{"delta":{"content":"synthetic"}}]}\\n\\n'
-   if b['messages'][0]['content']=='hold': await asyncio.sleep(60)
+   if any(m.get('role')=='user' and m.get('content')=='hold' for m in b['messages']): await asyncio.sleep(60)
    yield 'data: [DONE]\\n\\n'
   return StreamingResponse(chunks(),media_type='text/event-stream')
  return {'choices':[{'message':{'content':'synthetic backend; no model inference'}}]}

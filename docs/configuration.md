@@ -42,8 +42,8 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `dashboard_host` | `127.0.0.1` | 面板监听 IP；云平台端口映射需要对外监听时可显式设为 `0.0.0.0`。 |
 | `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
 | `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
-| `system_prompt_enabled` | `false` | 开启后在 Chat/Responses 的客户端系统指令之前注入服务端文本；更改后需重启。 |
-| `system_prompt` | `""` | 服务端系统提示词；默认空，启用前必须填写，最多 32768 个 UTF-8 字节。 |
+| `system_prompt_enabled` | `true` | 默认注入 Oryn 宪法和每请求 UTC 时间；false 关闭，更改后需重启。显式旧配置保留原有设置。 |
+| `system_prompt` | Oryn 宪法 | 服务端提示词模板，最多 32768 个 UTF-8 字节；`{{ORYN_CURRENT_UTC}}` 在每个请求中替换为当前 UTC 时间，缺少占位符时时间放在模板前。 |
 | `api_compatibility` | `"compatible"` | compatible 默认兼容规范化；strict 检查原始支持字段。 |
 | `verification_mode` | `"standard"` | standard 提示未验证；verified 要求环境与逐张量 evidence 匹配。 |
 | `enable_auto_tool_choice` | `true` | 仅在找到/配置工具 parser 时打开自动工具选择。 |

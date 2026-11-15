@@ -222,7 +222,7 @@ class TieredGatewayTests(unittest.IsolatedAsyncioTestCase):
             if request.url.path=='/reset_prefix_cache':
                 resets.append(request)
                 return httpx.Response(200,json={'success':True})
-            if request.url.path=='/v1/chat/completions' and json.loads(request.content)['messages'][0]['content']=='hold':
+            if request.url.path=='/v1/chat/completions' and json.loads(request.content)['messages'][-1]['content']=='hold':
                 entered.set()
                 await finish.wait()
             return httpx.Response(200,json={'choices':[]})

@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import tempfile
+from .constitutional_prompt import DEFAULT_SYSTEM_PROMPT, UTC_SLOT
 
 
 def finite_number(value):
@@ -43,8 +44,8 @@ class Config:
     dashboard_port: int | None = 8008
     dashboard_host: str = '127.0.0.1'
     served_model_name: str = "budian"
-    system_prompt_enabled: bool = False
-    system_prompt: str = ""
+    system_prompt_enabled: bool = True
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
     api_compatibility: str = "compatible"
     verification_mode: str = "standard"
     enable_auto_tool_choice: bool = True
@@ -133,6 +134,8 @@ class Config:
             raise ValueError('system prompt must be valid Unicode') from None
         if len(prompt_bytes) > 32768:
             raise ValueError('system prompt exceeds 32768 UTF-8 bytes')
+        if self.system_prompt.count(UTC_SLOT) > 1:
+            raise ValueError('system prompt can contain the UTC placeholder at most once')
         if self.system_prompt_enabled and not self.system_prompt.strip():
             raise ValueError('set a nonempty system prompt before enabling it')
         if self.safety_backend == 'openjev_06':

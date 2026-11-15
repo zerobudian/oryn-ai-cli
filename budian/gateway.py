@@ -26,6 +26,7 @@ from .admission import Admission, AdmissionError, metric_values
 from .request_budget import prompt_budget, StreamTiming, SSEGate
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
 from .backends import selected, memory_kv_enabled
+from .constitutional_prompt import render_system_prompt
 
 
 def append_request_log(directory, body, lock):
@@ -594,8 +595,12 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
-        if request.url.path.endswith('/chat/completions') and config.system_prompt_enabled:
-            inject_system_prompt(body['messages'], config.system_prompt)
+        if config.system_prompt_enabled:
+            server_prompt = render_system_prompt(config.system_prompt)
+            if request.url.path.endswith('/chat/completions'):
+                inject_system_prompt(body['messages'], server_prompt)
+            else:
+                body['prompt'] = server_prompt + '\n\n' + body['prompt']
         # No client control over cache namespace, routing or engine-only extensions.
         if set(body) - FIELDS:
             return error("unsupported request fields", 400)

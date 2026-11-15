@@ -93,16 +93,18 @@ oryn stop
 
 ## 可选服务端系统提示词
 
-可以在客户端的系统指令之前加入一段服务端配置的提示词。此功能默认关闭、内容为空；在实际内容准备好后，先填写内容，再启用并重启服务：
+默认启用 Oryn 行为宪法：每条推理请求按服务器实际时钟生成 UTC 时间，放在宪法指定的位置，随后再放客户端系统指令。给 Codex 的实现说明不进入模型输入。可通过配置关闭或替换模板，然后重启服务：
 
 ```bash
-oryn config set system_prompt '"在此填写系统提示词"'
-oryn config set system_prompt_enabled true
-# 停用后重启服务，保留已填写的内容
 oryn config set system_prompt_enabled false
+# 重新启用，或按需设置自定义模板
+oryn config set system_prompt_enabled true
+oryn config set system_prompt '"自定义服务端提示词"'
 ```
 
-Chat Completions 和 Responses 使用该功能；已有首条 system 消息时，服务端文本放在其内容之前，其余消息保持原顺序。原始文本 Completions 不注入。提示词会计入上下文预算；模型如何遵循指令仍取决于模型和聊天模板。配置文件、`config show` 和最近就绪配置会包含这段服务端文本；数据留存模式的请求日志也会包含送往后端的合并内容，ZDR 不写请求内容。
+Chat Completions 和 Responses 使用 system 消息注入；已有首条 system 消息时，服务端文本放在其内容之前，其余消息保持原顺序。原始文本 Completions 将这段文本加在原始 prompt 前。自定义模板可用 `{{ORYN_CURRENT_UTC}}` 指定时间位置；省略时时间放在模板开头。时间精确到分钟，每次请求重新读取。旧配置若已明确关闭，保留其设置；若旧配置的提示词为空，必须先填写非空内容再启用。
+
+提示词会计入上下文预算；模型如何遵循指令仍取决于模型和聊天模板，普通 system 消息不会创建隐藏推理通道。配置文件、`config show` 和最近就绪配置会包含这段服务端文本；数据留存模式的请求日志也会包含送往后端的合并内容，ZDR 不写请求内容。
 
 ## 模型下载：HF 优先，MC 备用
 

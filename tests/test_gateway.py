@@ -19,7 +19,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.env = patch.dict(os.environ, {"BUDIAN_API_KEY": "test-key"})
         self.env.start()
         # Preserve the old static path as an explicit compatibility baseline.
-        self.config = Config(state_dir=self.temp.name, adaptive_admission=False)
+        self.config = Config(state_dir=self.temp.name, adaptive_admission=False, system_prompt_enabled=False)
         self.seen = []
         async def handler(request):
             self.seen.append(request)
@@ -48,16 +48,17 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
         self.assertEqual(response.status_code, 200)
         messages = json.loads(self.seen[-1].content)['messages']
-        self.assertEqual(messages[0]['content'], 'server instructions\n\nclient instructions')
+        self.assertRegex(messages[0]['content'], r'^Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nserver instructions\n\nclient instructions$')
         self.assertEqual(messages[1], client_messages[1])
         response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(self.seen[-1].content)['messages'][0],
-                         {'role': 'system', 'content': 'server instructions'})
+        system = json.loads(self.seen[-1].content)['messages'][0]
+        self.assertEqual(system['role'], 'system')
+        self.assertTrue(system['content'].endswith('\n\nserver instructions'))
         response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
         self.assertEqual(response.status_code, 200)
         raw = json.loads(self.seen[-1].content)
-        self.assertEqual(raw['prompt'], 'raw prompt')
+        self.assertTrue(raw['prompt'].endswith('server instructions\n\nraw prompt'))
         self.assertNotIn('messages', raw)
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
 
@@ -68,8 +69,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             {'role': 'system', 'content': [{'type': 'text', 'text': 'client'}]},
             {'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(self.seen[-1].content)['messages'][0]['content'],
-                         [{'type': 'text', 'text': 'server'}, {'type': 'text', 'text': 'client'}])
+        content = json.loads(self.seen[-1].content)['messages'][0]['content']
+        self.assertTrue(content[0]['text'].endswith('\n\nserver'))
+        self.assertEqual(content[1], {'type': 'text', 'text': 'client'})
 
     async def test_injected_prompt_is_included_in_backend_token_budget(self):
         self.config.system_prompt_enabled = True
@@ -91,7 +93,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['error']['code'], 'context_length_exceeded')
         self.assertEqual([path for path, _ in observed], ['/tokenize'])
-        self.assertEqual(observed[0][1]['messages'][0]['content'], 'server budget fixture\n\nclient')
+        self.assertTrue(observed[0][1]['messages'][0]['content'].endswith('server budget fixture\n\nclient'))
 
     async def test_zdr_keeps_memory_prefix_namespace_without_content_logs(self):
         self.assertEqual((await self.post()).status_code, 200)
@@ -312,7 +314,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 'messages': [{'role': 'user', 'content': f'record-{i}-' + 'x' * 10000}]}) for i in range(6)))
         self.assertTrue(all(reply.status_code == 200 for reply in replies))
         records = [json.loads(line) for line in (Path(self.temp.name) / 'requests.jsonl').read_text().splitlines()]
-        self.assertEqual({row['request']['messages'][0]['content'].split('-')[1] for row in records},
+        self.assertEqual({row['request']['messages'][-1]['content'].split('-')[1] for row in records},
                          {str(i) for i in range(6)})
 
     async def test_unhashable_roles_and_parts_return_400(self):
@@ -375,7 +377,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             body = {"messages": [{"role": "user", "content": [{"type": "image_url", "uuid": "attacker", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]}
             for _ in range(2):
                 self.assertEqual((await client.post("/v1/chat/completions", json=body)).status_code, 200)
-        ids = [json.loads(r.content)["messages"][0]["content"][0]["uuid"] for r in seen if r.url.path.endswith("completions")]
+        ids = [json.loads(r.content)["messages"][-1]["content"][0]["uuid"] for r in seen if r.url.path.endswith("completions")]
         self.assertNotEqual(*ids)
         self.assertNotIn("attacker", ids)
         self.assertEqual([r.url.path for r in seen].count("/reset_encoder_cache"), 2)
@@ -398,7 +400,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         seen = []
         async def handler(request):
             seen.append(request.url.path)
-            if request.url.path.endswith('completions') and isinstance(json.loads(request.content)['messages'][0]['content'], list):
+            if request.url.path.endswith('completions') and isinstance(json.loads(request.content)['messages'][-1]['content'], list):
                 entered.set()
                 await finish.wait()
             return httpx.Response(200, json={})

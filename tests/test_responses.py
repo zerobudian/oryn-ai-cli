@@ -23,7 +23,8 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
                                      headers={'Authorization': 'Bearer test'}) as client:
             response = await client.post('/v1/responses', json={'instructions': 'client', 'input': 'hello'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(seen[0]['messages'][0], {'role': 'system', 'content': 'server\n\nclient'})
+        self.assertEqual(seen[0]['messages'][0]['role'], 'system')
+        self.assertTrue(seen[0]['messages'][0]['content'].endswith('server\n\nclient'))
         self.assertEqual(sum('server' in str(message) for message in seen[0]['messages']), 1)
     async def test_buffer_optimization_off_has_identical_events_with_fixed_ids(self):
         async def chunks():

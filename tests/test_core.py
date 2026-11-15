@@ -28,7 +28,7 @@ class CoreTests(unittest.TestCase):
         Config().validate()
         Config(system_prompt='future prompt').validate()
         Config(system_prompt_enabled=True, system_prompt='configured').validate()
-        for kwargs in ({'system_prompt_enabled': True}, {'system_prompt_enabled': 'true'},
+        for kwargs in ({'system_prompt_enabled': True, 'system_prompt': ''}, {'system_prompt_enabled': 'true'},
                        {'system_prompt': 123}, {'system_prompt': '\ud800'},
                        {'system_prompt': 'x' * 32769}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
