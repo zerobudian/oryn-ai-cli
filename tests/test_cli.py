@@ -27,6 +27,21 @@ class CliTests(unittest.TestCase):
             self.assertEqual(saved['system_prompt'], 'server fixture')
             self.assertFalse(saved['system_prompt_enabled'])
 
+    def test_ultra_serve_persists_mode_and_explicit_resource_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);model=root/'model';model.mkdir();path=root/'service.json'
+            argv=['oryn','serve',str(model),'--config',str(path),'--mode','ultra',
+                  '--max-num-seqs','32','--max-model-len','32768',
+                  '--gpu-memory-utilization','.8','--admission-max-concurrency','28']
+            with patch('sys.argv',argv), patch.dict(os.environ,BUDIAN_API_KEY='fixture-key'), \
+                 patch('budian.cli.preflight',return_value={'ready':True,'verification_status':'unverified','warnings':[]}), \
+                 patch('budian.worker.run',new_callable=AsyncMock), patch('builtins.print'):
+                main()
+            saved=json.loads(path.read_text())
+            self.assertEqual(saved['serving_mode'],'ultra')
+            self.assertEqual(saved['max_num_seqs'],32)
+            self.assertEqual(saved['admission_max_concurrency'],28)
+            self.assertEqual(saved['gpu_memory_utilization'],.8)
 
     def test_apple_init_uses_native_defaults_without_loading_cuda(self):
         with tempfile.TemporaryDirectory() as directory:

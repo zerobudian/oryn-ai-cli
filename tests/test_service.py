@@ -14,11 +14,26 @@ from unittest.mock import patch, MagicMock
 import httpx
 
 from budian.config import Config, load
-from budian.runtime import start, status, stop, write_metadata
+from budian.runtime import claim_service, release_service, start, status, stop, write_metadata
 from budian.recovery import save_ready, read_ready, restore
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_release_publishes_stopped_state_before_removing_service_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Config(state_dir=directory)
+            claim_service(config)
+            state = Path(directory)
+            write_metadata(state / 'health.json', {'phase': 'ready'})
+            def observe(path, value):
+                self.assertTrue((state / 'service.json').exists())
+                self.assertTrue(status(config)['running'])
+                return write_metadata(path, value)
+            with patch('budian.runtime.write_metadata', side_effect=observe):
+                release_service(config)
+            self.assertFalse(status(config)['running'])
+            self.assertEqual(status(config)['phase'], 'stopped')
+
     def test_last_ready_is_hashed_private_config_and_restore_never_overwrites(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -85,6 +100,160 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_unexpected_started_gateway_exit_restarts_with_same_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(FAKE_BACKEND)
+            marker = root / 'gateway-exited-once'
+            config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                            dashboard_port=None, load_timeout_seconds=15, shutdown_timeout_seconds=3,
+                            backend_restart_limit=1)
+            while config.port == config.backend_port:
+                config.backend_port = free_port()
+            path = root / 'config.json'
+            config.save(path)
+            script = '''import asyncio,sys,uvicorn
+from pathlib import Path
+from budian.worker import run
+original=uvicorn.Server.serve
+async def serve(self,*args,**kwargs):
+ marker=Path(sys.argv[2])
+ if not marker.exists():
+  marker.write_text('once')
+  self.started=True
+  return
+ return await original(self,*args,**kwargs)
+uvicorn.Server.serve=serve
+asyncio.run(run(sys.argv[1]))
+'''
+            env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key'}
+            worker = subprocess.Popen([sys.executable, '-c', script, str(path), str(marker)], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      start_new_session=True)
+            try:
+                deadline = time.monotonic() + 25
+                while time.monotonic() < deadline:
+                    if ((root / 'state/last-interruption.json').exists() and
+                            status(config).get('phase') == 'ready'):
+                        break
+                    if worker.poll() is not None:
+                        self.fail(f'worker exited unexpectedly: {worker.stderr.read().decode()[-1500:]}')
+                    time.sleep(.1)
+                else:
+                    self.fail(f'gateway did not recover: {status(config)}')
+                event = json.loads((root / 'state/last-interruption.json').read_text())
+                self.assertEqual(event['kind'], 'gateway_exited')
+                self.assertIsNone(event['exit_code'])
+                self.assertEqual(event['restart_attempt'], 1)
+                with httpx.Client(trust_env=False, timeout=5) as client:
+                    self.assertEqual(client.get(f'http://127.0.0.1:{config.port}/health').status_code, 200)
+                self.assertTrue(stop(config)['stop_requested'])
+                worker.wait(timeout=10)
+                self.assertEqual(worker.returncode, 0)
+            finally:
+                if worker.poll() is None:
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(worker.pid, signal.SIGKILL)
+                        worker.wait(timeout=5)
+                worker.stderr.close()
+
+    def test_restart_budget_exhaustion_and_stop_during_backoff(self):
+        for stop_early in (False, True):
+            with self.subTest(stop_early=stop_early), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                    folder = root / suffix
+                    folder.mkdir(exist_ok=True)
+                    (folder / '__init__.py').write_text('')
+                marker = root / 'attempts'
+                (root / 'vllm/entrypoints/openai/api_server.py').write_text(
+                    "import os\nfrom pathlib import Path\n"
+                    "p=Path(os.environ['ORYN_RESTART_MARKER'])\n"
+                    "p.write_text(p.read_text()+'x' if p.exists() else 'x')\n"
+                    "raise SystemExit(17)\n")
+                config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                                load_timeout_seconds=4, shutdown_timeout_seconds=1,
+                                backend_restart_limit=1 if not stop_early else 3)
+                while config.port == config.backend_port:
+                    config.backend_port = free_port()
+                path = root / 'config.json'
+                config.save(path)
+                config = load(path)
+                env = {'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                       'BUDIAN_API_KEY': 'fixture-key', 'ORYN_RESTART_MARKER': str(marker)}
+                try:
+                    with patch.dict(os.environ, env), patch('budian.runtime.preflight', return_value={'ready': True}):
+                        start(config, path)
+                    deadline = time.monotonic() + 12
+                    if stop_early:
+                        while status(config).get('phase') != 'recovering' and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        self.assertEqual(status(config).get('phase'), 'recovering')
+                        self.assertTrue(stop(config)['stop_requested'])
+                    while status(config)['running'] and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    self.assertFalse(status(config)['running'])
+                    self.assertEqual(marker.read_text(), 'x' if stop_early else 'xx')
+                    if not stop_early:
+                        self.assertEqual(status(config)['phase'], 'backend_failed')
+                        self.assertEqual(status(config)['exit_code'], 17)
+                finally:
+                    stop(config)
+
+    def test_vllm_backend_exit_is_restarted_with_same_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            marker = root / 'first-attempt'
+            script = ("import os,sys\nfrom pathlib import Path\n"
+                      "p=Path(os.environ['ORYN_RESTART_MARKER'])\n"
+                      "if not p.exists():\n p.write_text('first')\n sys.exit(17)\n" + FAKE_BACKEND)
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(script)
+            config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                            load_timeout_seconds=15, shutdown_timeout_seconds=3, backend_restart_limit=1)
+            while config.port == config.backend_port:
+                config.backend_port = free_port()
+            path = root / 'config.json'
+            config.save(path)
+            config = load(path)
+            env = {'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key', 'ORYN_RESTART_MARKER': str(marker)}
+            try:
+                with patch.dict(os.environ, env), patch('budian.runtime.preflight', return_value={'ready': True}):
+                    launched = start(config, path)
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    if status(config).get('phase') == 'ready':
+                        break
+                    time.sleep(.1)
+                else:
+                    self.fail(f'backend did not recover: {status(config)}')
+                self.assertTrue(marker.exists())
+                self.assertEqual(status(config)['pid'], launched['pid'])
+                interruption = json.loads((root / 'state/last-interruption.json').read_text())
+                self.assertEqual(interruption['kind'], 'backend_exited')
+                self.assertEqual(interruption['exit_code'], 17)
+                self.assertEqual(interruption['restart_attempt'], 1)
+                with httpx.Client(trust_env=False, timeout=5) as client:
+                    self.assertEqual(client.get(f'http://127.0.0.1:{config.port}/health').status_code, 200)
+                self.assertEqual(load(path).backend_port, config.backend_port)
+            finally:
+                stop(config)
+                deadline = time.monotonic() + 5
+                while status(config)['running'] and time.monotonic() < deadline:
+                    time.sleep(.1)
+
     def test_mlx_unhealthy_backend_stops_supervisor_without_hardware_claim(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
@@ -159,11 +328,14 @@ class ProcessTests(unittest.TestCase):
                 (folder / "__init__.py").write_text("")
             (root / "vllm/entrypoints/openai/api_server.py").write_text(FAKE_BACKEND)
             c = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / "state"),
+                       dashboard_port=free_port(),
                        mtp_enabled=mtp, mtp_draft_tokens=4 if mtp else 1,
                        max_num_seqs=1, load_timeout_seconds=15, shutdown_timeout_seconds=3,
                        admission_queue_timeout_seconds=.05)
             while c.port == c.backend_port:
                 c.backend_port = free_port()
+            while c.dashboard_port in (c.port, c.backend_port):
+                c.dashboard_port = free_port()
             path = root / "config.json"
             c.save(path)
             c = load(path)
@@ -216,6 +388,10 @@ class ProcessTests(unittest.TestCase):
                         self.assertEqual(observed["profile"], "8192")
                         self.assertEqual(status(c)["mtp_plan"]["mode"], "adaptive")
                     body = {"messages": [{"role": "user", "content": "private-process-fixture"}]}
+                    panel = f'http://127.0.0.1:{c.dashboard_port}'
+                    self.assertEqual(client.get(panel + '/').status_code, 200)
+                    self.assertEqual(client.get(panel + '/api/status', headers={'Authorization': 'Bearer wrong'}).status_code, 200)
+                    self.assertEqual(client.get(panel + '/api/status').json()['service'], 'available')
                     self.assertEqual(client.post("/v1/chat/completions", json=body).status_code, 200)
                     if foreground:
                         before = path.read_bytes()
@@ -284,7 +460,8 @@ class ProcessTests(unittest.TestCase):
                     folder.mkdir(exist_ok=True)
                     (folder / "__init__.py").write_text("")
                 (root / "vllm/entrypoints/openai/api_server.py").write_text(body)
-                c = Config(state_dir=str(root / "state"), load_timeout_seconds=2, shutdown_timeout_seconds=1)
+                c = Config(state_dir=str(root / "state"), load_timeout_seconds=2, shutdown_timeout_seconds=1,
+                           backend_restart_limit=0)
                 path = root / "config.json"
                 c.save(path)
                 env = {**os.environ, "BUDIAN_API_KEY": "fixture-key",

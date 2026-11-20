@@ -1,0 +1,33 @@
+--- a/vllm/model_executor/layers/quantization/auto_awq.py
++++ b/vllm/model_executor/layers/quantization/auto_awq.py
+@@ -554,10 +554,15 @@
+         **extra_weight_attrs,
+     ):
+         layer.input_dtype = self.input_dtype
++        strategy = (
++            FusedMoeWeightScaleSupported.CHANNEL.value
++            if self.quant_config.group_size == -1
++            else FusedMoeWeightScaleSupported.GROUP.value
++        )
+         extra_weight_attrs.update(
+             {
+                 "is_transposed": True,
+-                "quant_method": FusedMoeWeightScaleSupported.GROUP.value,
++                "quant_method": strategy,
+             }
+         )
+ 
+@@ -587,8 +592,11 @@
+         layer.register_parameter("w2_qweight", w2_qweight)
+         set_weight_attrs(w2_qweight, extra_weight_attrs)
+ 
+-        num_groups_w13 = hidden_size // self.quant_config.group_size
+-        num_groups_w2 = intermediate_size_per_partition // self.quant_config.group_size
++        if self.quant_config.group_size == -1:
++            num_groups_w13 = num_groups_w2 = 1
++        else:
++            num_groups_w13 = hidden_size // self.quant_config.group_size
++            num_groups_w2 = intermediate_size_per_partition // self.quant_config.group_size
+         layer.num_groups_w13 = num_groups_w13
+         layer.num_groups_w2 = num_groups_w2
+ 

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "path": "vllm/model_executor/layers/quantization/auto_awq.py",
+  "original_sha256": "e9a03bc12a4770c86d5927d1f20a4a655788c30502d7218aff285ec2a542d483",
+  "patched_sha256": "c5c6368b7ea65fdbf2138ba49da8781537c10e42178334086708b77768fc6df3",
+  "default_enabled": false,
+  "target": "Experimental Ada SM89 AWQ INT4 weight repacking; explicit ORYN_AWQ_CHUNKED_REPACK=1",
+  "replacements": [
+    {
+      "before": "def _convert_awq_to_standard_format(\n",
+      "after": "def _oryn_repack_awq_chunked(qw, pack_factor, shifts, mask, reverse_order):\n    \"\"\"Experimental Ada-only chunked repack; caller must gate before entry.\"\"\"\n    K, N_packed = qw.shape\n    N = N_packed * pack_factor\n    if K % pack_factor:\n        raise ValueError(\"AWQ input dimension must divide the packing factor\")\n    output = torch.empty((K // pack_factor, N), dtype=torch.int32, device=qw.device)\n    # Each temporary contains at most 2048 input rows. No parameter is replaced\n    # until all chunks complete; allocation or CUDA failures must propagate.\n    groups_per_chunk = max(1, 2048 // pack_factor)\n    for start in range(0, K // pack_factor, groups_per_chunk):\n        end = min(K // pack_factor, start + groups_per_chunk)\n        block = qw[start * pack_factor : end * pack_factor]\n        values = (block.unsqueeze(-1) >> shifts) & mask\n        values = values[:, :, reverse_order].reshape(end - start, pack_factor, N)\n        output[start:end] = (values.to(torch.int32) << shifts[None, :, None]).sum(\n            dim=1, dtype=torch.int32\n        )\n    return output\n\n\ndef _convert_awq_to_standard_format(\n"
+    },
+    {
+      "before": "    # Unpack int32 → individual values, fix AWQ ordering\n    unpacked = (qw.unsqueeze(-1) >> shifts) & mask  # (K, N_packed, pack_factor)\n    unpacked = unpacked[:, :, reverse_order]\n    unpacked = unpacked.reshape(K, N)  # (K, N)\n\n    # Repack along input dim (dim 0)\n    unpacked = unpacked.reshape(K // pack_factor, pack_factor, N)\n    new_qw = (unpacked.to(torch.int32) << shifts[None, :, None]).sum(\n        dim=1, dtype=torch.int32\n    )\n",
+      "after": "    # Explicit opt-in is experimental and restricted to Ada SM89. A CUDA\n    # failure is not a safe signal to switch a partly loaded instance.\n    import os\n    if (os.environ.get(\"ORYN_AWQ_CHUNKED_REPACK\") == \"1\" and size_bits == 4\n            and os.environ.get(\"BUDIAN_RTX_OPTIMIZATION\", \"auto\") != \"off\"\n            and device.type == \"cuda\" and torch.cuda.get_device_capability(device) == (8, 9)):\n        new_qw = _oryn_repack_awq_chunked(qw, pack_factor, shifts, mask, reverse_order)\n    else:\n        # Unpack int32 → individual values, fix AWQ ordering\n        unpacked = (qw.unsqueeze(-1) >> shifts) & mask  # (K, N_packed, pack_factor)\n        unpacked = unpacked[:, :, reverse_order]\n        unpacked = unpacked.reshape(K, N)  # (K, N)\n\n        # Repack along input dim (dim 0)\n        unpacked = unpacked.reshape(K // pack_factor, pack_factor, N)\n        new_qw = (unpacked.to(torch.int32) << shifts[None, :, None]).sum(\n            dim=1, dtype=torch.int32\n        )\n"
+    }
+  ]
+}

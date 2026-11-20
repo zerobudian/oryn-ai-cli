@@ -38,7 +38,7 @@ class GpuHarnessTests(unittest.TestCase):
         self.assertEqual(json.loads(argv[argv.index('--limit-mm-per-prompt')+1]),kwargs['limit_mm_per_prompt'])
         self.assertEqual(kwargs["cudagraph_capture_sizes"], [3, 6, 12])
         self.assertTrue(kwargs["enable_chunked_prefill"])
-        self.assertFalse(kwargs["enable_prefix_caching"])
+        self.assertTrue(kwargs["enable_prefix_caching"])
         self.assertEqual(kwargs["speculative_config"], {"method": "mtp", "num_speculative_tokens": 2, "enable_adaptive_verification": True})
         self.assertEqual(kwargs["compilation_config"], {"cudagraph_mode": "FULL_AND_PIECEWISE"})
         self.assertNotIn("enable_log_requests", kwargs)  # AsyncEngineArgs only; offline LLM has no API logger.

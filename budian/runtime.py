@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from .hardware import detect
@@ -18,7 +19,7 @@ from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
 from .cuda_compat import plan as cuda_plan
-from .backends import selected
+from .backends import selected, memory_kv_enabled
 from .upstream_patches import policy as patch_policy
 
 _children = {}
@@ -58,15 +59,15 @@ def command(config, report, execution=None, host=None, config_path=None):
         cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
         cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
-    cmd.append("--no-enable-prefix-caching" if config.retention == "zdr" else "--enable-prefix-caching")
-    if config.mtp_enabled:
-        mtp = speculation_plan(config)
+    cmd.append('--enable-prefix-caching' if memory_kv_enabled(config) else '--no-enable-prefix-caching')
+    mtp = speculation_plan(config)
+    if mtp['mode'] != 'disabled':
         cmd += ["--speculative-config", json.dumps(mtp["speculative_config"])]
         if mtp["engine_options"]:
             cmd += ["--compilation-config", json.dumps(mtp["engine_options"]["compilation_config"])]
     if config.safety_backend != "disabled":
         cmd += ["--middleware", "budian.local_safety.LocalSafetyMiddleware"]
-    if config.retention != "zdr" or config.vision_enabled:
+    if memory_kv_enabled(config) or config.vision_enabled:
         cmd += ["--middleware", "budian.backend_cache.BackendCacheMiddleware"]
     protocol = resolve_protocol(config)
     if protocol["enable_auto_tool_choice"]:
@@ -153,9 +154,11 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    from .modes import resource_policy
+    expected['resource_policy'] = resource_policy(config)
     from .admission import policy as admission_policy
     expected['admission_policy'] = admission_policy(config)
-    if config.mtp_enabled and config.mtp_adaptive_verification:
+    if mtp['mode'] == 'adaptive':
         expected['mtp_cpu_cost_optimization'] = config.mtp_cpu_cost_optimization
     if config.vision_enabled:
         expected['vision_limits'] = {name: getattr(config, name) for name in
@@ -166,6 +169,12 @@ def preflight(config):
     expected["mtp_plan"] = mtp
     if config.mtp_nonblocking_confidence_copy:
         expected['upstream_patch_policy'] = patched
+    awq_experiment = os.environ.get('ORYN_AWQ_CHUNKED_REPACK') == '1'
+    if awq_experiment:
+        from .upstream_patches import manifest
+        awq_manifest = manifest('awq-sm89-chunked')
+        expected['awq_chunked_repack'] = {'requested': True,
+                                         'candidate_patch_sha256': awq_manifest['patched_sha256']}
     expected['host_kv_plan'] = host_kv_plan(config)
     try:
         expected["local_safety"] = local_manifest(config)
@@ -177,19 +186,22 @@ def preflight(config):
     evidence_problems = []
     native = report.get("native_loading")
     if native:
-        evidence_problems.append("NVFP4 is reserved native-loader compatibility, excluded from the FP8/FP4 release validation matrix")
+        evidence_problems.append("NVFP4 is reserved native-loader compatibility, excluded from the INT4/MXFP4 release validation matrix")
     if evidence.get("environment") != expected:
         evidence_problems.append("evidence environment/model/config mismatch or missing evidence")
     checks = ["lora_merge_provenance", "architecture_supported", "kernel_execution", "quality", "context_stability"]
-    if config.mtp_enabled:
+    if mtp['mode'] != 'disabled':
         checks += ["mtp_weights_loaded", "mtp_quality", "mtp_decode_benchmark"]
         if mtp["mode"] == "adaptive":
             checks += ["mtp_adaptive_kernel_execution", "mtp_adaptive_quality", "mtp_adaptive_benchmark"]
         if config.mtp_nonblocking_confidence_copy:
             checks += ['mtp_nonblocking_d2h_stability', 'mtp_nonblocking_d2h_benchmark']
+    if awq_experiment:
+        checks += ['awq_chunked_installed_source', 'awq_chunked_cuda_bitwise',
+                   'awq_chunked_loading_stability', 'awq_chunked_memory_benchmark']
     if config.kv_cache_dtype != "auto":
         checks += ["kv_scale_quality"]
-    if config.retention != "zdr":
+    if memory_kv_enabled(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
     if config.vision_enabled:
         checks += ["vision_weights_and_input"]
@@ -251,6 +263,12 @@ def start(config, config_path):
                 child.wait()
             _children.pop(child.pid, None)
             raise
+    def reap_child():
+        # A detached service may remove its state record just before exiting.
+        # Reap it even if the caller never asks for status again.
+        child.wait()
+        _children.pop(child.pid, None)
+    threading.Thread(target=reap_child, name='oryn-service-reaper', daemon=True).start()
     time.sleep(0.3)
     if child.poll() is not None:
         raise ValueError("supervisor exited during startup; inspect budian status (no content logs in ZDR)")
@@ -295,7 +313,7 @@ def status(config):
         health = json.loads((state / "health.json").read_text())
         if not isinstance(health, dict):
             raise ValueError("invalid health record")
-        if not running and health.get("phase") in {"ready", "loading", "starting", "binding"}:
+        if not running and health.get("phase") in {"ready", "loading", "starting", "binding", "recovering"}:
             health = {"phase": "exited", "last_phase": health["phase"]}
     except (OSError, ValueError):
         health = {}
@@ -325,9 +343,11 @@ def release_service(config):
         fcntl.flock(guard, fcntl.LOCK_EX)
         current = status(config)
         if current.get("pid") == os.getpid():
-            (state / "service.json").unlink(missing_ok=True)
-            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping"}:
+            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping", "recovering"}:
                 write_metadata(state / "health.json", {"phase": "stopped"})
+            # Removing the service record publishes "not running". Do it
+            # only after the last state write so observers cannot race cleanup.
+            (state / "service.json").unlink(missing_ok=True)
 
 
 def stop(config):

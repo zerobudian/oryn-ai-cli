@@ -76,6 +76,8 @@ def main():
     from budian.upstream_patches import manifest
     check('installed upstream patch manifest matches source', manifest() == json.loads((project/'budian/patches/mtp-sm120.json').read_text()))
     check('installed CPU cost patch manifest matches source', manifest('av-cpu-costs') == json.loads((project/'budian/patches/av-cpu-costs.json').read_text()))
+    check('installed experimental AWQ patch manifest matches source', manifest('awq-sm89-chunked') == json.loads((project/'budian/patches/awq-sm89-chunked.json').read_text()))
+    check('installed experimental AWQ MoE patch manifest matches source', manifest('awq-moe-channel') == json.loads((project/'budian/patches/awq-moe-channel.json').read_text()))
     from budian import av_cpu
     check('CPU optimization imports without NumPy or CUDA initialization', av_cpu.np is None)
     from budian.response_client import final_response, final_response_async
@@ -119,13 +121,17 @@ def main():
     os.chdir(project.parent)
     with zipfile.ZipFile(wheel) as archive:
         check('wheel contains exact current code', all(archive.read('budian/'+p.name) == p.read_bytes() for p in sources))
+        check('removed OpenJEV adapter absent from wheel', 'budian/openjev06.py' not in archive.namelist())
         check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
         check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
         check('wheel MLX-LM MIT license preserved', archive.read('budian/licenses/MLX-LM-MIT.txt') == (project/'budian/licenses/MLX-LM-MIT.txt').read_bytes())
         check('wheel MLX-VLM MIT license preserved', archive.read('budian/licenses/MLX-VLM-MIT.txt') == (project/'budian/licenses/MLX-VLM-MIT.txt').read_bytes())
         check('wheel CPU patch recipe matches source', archive.read('budian/patches/av-cpu-costs.json') == (project/'budian/patches/av-cpu-costs.json').read_bytes())
+        check('wheel AWQ patch recipe matches source', archive.read('budian/patches/awq-sm89-chunked.json') == (project/'budian/patches/awq-sm89-chunked.json').read_bytes())
+        check('wheel AWQ MoE patch recipe matches source', archive.read('budian/patches/awq-moe-channel.json') == (project/'budian/patches/awq-moe-channel.json').read_bytes())
     with tarfile.open(sdist) as archive:
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
+        check('removed OpenJEV adapter absent from sdist', f'oryn_ai_cli-{version}/budian/openjev06.py' not in archive.getnames())
         check('sdist includes exact current delivery and validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+p.name).read() == p.read_bytes() for p in (project/'tools').glob('*.py')))
     result = subprocess.run([sys.executable,'-m','pip','check'],capture_output=True,text=True,timeout=30)
     check('installed dependency metadata consistent', result.returncode == 0)

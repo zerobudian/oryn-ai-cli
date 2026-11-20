@@ -73,15 +73,15 @@ def engine_kwargs(config, plan):
               "gpu_memory_utilization": gpu_utilization(config, plan.get('selected_gpus', [])),
               # Config validation restricts explicit BF16 KV to BF16 activation.
               "kv_cache_dtype": "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
-              "enable_prefix_caching": config.retention != "zdr", "disable_log_stats": True}
+              "enable_prefix_caching": config.kv_retention_enabled, "disable_log_stats": True}
     rename = {"chunked_prefill": "enable_chunked_prefill"}
     kwargs.update({rename.get(k, k): v for k, v in plan["options"].items()})
     kwargs.update(host['engine_options'])
     if config.vision_enabled:
         kwargs["mm_processor_cache_gb"] = 0
         kwargs['limit_mm_per_prompt'] = {'image': config.vision_max_images}
-    if config.mtp_enabled:
-        mtp = speculation_plan(config)
+    mtp = speculation_plan(config)
+    if mtp['mode'] != 'disabled':
         kwargs["speculative_config"] = mtp["speculative_config"]
         kwargs.update(mtp["engine_options"])
     return kwargs
@@ -131,7 +131,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps({"status": "outside_validation_scope", "real_forward": False,
             "native_loading": native,
-            "reason": "NVFP4 is compatibility-only; acceptance remains FP8/FP4 weights with BF16/FP8 KV"}, indent=2))
+            "reason": "NVFP4 is compatibility-only; acceptance is INT4/MXFP4 weights with BF16/FP8 KV"}, indent=2))
         raise SystemExit(2)
     if selected(config) != 'vllm':
         target = Path(a.output)

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -13,66 +14,6 @@ from budian.gateway import create_app, cache_pressure
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
-    async def test_optional_server_system_prompt_preserves_client_order_and_raw_completions(self):
-        self.config.system_prompt = 'server instructions'
-        client_messages = [{'role': 'system', 'content': 'client instructions'}, {'role': 'user', 'content': 'hello'}]
-        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(self.seen[-1].content)['messages'], client_messages)
-        self.config.system_prompt_enabled = True
-        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
-        self.assertEqual(response.status_code, 200)
-        messages = json.loads(self.seen[-1].content)['messages']
-        self.assertRegex(messages[0]['content'], r'^Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nserver instructions\n\nclient instructions$')
-        self.assertEqual(messages[1], client_messages[1])
-        response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
-        self.assertEqual(response.status_code, 200)
-        system = json.loads(self.seen[-1].content)['messages'][0]
-        self.assertEqual(system['role'], 'system')
-        self.assertTrue(system['content'].endswith('\n\nserver instructions'))
-        response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
-        self.assertEqual(response.status_code, 200)
-        raw = json.loads(self.seen[-1].content)
-        self.assertTrue(raw['prompt'].endswith('server instructions\n\nraw prompt'))
-        self.assertNotIn('messages', raw)
-        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
-
-
-    async def test_server_system_prompt_preserves_structured_client_system_content(self):
-        self.config.system_prompt_enabled = True
-        self.config.system_prompt = 'server'
-        response = await self.client.post('/v1/chat/completions', json={'messages': [
-            {'role': 'system', 'content': [{'type': 'text', 'text': 'client'}]},
-            {'role': 'user', 'content': 'hi'}]})
-        self.assertEqual(response.status_code, 200)
-        content = json.loads(self.seen[-1].content)['messages'][0]['content']
-        self.assertTrue(content[0]['text'].endswith('\n\nserver'))
-        self.assertEqual(content[1], {'type': 'text', 'text': 'client'})
-
-
-    async def test_injected_prompt_is_included_in_backend_token_budget(self):
-        self.config.system_prompt_enabled = True
-        self.config.system_prompt = 'server budget fixture'
-        self.config.adaptive_admission = True
-        self.config.admission_token_counting = 'exact'
-        observed = []
-        def handler(request):
-            observed.append((request.url.path, json.loads(request.content)))
-            if request.url.path == '/tokenize':
-                return httpx.Response(200, json={'count': 32760, 'max_model_len': 32768})
-            return httpx.Response(200, json={})
-        app = create_app(self.config, 'private', httpx.MockTransport(handler))
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
-                                     headers={'Authorization': 'Bearer test-key'}) as client:
-            response = await client.post('/v1/chat/completions', json={
-                'messages': [{'role': 'system', 'content': 'client'}, {'role': 'user', 'content': 'hi'}],
-                'max_tokens': 16})
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()['error']['code'], 'context_length_exceeded')
-        self.assertEqual([path for path, _ in observed], ['/tokenize'])
-        self.assertTrue(observed[0][1]['messages'][0]['content'].endswith('server budget fixture\n\nclient'))
-
-
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {"BUDIAN_API_KEY": "test-key"})
@@ -97,11 +38,103 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, **extra):
         return await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "private fixture"}], **extra})
 
-    async def test_zdr_does_not_write_content_or_prefix_namespace(self):
+    async def test_optional_server_system_prompt_preserves_client_order_and_raw_completions(self):
+        self.config.system_prompt = 'server instructions'
+        client_messages = [{'role': 'system', 'content': 'client instructions'}, {'role': 'user', 'content': 'hello'}]
+        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.seen[-1].content)['messages'], client_messages)
+        self.config.system_prompt_enabled = True
+        response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
+        self.assertEqual(response.status_code, 200)
+        messages = json.loads(self.seen[-1].content)['messages']
+        self.assertRegex(messages[0]['content'], r'^Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nserver instructions\n\nclient instructions$')
+        self.assertEqual(messages[1], client_messages[1])
+        response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(response.status_code, 200)
+        system = json.loads(self.seen[-1].content)['messages'][0]
+        self.assertEqual(system['role'], 'system')
+        self.assertTrue(system['content'].endswith('\n\nserver instructions'))
+        response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
+        self.assertEqual(response.status_code, 200)
+        raw = json.loads(self.seen[-1].content)
+        self.assertTrue(raw['prompt'].endswith('server instructions\n\nraw prompt'))
+        self.assertNotIn('messages', raw)
+        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
+
+    async def test_server_system_prompt_preserves_structured_client_system_content(self):
+        self.config.system_prompt_enabled = True
+        self.config.system_prompt = 'server'
+        response = await self.client.post('/v1/chat/completions', json={'messages': [
+            {'role': 'system', 'content': [{'type': 'text', 'text': 'client'}]},
+            {'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(response.status_code, 200)
+        content = json.loads(self.seen[-1].content)['messages'][0]['content']
+        self.assertTrue(content[0]['text'].endswith('\n\nserver'))
+        self.assertEqual(content[1], {'type': 'text', 'text': 'client'})
+
+    async def test_injected_prompt_is_included_in_backend_token_budget(self):
+        self.config.system_prompt_enabled = True
+        self.config.system_prompt = 'server budget fixture'
+        self.config.adaptive_admission = True
+        self.config.admission_token_counting = 'exact'
+        observed = []
+        def handler(request):
+            observed.append((request.url.path, json.loads(request.content)))
+            if request.url.path == '/tokenize':
+                return httpx.Response(200, json={'count': 32760, 'max_model_len': 32768})
+            return httpx.Response(200, json={})
+        app = create_app(self.config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            response = await client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'system', 'content': 'client'}, {'role': 'user', 'content': 'hi'}],
+                'max_tokens': 16})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error']['code'], 'context_length_exceeded')
+        self.assertEqual([path for path, _ in observed], ['/tokenize'])
+        self.assertTrue(observed[0][1]['messages'][0]['content'].endswith('server budget fixture\n\nclient'))
+
+    async def test_zdr_keeps_memory_prefix_namespace_without_content_logs(self):
         self.assertEqual((await self.post()).status_code, 200)
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
-        self.assertNotIn("cache_salt", json.loads(self.seen[0].content))
+        self.assertIn("cache_salt", json.loads(self.seen[0].content))
         self.assertEqual(self.seen[0].headers["authorization"], "Bearer private")
+
+    async def test_zdr_reuses_only_explicit_matching_session_and_can_disable_kv(self):
+        for session in ('one','one','other'):
+            await self.client.post('/v1/chat/completions',json={'messages':[{'role':'user','content':'private fixture'}]},
+                                   headers={'X-Budian-Session':session})
+        salts=[json.loads(row.content)['cache_salt'] for row in self.seen]
+        self.assertEqual(salts[0],salts[1])
+        self.assertNotEqual(salts[0],salts[2])
+        self.assertFalse((Path(self.temp.name)/'requests.jsonl').exists())
+        config=Config(state_dir=self.temp.name,adaptive_admission=False,kv_retention_enabled=False)
+        captured=[]
+        def handler(request):
+            captured.append(json.loads(request.content))
+            return httpx.Response(200,json={'choices':[]})
+        app=create_app(config,'private',httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app),base_url='http://test',headers={'Authorization':'Bearer test-key'}) as client:
+            self.assertEqual((await client.post('/v1/chat/completions',json={'messages':[{'role':'user','content':'text'}]})).status_code,200)
+        self.assertNotIn('cache_salt',captured[0])
+
+    async def test_blank_session_headers_use_distinct_private_namespaces(self):
+        body = {'messages': [{'role': 'user', 'content': 'private fixture'}]}
+        for headers in ({}, {'X-Budian-Session': ''}, {'X-Budian-Session': ''},
+                        {'X-Budian-Session': '   '}):
+            response = await self.client.post('/v1/chat/completions', json=body, headers=headers)
+            self.assertEqual(response.status_code, 200)
+        salts = [json.loads(row.content)['cache_salt'] for row in self.seen]
+        self.assertEqual(len(set(salts)), len(salts))
+
+    async def test_oversized_session_header_is_rejected_even_if_blank(self):
+        body = {'messages': [{'role': 'user', 'content': 'private fixture'}]}
+        for session in ('x' * 257, ' ' * 257):
+            response = await self.client.post('/v1/chat/completions', json=body,
+                                              headers={'X-Budian-Session': session})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.seen, [])
 
     async def test_auth_and_engine_field_rejection(self):
         r = await self.client.post("/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json={})
@@ -128,6 +161,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             request = {"messages": [{"role": "user", "content": "test"}]}
             task = asyncio.create_task(client.post("/v1/chat/completions", json=request))
             await entered.wait()
+            observed = (await client.get('/v1/oryn/status')).json()
+            self.assertEqual(observed['active_requests'], 1)
+            self.assertEqual(observed['workload_objective'], 'latency')
             self.assertEqual((await client.post("/v1/chat/completions", json=request)).status_code, 429)
             unblock.set()
             self.assertEqual((await task).status_code, 200)
@@ -230,7 +266,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.json()['cache_maintenance_pending'])
 
     async def test_content_logging_is_only_in_explicit_log_mode(self):
-        self.config.retention = "logs_and_kv"
+        self.config.retention = "data_retention"
         app = create_app(self.config, "private", httpx.MockTransport(lambda request: httpx.Response(200, json={})))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer test-key"}) as client:
             r = await client.post("/v1/chat/completions", json={"messages": [{"role":"user","content":"explicit log fixture"}]})
@@ -238,6 +274,48 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         p = Path(self.temp.name) / "requests.jsonl"
         self.assertIn("explicit log fixture", p.read_text())
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+
+    async def test_slow_retention_write_does_not_block_loop_or_release_cancelled_slot_early(self):
+        self.config.retention = 'data_retention'
+        self.config.max_num_seqs = 1
+        entered, unblock = threading.Event(), threading.Event()
+        def slow_write(directory, body, lock):
+            entered.set()
+            if not unblock.wait(10):
+                raise TimeoutError('test log writer timed out')
+        app = create_app(self.config, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            with patch('budian.gateway.append_request_log', side_effect=slow_write):
+                task = asyncio.create_task(client.post('/v1/chat/completions', json={
+                    'messages': [{'role': 'user', 'content': 'retention fixture'}]}))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                    health = await asyncio.wait_for(client.get('/health'), 2)
+                    self.assertEqual(health.status_code, 200)
+                    task.cancel()
+                    await asyncio.sleep(.05)
+                    status = await client.get('/v1/oryn/status')
+                    self.assertEqual(status.json()['active_requests'], 1)
+                finally:
+                    unblock.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                status = await client.get('/v1/oryn/status')
+                self.assertEqual(status.json()['active_requests'], 0)
+
+    async def test_concurrent_retained_requests_write_complete_json_records(self):
+        self.config.retention = 'data_retention'
+        self.config.max_num_seqs = 8
+        app = create_app(self.config, 'private', httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            replies = await asyncio.gather(*(client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'user', 'content': f'record-{i}-' + 'x' * 10000}]}) for i in range(6)))
+        self.assertTrue(all(reply.status_code == 200 for reply in replies))
+        records = [json.loads(line) for line in (Path(self.temp.name) / 'requests.jsonl').read_text().splitlines()]
+        self.assertEqual({row['request']['messages'][-1]['content'].split('-')[1] for row in records},
+                         {str(i) for i in range(6)})
 
     async def test_unhashable_roles_and_parts_return_400(self):
         for message in ({"role": [], "content": "test"}, {"role": "user", "content": [{"type": {}}]}):

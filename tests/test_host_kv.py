@@ -9,8 +9,22 @@ from test_optimization import gpu
 
 
 class HostKVTests(unittest.TestCase):
+    def test_zdr_cpu_pool_is_ram_only_and_safety_is_forbidden(self):
+        c=Config(retention='zdr',cpu_kv_cache_gib=8).validate()
+        memory={'total_bytes':90*GIB,'available_bytes':80*GIB,'shm_free_bytes':40*GIB,'shm_filesystem':'tmpfs'}
+        result=plan(c,memory)
+        self.assertEqual(result['engine_options']['kv_transfer_config']['kv_connector_extra_config']['spec_name'],'CPUOffloadingSpec')
+        for filesystem in (None,'ext4','overlay'):
+            with self.subTest(filesystem=filesystem), self.assertRaisesRegex(ValueError,'RAM-backed'):
+                plan(c,{**memory,'shm_filesystem':filesystem})
+        with self.assertRaises(ValueError):
+            Config(cpu_kv_cache_gib=8,kv_retention_enabled=False).validate()
+        for retention in ('zdr','kv'):
+            with self.subTest(retention=retention), self.assertRaises(ValueError):
+                Config(retention=retention,safety_backend='decider_08').validate()
+
     def test_large_finite_gib_settings_fail_capacity_checks_without_overflow(self):
-        memory = {'total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
+        memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         for field in ('cpu_kv_cache_gib', 'host_ram_reserve_gib'):
             c = Config(retention='kv', cpu_kv_cache_gib=8)
             setattr(c, field, 1e308)
@@ -35,7 +49,7 @@ class HostKVTests(unittest.TestCase):
 
     def test_native_pool_is_bounded_by_ram_cgroup_and_shm(self):
         config = Config(retention='kv', cpu_kv_cache_gib=None)
-        memory = {'total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
+        memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         result = plan(config, memory)
         self.assertEqual(result['cpu_bytes'], 50*GIB)
         self.assertEqual(result['engine_options']['kv_transfer_config']['kv_connector'], 'OffloadingConnector')
@@ -48,10 +62,10 @@ class HostKVTests(unittest.TestCase):
     def test_explicit_budget_and_zdr_do_not_silently_change_policy(self):
         for value in [-1, True, 'auto', float('nan')]:
             with self.assertRaises(ValueError): Config(cpu_kv_cache_gib=value).validate()
-        with self.assertRaises(ValueError): Config(cpu_kv_cache_gib=None).validate()
+        Config(cpu_kv_cache_gib=None).validate()
         with self.assertRaises(ValueError): Config(retention='kv',cpu_kv_cache_gib=None,verification_mode='verified').validate()
         self.assertFalse(plan(Config())['enabled'])
-        memory = {'total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
+        memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         with self.assertRaises(ValueError): plan(Config(retention='kv', cpu_kv_cache_gib=60), memory)
 
     def test_gpu_startup_cap_and_actual_connector_argv(self):
@@ -65,7 +79,7 @@ class HostKVTests(unittest.TestCase):
         for total, free in [(0, 0), (32768, float('nan')), (32768, 32769)]:
             with self.assertRaises(ValueError):
                 gpu_utilization(config, [dict(total_mib=total, free_mib=free)])
-        memory = {'total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
+        memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         execution = resolve(config, {'gpus':[gpu(0,'12.0',32768)]})
         with patch('budian.host_kv.memory_snapshot', return_value=memory): cmd=command(config, {}, execution)
         self.assertEqual(json.loads(cmd[cmd.index('--kv-transfer-config')+1])['kv_connector_extra_config']['cpu_bytes_to_use'], 8*GIB)
@@ -73,7 +87,7 @@ class HostKVTests(unittest.TestCase):
 
     def test_runtime_pressure_and_blackwell_default(self):
         config=Config(retention='kv', cpu_kv_cache_gib=8)
-        memory={'total_bytes':100*GIB,'available_bytes':50*GIB,'shm_free_bytes':80*GIB}
+        memory={'shm_filesystem':'tmpfs','total_bytes':100*GIB,'available_bytes':50*GIB,'shm_free_bytes':80*GIB}
         with patch('budian.host_kv.memory_snapshot',return_value=memory), patch.dict('os.environ',{},clear=True), patch('budian.host_kv.subprocess.run') as run:
             run.return_value.stdout='0, GPU-test-0, 32768, 4096\n'
             self.assertFalse(runtime_pressure(config))
@@ -149,7 +163,7 @@ class CacheCycleTests(unittest.TestCase):
                        {'gpu_kv_cycle_seconds':1000,'host_kv_cycle_seconds':900}):
             with self.assertRaises(ValueError): Config(**kwargs).validate()
         config=Config(adaptive_admission=False, retention='kv',cpu_kv_cache_gib=8)
-        memory={'total_bytes':100*GIB,'available_bytes':50*GIB,'shm_free_bytes':80*GIB}
+        memory={'shm_filesystem':'tmpfs','total_bytes':100*GIB,'available_bytes':50*GIB,'shm_free_bytes':80*GIB}
         with patch('budian.host_kv.memory_snapshot',return_value=memory),patch.dict('os.environ',{},clear=True),patch('budian.host_kv.subprocess.run') as run:
             run.return_value.stdout='0, GPU-test-0, 32768, NaN\n'
             with self.assertRaises(ValueError): runtime_pressure(config)

@@ -15,7 +15,7 @@ from budian.config import load
 from budian.hardware import detect
 from budian.model import native_loading
 
-GROUPS = (('fp8','bfloat16'), ('fp8','fp8'), ('mxfp4','bfloat16'), ('mxfp4','fp8'))
+GROUPS = (('int4','bfloat16'), ('int4','fp8'), ('mxfp4','bfloat16'), ('mxfp4','fp8'))
 
 
 def digest(path):
@@ -32,7 +32,7 @@ def inspect_manifest(path):
     value=json.loads(path.read_text())
     rows=value.get('groups') if isinstance(value,dict) else None
     if not isinstance(rows,list) or len(rows)!=4:
-        raise ValueError('exactly four declared FP8/MXFP4 x BF16/FP8 KV groups required')
+        raise ValueError('exactly four declared INT4/MXFP4 x BF16/FP8 KV groups required')
     groups={}
     for row in rows:
         if not isinstance(row,dict) or not isinstance(row.get('weights'),str) or not isinstance(row.get('kv'),str):
@@ -108,7 +108,7 @@ def run_child(argv,timeout):
     return {'returncode':process.returncode,'timed_out':timed_out,'process_group_cleanup_confirmed':cleaned}
 
 
-def run(manifest,output_dir,execute=False,timeout=3600,output_tokens=16):
+def run(manifest,output_dir,execute=False,timeout=3600,output_tokens=16,weights=None):
     if type(execute) is not bool or type(output_tokens) is not int or not 1<=output_tokens<=131072:
         raise ValueError('execute must be boolean and output_tokens must be in 1..131072')
     try:
@@ -117,13 +117,18 @@ def run(manifest,output_dir,execute=False,timeout=3600,output_tokens=16):
         bounded=False
     if not bounded:
         raise ValueError('per-group timeout must be finite within 0..86400 seconds')
+    if weights not in (None, 'int4', 'mxfp4'):
+        raise ValueError('weights filter must be int4, mxfp4 or omitted')
     groups=inspect_manifest(manifest)
+    if weights is not None:
+        groups=[group for group in groups if group['weights_declared']==weights]
     output=Path(output_dir).resolve()
     output.mkdir(parents=True,exist_ok=False)
     report={'schema':1,'mode':'execute' if execute else 'plan','status':'planned','groups':groups,
         'acceptance':'not_completed','weight_precision_verification':'declared_labels_only; inspect actual loaded methods per worker',
         'quality_verified':False,'throughput_verified':False,'context_128k_quality_verified':False,
-        'scope':'Four independent serial text CUDA forward smokes. Not the full visual/needle/quality/concurrency/MTP-speed acceptance suite. No NVFP4 test or model/config substitution.'}
+        'weight_filter':weights,
+        'scope':'Independent serial text CUDA forward smokes for selected groups. Not the full visual/needle/quality/concurrency/MTP-speed acceptance suite. No NVFP4 test or model/config substitution.'}
     target=output/'matrix.json'
     def save():target.write_text(json.dumps(report,indent=2)+'\n')
     save()
@@ -176,9 +181,10 @@ def main():
     parser.add_argument('--execute',action='store_true')
     parser.add_argument('--per-group-timeout',type=float,default=3600)
     parser.add_argument('--output-tokens',type=int,default=16)
+    parser.add_argument('--weights',choices=('int4','mxfp4'),help='Run only the two KV variants for this weight format on this device')
     args=parser.parse_args()
     try:
-        result=run(args.manifest,args.output_dir,args.execute,args.per_group_timeout,args.output_tokens)
+        result=run(args.manifest,args.output_dir,args.execute,args.per_group_timeout,args.output_tokens,args.weights)
     except (OSError,ValueError,TypeError,subprocess.SubprocessError) as exc:
         parser.exit(2,'matrix rejected: '+type(exc).__name__+'\n')
     print(json.dumps(result,indent=2))

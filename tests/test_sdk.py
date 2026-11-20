@@ -35,7 +35,6 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.output_text, 'hello')
         self.assertTrue(self.seen[-1]['messages'][0]['content'].endswith('responses fixture'))
 
-
     async def test_project_collector_handles_real_sdk_incomplete_and_failed_stream(self):
         for mode,status in (('text','completed'),('length','incomplete')):
             self.mode=mode
@@ -87,7 +86,17 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
         await self.sdk.close()
         self.assertEqual(self.app.state.admission.reserved_tokens, 0)
         self.assertEqual(self.app.state.admission.waiting, [])
-        self.assertEqual(list(Path(self.temp.name).iterdir()), [])
+        from budian.performance import PerformanceStats
+        expected = PerformanceStats(0).snapshot(0)
+        for path in Path(self.temp.name).iterdir():
+            self.assertIn(path.name, {'performance.jsonl', 'performance.jsonl.1'})
+            for line in path.read_text().splitlines():
+                record = json.loads(line)
+                self.assertEqual(set(record), set(expected))
+                self.assertEqual(record['scope'], expected['scope'])
+                self.assertNotIn('hello', line)
+                self.assertNotIn('chatcmpl_fixture', line)
+                self.assertNotIn('data:image', line)
         self.env.stop()
         self.temp.cleanup()
 

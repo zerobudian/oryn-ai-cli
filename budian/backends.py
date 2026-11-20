@@ -18,3 +18,7 @@ def plan(config):
                              'tools': backend == 'vllm', 'vision': backend == 'vllm' or config.vision_enabled,
                              'mtp': backend == 'vllm', 'retained_kv': backend == 'vllm'},
             'status': 'configuration_only', 'hardware_execution_verified': False}
+
+
+def memory_kv_enabled(config):
+    return config.kv_retention_enabled and selected(config) == 'vllm'

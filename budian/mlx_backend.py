@@ -257,7 +257,8 @@ class Engine:
 
     def _check_memory(self):
         import psutil
-        if (psutil.virtual_memory().available < self.config.host_ram_reserve_gib * 2**30 or
+        from .modes import host_reserve
+        if (psutil.virtual_memory().available < host_reserve(self.config) * 2**30 or
                 self.core.get_active_memory() >= self.memory['memory_limit_bytes']):
             raise MemoryError('inference memory reserve exhausted')
 

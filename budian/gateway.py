@@ -12,6 +12,7 @@ import secrets
 import stat
 import time
 import subprocess
+import threading
 
 import httpx
 from fastapi import FastAPI, Request
@@ -22,9 +23,30 @@ from .responses import to_chat, from_chat, stream_from_chat
 from .host_kv import runtime_pressure, CacheCycles
 from .vision import validate_inline, ImageInputError, update_ascii
 from .admission import Admission, AdmissionError, metric_values
-from .request_budget import prompt_budget, StreamTiming, SSEGate
-from .backends import selected
+from .request_budget import backend_token_count, estimated_prompt, prompt_budget, StreamTiming, SSEGate
+from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
+from .backends import selected, memory_kv_enabled
 from .constitutional_prompt import render_system_prompt
+from . import anthropic_messages as anthropic
+
+
+def append_request_log(directory, body, lock):
+    """Write one retained request without interleaving concurrent log records."""
+    with lock:
+        path = Path(directory) / "requests.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("request log must be a regular file")
+            os.fchmod(fd, 0o600)
+            f = os.fdopen(fd, "a")
+            fd = None
+            with f:
+                f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 class ManagedStreamingResponse(StreamingResponse):
@@ -54,26 +76,46 @@ def error(message, status, kind="invalid_request_error", *, retry_after=1, code=
                         status_code=status, headers={"Retry-After": str(retry_after)} if status == 429 else None)
 
 
+def anthropic_error(message, status, headers=None):
+    retry_after = headers.get('retry-after') if headers else None
+    return JSONResponse(anthropic.error_body(status, message), status_code=status,
+                        headers={'Retry-After': retry_after} if retry_after is not None else None)
+
+
+def request_authorized(headers, key, *, anthropic_path=False):
+    authorization = next((value for name, value in headers if name.lower() == b'authorization'), None)
+    if authorization is not None:
+        return hmac.compare_digest(authorization, b'Bearer ' + key)
+    return anthropic_path and hmac.compare_digest(
+        next((value for name, value in headers if name.lower() == b'x-api-key'), b''), key)
+
+
 class IngressLimit:
     """Bound body readers and slow response writers before allocating payloads."""
     def __init__(self, app, *, limit, key, state, reject, timeout):
-        self.app, self.limit, self.key, self.reject = app, limit, ('Bearer '+key).encode(), reject
+        self.app, self.limit, self.key, self.reject = app, limit, key.encode(), reject
         self.active = 0
         self.timeout = timeout
         state.ingress = self
 
     async def __call__(self, scope, receive, send):
-        paths = {'/v1/chat/completions', '/v1/completions', '/v1/responses'}
-        if scope['type'] != 'http' or scope.get('method') != 'POST' or scope.get('path') not in paths:
+        paths = {'/v1/chat/completions', '/v1/completions', '/v1/responses'} | anthropic.ANTHROPIC_PATHS
+        path = scope.get('path')
+        if scope['type'] != 'http' or scope.get('method') != 'POST' or path not in paths:
             await self.app(scope, receive, send)
             return
-        auth = next((value for name, value in scope.get('headers', []) if name.lower() == b'authorization'), b'')
-        if not hmac.compare_digest(auth, self.key):
-            await error('invalid API key', 401, 'authentication_error')(scope, receive, send)
+        anthropic_path = path in anthropic.ANTHROPIC_PATHS
+        headers = scope.get('headers', [])
+        if not request_authorized(headers, self.key, anthropic_path=anthropic_path):
+            response = anthropic_error('invalid API key', 401) if anthropic_path else error('invalid API key', 401, 'authentication_error')
+            await response(scope, receive, send)
             return
         # No await between checking/incrementing: one event loop per gateway.
         if self.active >= self.limit:
-            await self.reject()(scope, receive, send)
+            response = self.reject()
+            if anthropic_path:
+                response = anthropic_error('request ingress capacity reached', 429, response.headers)
+            await response(scope, receive, send)
             return
         self.active += 1
         deadline = time.monotonic() + self.timeout
@@ -144,17 +186,20 @@ def cache_pressure(metrics, threshold):
 
 def create_app(config, backend_key, transport=None, clock=time.monotonic):
     active = 0
+    static_requests = 0
     epoch = clock()
     pressure_pending = False
     mm_dirty = False
     mm_used = False
     lock = asyncio.Lock()
     admission = Admission(config, clock())
+    performance = PerformanceStats(time.monotonic())
     changed = asyncio.Event()
     preparing = 0
     last_pressure_clear = float('-inf')
     cache_counts = {'resets': 0, 'failed_resets': 0}
     pending_cleanups = set()
+    request_log_lock = threading.Lock()
     maintenance_failed = False
     salt_secret = secrets.token_bytes(32)
     public_key = os.environ.get(config.api_key_env)
@@ -163,7 +208,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{config.backend_port}",
                                headers={"Authorization": f"Bearer {backend_key}"},
                                timeout=config.request_timeout_seconds, transport=transport, trust_env=False)
-    caching = config.retention != "zdr"
+    caching = memory_kv_enabled(config)
+    image_retention = config.retention in {'data_retention', 'logs_and_kv'}
     resources_blocked = config.cpu_kv_cache_gib != 0
     resource_signal = 'unavailable' if config.adaptive_admission else 'disabled'
     cycles = CacheCycles(epoch, config.gpu_kv_cycle_seconds, config.host_kv_cycle_seconds) if resources_blocked else None
@@ -251,7 +297,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         while True:
             await asyncio.sleep(min(5, config.cache_ttl_seconds))
             await probe_resources()
-            if caching or config.adaptive_admission:
+            if caching or config.adaptive_admission or config.dashboard_port is not None or config.performance_log_interval_seconds:
                 try:
                     async with client.stream('GET', '/metrics', timeout=2) as metrics:
                         data = bytearray()
@@ -264,6 +310,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                             values = metric_values(text)
                             async with lock:
                                 admission.observe(values, clock(), resources_blocked)
+                                performance.native_throughput.observe(text, time.monotonic())
                                 # Repeated high samples must not continually wipe hot prefixes.
                                 high = caching and cache_pressure(text, config.cache_pressure_threshold)
                                 if high and config.adaptive_admission:
@@ -273,11 +320,18 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                     pressure_pending = True
                                     last_pressure_clear = clock()
                                 notify()
+                        else:
+                            performance.native_throughput.unavailable()
+                            async with lock:
+                                admission.invalidate_mtp()
                 except (httpx.HTTPError, ValueError, UnicodeError):
-                    pass  # Native vLLM eviction remains authoritative when metrics are unavailable.
+                    performance.native_throughput.unavailable()
+                    async with lock:
+                        admission.invalidate_mtp()
+                    # Native vLLM eviction remains authoritative when metrics are unavailable.
             async with lock:
                 if resources_blocked:
-                    admission.observe({}, clock(), resource_pressure=True)
+                    admission.observe({}, clock(), resource_pressure=True, metrics_available=False)
                 if active == 0 and mm_dirty:
                     try:
                         await clear_multimodal()
@@ -294,13 +348,36 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     @asynccontextmanager
     async def lifespan(app):
         task = None
+        statistics_task = None
+        async def save_statistics():
+            snapshot = performance.snapshot(time.monotonic())
+            write = asyncio.create_task(asyncio.to_thread(append_snapshot, config.state_dir, snapshot))
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                # Keep ownership until the file write has ended, so the final
+                # flush cannot race a detached rotation in a cancelled thread.
+                await asyncio.gather(write, return_exceptions=True)
+                raise
+            except (OSError, ValueError):
+                performance.counts['log_write_failures'] += 1
+        async def statistics_loop():
+            while True:
+                await asyncio.sleep(config.performance_log_interval_seconds)
+                await save_statistics()
         try:
             # Establish the reserve guard before accepting traffic instead of
             # returning 429 until the first periodic check five seconds later.
             await probe_resources()
             task = asyncio.create_task(sweep())
+            if config.performance_log_interval_seconds:
+                statistics_task = asyncio.create_task(statistics_loop())
             yield
         finally:
+            if statistics_task is not None:
+                statistics_task.cancel()
+                await asyncio.gather(statistics_task, return_exceptions=True)
+                await save_statistics()
             if task is not None:
                 task.cancel()
                 try:
@@ -320,6 +397,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         app.add_middleware(IngressLimit, limit=config.max_num_seqs+config.admission_queue_size,
                            key=public_key, state=app.state, reject=reject_ingress,
                            timeout=config.request_timeout_seconds)
+    app.add_middleware(RequestCounter, stats=performance)
 
     @app.get("/health")
     async def health():
@@ -333,13 +411,15 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error("backend unavailable", 503, "server_error")
 
     def authorized(request):
-        return hmac.compare_digest(request.headers.get("authorization", "").encode(),
-                                   f"Bearer {public_key}".encode())
+        return request_authorized(request.headers.raw, public_key.encode(),
+                                  anthropic_path=request.url.path in anthropic.ANTHROPIC_PATHS)
 
     def state_snapshot():
         value = admission.snapshot(clock())
         if not config.adaptive_admission:
-            value.update(active_sequences=active, reserved_tokens=None, reason='static_legacy', waiting_requests=0)
+            objective = 'idle' if static_requests == 0 else 'latency' if static_requests == 1 else 'throughput'
+            value.update(active_sequences=active, active_requests=static_requests, workload_objective=objective,
+                         reserved_tokens=None, reason='static_legacy', waiting_requests=0)
         return value
 
     @app.get('/v1/oryn/status')
@@ -347,7 +427,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if not authorized(request):
             return error('invalid API key', 401, 'authentication_error')
         async with lock:
-            return {**state_snapshot(), 'preparing_requests': preparing,
+            return {**state_snapshot(), 'performance': performance.snapshot(time.monotonic()), 'retention_mode': config.retention, 'kv_retention_enabled': caching, 'preparing_requests': preparing,
                     'ingress_requests': getattr(getattr(app.state, 'ingress', None), 'active', 0),
                     'ingress_limit': getattr(getattr(app.state, 'ingress', None), 'limit', None),
                     'resource_signal': resource_signal,
@@ -366,6 +446,15 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             lines = [f'oryn_{name} {snapshot[name]}' for name in names if snapshot[name] is not None]
             lines += [f'oryn_requests_{name}_total {value}' for name, value in snapshot['counts'].items()]
             lines += [f'oryn_cache_{name}_total {value}' for name, value in cache_counts.items()]
+            measured = performance.snapshot(time.monotonic())
+            for name in ('input_tokens', 'output_tokens', 'input_tokens_per_second', 'output_tokens_per_second',
+                         'total_tokens_per_second', 'ttft_p50_seconds', 'ttft_mean_seconds', 'fastest_ttft_seconds'):
+                if measured[name] is not None:
+                    lines.append(f'oryn_performance_{name} {measured[name]}')
+            native = measured['native_engine_throughput']
+            if native['peak'] is not None:
+                lines.append(f"oryn_engine_observed_peak_total_tokens_per_second {native['peak']['total_tokens_per_second']}")
+                lines.append(f"oryn_engine_observed_peak_window_seconds {native['peak']['window_seconds']}")
         return Response('\n'.join(lines)+'\n', media_type='text/plain')
 
     @app.get("/v1/models")
@@ -375,12 +464,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian"}]}
 
     async def release(cost=1, ticket=None, outcome='completed'):
-        nonlocal active, mm_dirty
+        nonlocal active, static_requests, mm_dirty
         async with lock:
             active -= cost
+            if ticket is None:
+                static_requests -= 1
             if ticket is not None:
                 admission.finish(ticket, clock(), outcome)
-            if active == 0 and mm_used and not caching:
+            if active == 0 and mm_used and not image_retention:
                 mm_dirty = True
                 try:
                     await clear_multimodal()
@@ -439,29 +530,33 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         except TimeoutError:
             return error('request deadline exceeded', 504, 'server_error', code='request_deadline_exceeded')
 
-    async def complete(request, deadline):
-        nonlocal active, mm_used, preparing
+    async def complete(request, deadline, *, chat_body=None):
+        nonlocal active, static_requests, mm_used, preparing
+        received_at = deadline - config.request_timeout_seconds
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         if maintenance_failed:
             return error('admission cleanup failed; restart required', 503, 'server_error')
-        data = bytearray()
+        backend_path = '/v1/chat/completions' if chat_body is not None else request.url.path
+        body = chat_body
+        if body is None:
+            data = bytearray()
+            try:
+                async for chunk in request.stream():
+                    data.extend(chunk)
+                    if len(data) > config.max_body_bytes:
+                        return error("request too large", 413)
+            except ClientDisconnect:
+                return error("client disconnected", 400)
+            try:
+                body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
+                if not isinstance(body, dict):
+                    raise ValueError()
+                validate_unicode(body)
+            except (ValueError, UnicodeError, RecursionError):
+                return error("invalid JSON object", 400)
         try:
-            async for chunk in request.stream():
-                data.extend(chunk)
-                if len(data) > config.max_body_bytes:
-                    return error("request too large", 413)
-        except ClientDisconnect:
-            return error("client disconnected", 400)
-        try:
-            body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
-            if not isinstance(body, dict):
-                raise ValueError()
-            validate_unicode(body)
-        except (ValueError, UnicodeError, RecursionError):
-            return error("invalid JSON object", 400)
-        try:
-            body, normalized = normalize(body, request.url.path, config.api_compatibility)
+            body, normalized = normalize(body, backend_path, config.api_compatibility)
         except (ValueError, TypeError, KeyError, RecursionError):
             return error("invalid request or ambiguous tool-call format", 400)
         if body.get("model", config.served_model_name) != config.served_model_name:
@@ -485,7 +580,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 return error(f"{name} exceeds configured range", 400)
         if "max_tokens" in body and "max_completion_tokens" in body:
             return error("supply only one output token limit", 400)
-        if request.url.path.endswith("/chat/completions"):
+        if backend_path == "/v1/chat/completions":
             if "prompt" in body:
                 return error("chat requests use messages, not prompt", 400)
             messages = body.get("messages")
@@ -526,7 +621,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error("completion requires a single prompt and no messages", 400)
         if config.system_prompt_enabled:
             server_prompt = render_system_prompt(config.system_prompt)
-            if request.url.path.endswith('/chat/completions'):
+            if backend_path == '/v1/chat/completions':
                 inject_system_prompt(body['messages'], server_prompt)
             else:
                 body['prompt'] = server_prompt + '\n\n' + body['prompt']
@@ -567,9 +662,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         if caching:
             # Session IDs are namespaces within the authenticated deployment, not identities.
             # Without a session header, each request is isolated and cannot reuse another request's cache.
-            session = request.headers.get("x-budian-session", secrets.token_hex(32))
-            if len(session) > 256:
+            session = request.headers.get("x-budian-session")
+            if session is not None and len(session) > 256:
                 return error("session header too long", 400)
+            if session is None or not session.strip():
+                session = secrets.token_hex(32)
         if not config.adaptive_admission and lock.locked():
             return error("cache maintenance in progress", 429, "rate_limit_error")
         if config.adaptive_admission:
@@ -600,21 +697,29 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     except httpx.HTTPError:
                         return error("cache reset unavailable", 503, "server_error")
                 active += cost
+                static_requests += 1
         # No await between reservation and installing its finalizer.
         upstream = None
+        log_write = None
         handed_off = False
         finalized = False
         outcome = 'failed'
+        observed_ttft, observed_usage = None, None
         async def finalize():
             nonlocal finalized
             if finalized:
                 return
             finalized = True
             try:
+                if log_write is not None:
+                    await asyncio.gather(log_write, return_exceptions=True)
                 if upstream is not None:
                     await upstream.aclose()
             finally:
-                await release(cost, ticket, outcome)
+                try:
+                    await release(cost, ticket, outcome)
+                finally:
+                    performance.record(outcome, time.monotonic() - received_at, observed_ttft, observed_usage)
 
         async def backend_io(awaitable):
             """Watch disconnect only after the request body has been consumed."""
@@ -662,19 +767,12 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                     for part in message["content"]:
                         if part["type"] == "image_url":
                             mm_used = True
-                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching else secrets.token_hex(32)
-            if config.retention == "logs_and_kv":
-                path = Path(config.state_dir) / "requests.jsonl"
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    os.close(fd)
-                    raise ValueError("request log must be a regular file")
-                os.fchmod(fd, 0o600)
-                with os.fdopen(fd, "a") as f:
-                    f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
+                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching and image_retention else secrets.token_hex(32)
+            if config.retention in {'data_retention', 'logs_and_kv'}:
+                log_write = asyncio.create_task(asyncio.to_thread(append_request_log, config.state_dir, body, request_log_lock))
+                await asyncio.shield(log_write)
             started_io = time.monotonic()
-            upstream = await backend_io(client.send(client.build_request("POST", request.url.path, json=body), stream=True))
+            upstream = await backend_io(client.send(client.build_request("POST", backend_path, json=body), stream=True))
             if upstream.status_code >= 400:
                 code = upstream.status_code if upstream.status_code in {400, 403, 404, 413, 429, 503, 504} else 502
                 if code == 429:
@@ -692,13 +790,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 response_headers["X-Budian-Safety"] = upstream.headers["x-budian-safety"]
             if body.get("stream"):
                 async def chunks():
-                    nonlocal outcome
+                    nonlocal outcome, observed_ttft, observed_usage
                     timing = StreamTiming(cost)
                     gate = SSEGate()
                     try:
                         async with asyncio.timeout(max(0, deadline - time.monotonic())):
                             async for chunk in upstream.aiter_bytes():
                                 if timing.feed(chunk):
+                                    observed_ttft = time.monotonic() - received_at
                                     async with lock:
                                         admission.first_token(time.monotonic() - started_io, clock())
                                 relayed = gate.feed(chunk)
@@ -706,27 +805,28 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                                     yield relayed
                                 if gate.saw_done:
                                     break
+                        observed_usage = timing.usage
                         if timing.error:
                             outcome = 'failed'
                         elif timing.terminal:
                             outcome = 'completed'
-                        elif timing.disabled:
-                            # Large valid SDK packets still pass through unchanged.
-                            outcome = 'stream_terminal_unobserved'
                         else:
                             outcome = 'failed'
-                            yield b'data: {"error":{"message":"upstream stream ended without a terminal result","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                            # A forwarded partial oversized line must not absorb
+                            # the subsequent error event into the same SSE line.
+                            separator = b'\n\n' if gate.long_line else b''
+                            yield separator + b'data: {"error":{"message":"upstream stream ended without a terminal result","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                             return
                         yield b'data: [DONE]\n\n'
                     except (TimeoutError, httpx.TimeoutException):
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"request deadline exceeded","type":"server_error","code":"504"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"request deadline exceeded","type":"server_error","code":"504"}}\n\ndata: [DONE]\n\n'
                     except httpx.HTTPError:
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"upstream stream interrupted","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                     except Exception:
                         outcome = 'failed'
-                        yield b'data: {"error":{"message":"upstream stream failed","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
+                        yield (b'\n\n' if gate.long_line else b'') + b'data: {"error":{"message":"upstream stream failed","type":"server_error","code":"502"}}\n\ndata: [DONE]\n\n'
                 handed_off = True
                 outcome = 'cancelled'
                 return ManagedStreamingResponse(chunks(), cleanup=finalize, media_type="text/event-stream", headers=response_headers)
@@ -738,6 +838,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             except (ValueError, RecursionError):
                 return error('invalid upstream response', 502, 'server_error')
             outcome = 'completed'
+            observed_usage = usage_counts(result.get('usage'))
             return Response(content, media_type="application/json", headers=response_headers)
         except ClientDisconnect:
             outcome = 'cancelled'
@@ -752,6 +853,64 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         finally:
             if not handed_off:
                 await asyncio.shield(finalize())
+
+    @app.post(anthropic.MESSAGES_PATH)
+    @app.post(anthropic.COUNT_TOKENS_PATH)
+    async def messages(request: Request):
+        deadline = time.monotonic() + config.request_timeout_seconds
+        count_only = request.url.path == anthropic.COUNT_TOKENS_PATH
+        if not authorized(request):
+            return anthropic_error('invalid API key', 401)
+        try:
+            async with asyncio.timeout(config.request_timeout_seconds):
+                data = bytearray()
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > config.max_body_bytes:
+                        return anthropic_error('request too large', 413)
+                    data.extend(chunk)
+                try:
+                    raw = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
+                    validate_unicode(raw)
+                    body = anthropic.to_chat(raw, count_only=count_only)
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                    return anthropic_error('invalid or unsupported Messages request', 400)
+                if count_only:
+                    return await count_message_tokens(body)
+                stops = body.get('stop', [])
+                result = await complete(request, deadline, chat_body=body)
+                if result.status_code >= 400:
+                    message = json.loads(result.body)['error']['message']
+                    return anthropic_error(message, result.status_code, result.headers)
+                headers = {k: v for k, v in result.headers.items() if k not in {'content-type', 'content-length'}}
+                if isinstance(result, ManagedStreamingResponse):
+                    return ManagedStreamingResponse(
+                        anthropic.stream_from_chat(result.body_iterator, config.served_model_name, stops),
+                        cleanup=result.cleanup, media_type='text/event-stream', headers=headers)
+                try:
+                    content = anthropic.from_chat(json.loads(result.body), config.served_model_name, stops)
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                    return anthropic_error('invalid upstream response', 502)
+                return JSONResponse(content, headers=headers)
+        except TimeoutError:
+            return anthropic_error('request deadline exceeded', 504)
+        except ClientDisconnect:
+            return anthropic_error('client disconnected', 499)
+
+    async def count_message_tokens(body):
+        if body['model'] != config.served_model_name:
+            return anthropic_error('unknown model', 404)
+        if selected(config) != 'vllm':
+            return anthropic_error('token counting is unavailable on this backend', 501)
+        if body.get('tool_choice') not in (None, 'auto'):
+            return anthropic_error('token counting requires automatic tool choice', 400)
+        if estimated_prompt(body, config.max_model_len).source.startswith('visual'):
+            return anthropic_error('token counting supports text only', 400)
+        if config.system_prompt_enabled:
+            inject_system_prompt(body['messages'], render_system_prompt(config.system_prompt))
+        result = await backend_token_count(body, client, config.admission_tokenize_timeout_seconds)
+        if result is None:
+            return anthropic_error('tokenizer unavailable', 503)
+        return JSONResponse({'input_tokens': result[0]}, headers={'Cache-Control': 'no-store'})
 
     @app.post("/v1/responses")
     async def responses(request: Request):

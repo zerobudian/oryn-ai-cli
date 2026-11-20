@@ -52,7 +52,7 @@ oryn config set admission_token_budget 131072
 
 ## MTP、回退与最近就绪配置
 
-原生 adaptive verification 已有测得 draft/verify 费用曲线。本轮读取原生 drafted/accepted 累计指标的增量，只能说明接受率，不能证明加速。锁定上游没有提供安全的逐请求网关热调接口，因此不新增假的 MTP 热开关。
+原生 adaptive verification 已有测得 draft/verify 费用曲线。本轮读取原生 drafted/accepted 累计指标的增量，只能说明接受率，不能证明加速。仅接受同一标签的一组单引擎序列；缺失、多引擎、标签不匹配、异常或陈旧数据会清除旧基线并显示未知/过期，计数重置和没有新草稿也不会沿用旧接受率。静态准入模式仍可展示此诊断。锁定上游没有提供安全的逐请求网关热调接口，因此不新增假的 MTP 热开关。
 
 新增 [CPU 上游优化](../upstream/patches/README.md)：单步概率不再做多余累乘，复用已算出的非草稿 token 总量。默认只在全 SM120、adaptive MTP、draft 上限为 1、专项优化开启且上游源哈希匹配时绑定对应 CPU 方法；多步、其他设备或未知版本走原方法。多步 CPU 对照有波动，不把同一候选无条件推广。可以 `--no-mtp-cpu-cost-optimization` 关闭。它不修改 CUDA kernel、采样概率、权重格式或安装文件，CPU 测量不代表 GPU 加速。
 

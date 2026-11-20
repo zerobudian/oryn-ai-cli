@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from budian.cli import main
 from budian.config import Config, load
 from budian.runtime import command, preflight
-from budian.speculation import plan, source_support, installed_support
+from budian.speculation import plan, source_support, installed_support, source_family_support
 from tools.validate_gpu import engine_kwargs
 from test_core import fixture
 
@@ -18,7 +18,9 @@ class SpeculationTests(unittest.TestCase):
     def test_default_is_adaptive_when_mtp_enabled_and_off_otherwise(self):
         config = Config()
         self.assertTrue(config.mtp_adaptive_verification)
-        self.assertEqual(plan(config, {}), {"speculative_config": None, "engine_options": {}, "environment": {}, "mode": "disabled"})
+        default_plan = plan(config, {})
+        self.assertEqual(default_plan['mode'], 'disabled')
+        self.assertEqual(default_plan['selection']['reason'], 'model_not_configured')
         config.mtp_enabled = True
         config.mtp_draft_tokens = 4
         result = plan(config, {})
@@ -43,6 +45,82 @@ class SpeculationTests(unittest.TestCase):
                 plan(config, {"VLLM_USE_V2_MODEL_RUNNER": runner})
         config.mtp_profile_context_len = 512
         self.assertEqual(plan(config, {"VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN": "1025"})["environment"]["VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN"], "512")
+
+    def test_auto_detection_requires_declared_layers_complete_groups_and_vllm_loader(self):
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            config=Config(); config.repository.path=str(root)
+            model={'model_type':'qwen3_5_text','mtp_num_hidden_layers':1}
+            (root/'config.json').write_text(json.dumps(model))
+            names=['mtp.fc.weight','mtp.norm.weight','mtp.pre_fc_norm_hidden.weight',
+                   'mtp.pre_fc_norm_embedding.weight','mtp.layers.0.self_attn.q_proj.weight',
+                   'mtp.layers.0.mlp.gate_proj.weight']
+            def write_weights(items):
+                header={name:{'dtype':'BF16','shape':[1],'data_offsets':[2*i,2*i+2]} for i,name in enumerate(items)}
+                raw=json.dumps(header).encode()
+                (root/'model.safetensors').write_bytes(struct.pack('<Q',len(raw))+raw+b'\0'*(2*len(items)))
+            write_weights(names)
+            with patch('budian.speculation.installed_support',return_value=True), \
+                 patch('budian.speculation.installed_family_support',return_value=True):
+                with patch('budian.model.digest',side_effect=AssertionError('auto probe must not hash tokenizer files')):
+                    actual=plan(config,{})
+                self.assertEqual(actual['mode'],'adaptive')
+                self.assertTrue(actual['selection']['enabled'])
+                self.assertEqual(actual['selection']['evidence'],'structural_only_not_quality_or_speedup')
+                cmd = command(config,{}, {'options':{},'selected_gpus':[]})
+                self.assertEqual(json.loads(cmd[cmd.index('--speculative-config')+1])['method'],'mtp')
+                self.assertEqual(engine_kwargs(config, {'options':{},'problems':[]})['speculative_config']['method'],'mtp')
+                from dataclasses import replace
+                from budian.optimization import tuning_grid
+                from test_optimization import gpu
+                config.enforce_eager=True
+                for item in tuning_grid(config, {'gpus':[gpu(0,'12.0')]})['candidates']:
+                    self.assertEqual(plan(replace(config, **item['settings']), {})['mode'], 'disabled')
+                config.enforce_eager=None
+                write_weights(names[:-1])
+                self.assertEqual(plan(config,{})['selection']['reason'],'native_mtp_weight_groups_missing')
+                write_weights(names[:-1]+['mtp.layers.0.mlp.gate_proj.weight_scale'])
+                self.assertEqual(plan(config,{})['selection']['reason'],'native_mtp_weight_groups_missing')
+                write_weights(names)
+                (root/'adapter_config.json').write_text('{}')
+                self.assertEqual(plan(config,{})['selection']['reason'],'merged_checkpoint_required')
+                (root/'adapter_config.json').unlink()
+                self.assertEqual(plan(config,{'VLLM_USE_V2_MODEL_RUNNER':'0'})['mode'],'disabled')
+                config.mtp_enabled=False
+                self.assertEqual(plan(config,{})['mode'],'disabled')
+            config.mtp_enabled=None
+            with patch('budian.speculation.installed_support',return_value=True), \
+                 patch('budian.speculation.installed_family_support',return_value=False):
+                self.assertEqual(plan(config,{})['selection']['reason'],'inspected_model_mtp_loader_unavailable')
+            with patch('budian.speculation.installed_support',return_value=False), \
+                 patch('budian.speculation.installed_family_support',return_value=True):
+                self.assertEqual(plan(config,{})['selection']['reason'],'inspected_native_framework_support_unavailable')
+                config.mtp_adaptive_verification=False
+                self.assertEqual(plan(config,{})['mode'],'fixed')
+
+    def test_locked_upstream_contains_the_audited_model_loaders(self):
+        upstream = os.environ.get('ORYN_VLLM_SOURCE')
+        root = Path(upstream) / 'vllm' if upstream else Path('/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm')
+        if upstream and not root.is_dir():
+            self.fail('configured upstream source is unavailable')
+        if not root.is_dir():
+            self.skipTest('fixed upstream source unavailable')
+        for family in ('qwen3_5','qwen3_5_text','qwen3_5_moe','qwen3_5_moe_text','qwen3_next'):
+            with self.subTest(family=family):
+                self.assertTrue(source_family_support(root,family))
+
+    def test_auto_loader_probe_requires_executable_registry_and_class(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); models=root/'model_executor/models'; models.mkdir(parents=True)
+            (root/'config').mkdir()
+            registry=models/'registry.py'; loader=models/'qwen3_5_mtp.py'; speculative=root/'config/speculative.py'
+            registry.write_text("mapping={'Qwen3_5MTP': ('qwen3_5_mtp', 'Qwen3_5MTP')}\n")
+            loader.write_text('class Qwen3_5MTP:\n    pass\n')
+            speculative.write_text("types=('qwen3_5_text', 'Qwen3_5MTP', 'mtp')\n")
+            self.assertTrue(source_family_support(root,'qwen3_5_text'))
+            registry.write_text("# 'Qwen3_5MTP': ('qwen3_5_mtp', 'Qwen3_5MTP')\n")
+            self.assertFalse(source_family_support(root,'qwen3_5_text'))
 
     def test_config_validation_migration_and_manual_opt_out(self):
         for kwargs in ({"mtp_adaptive_verification": "true"}, {"mtp_profile_context_len": True},

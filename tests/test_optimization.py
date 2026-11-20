@@ -1,4 +1,7 @@
 import unittest
+import tempfile
+import json
+from pathlib import Path
 from budian.config import Config
 from budian.optimization import resolve, selected_devices, tuning_grid
 from budian.runtime import command
@@ -10,6 +13,26 @@ def gpu(index, cap, mib=24576, name="synthetic GPU"):
 
 
 class OptimizationTests(unittest.TestCase):
+    def test_ada_int4_enables_architecture_policy_without_changing_packing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config=Config(max_num_seqs=32)
+            config.repository.path=directory
+            path=Path(directory)/'config.json'
+            hardware={'gpus':[gpu(0,'8.9',49152)]}
+            for method in ('awq','gptq'):
+                path.write_text(json.dumps({'quantization_config':{'quant_method':method,'bits':4,'group_size':128}}))
+                plan=resolve(config,hardware)
+                self.assertEqual(plan['profile'],'ada')
+                self.assertEqual(plan['options']['max_num_batched_tokens'],8192)
+                self.assertEqual(plan['int4_checkpoint']['method'],method)
+                self.assertNotIn('--quantization',command(config,{},plan))
+            for quant in ({'quant_method':'fp8'}, {'quant_method':'gptq','bits':8},
+                          {'quant_method':'awq','bits':True}, {'quant_method':'unknown','bits':4}):
+                path.write_text(json.dumps({'quantization_config':quant}))
+                self.assertEqual(resolve(config,hardware)['profile'],'portable')
+            path.write_text(json.dumps({'quantization_config':{'quant_method':'awq','bits':4}}))
+            self.assertEqual(resolve(Config(repository=config.repository,performance_profile='portable'),hardware)['options'],{})
+
     def test_40_series_and_blackwell_families_are_distinct(self):
         for cap, expected in [("10.0", "blackwell_sm100"), ("12.0", "blackwell_sm120"), ("12.1", "blackwell_sm120")]:
             plan = resolve(Config(), {"gpus": [gpu(0, cap)]})
@@ -58,7 +81,7 @@ class OptimizationTests(unittest.TestCase):
         self.assertTrue(resolve(Config(), {"gpus": [gpu(0, "7.5")]} )["problems"])
 
     def test_native_safety_uses_middleware_no_classifier_url(self):
-        c = Config(safety_backend="decider_08")
+        c = Config(safety_backend="decider_08", retention="data_retention")
         cmd = command(c, {}, resolve(c, {"gpus": []}))
         self.assertIn("budian.local_safety.LocalSafetyMiddleware", cmd)
         with self.assertRaises(ValueError):

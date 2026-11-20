@@ -6,6 +6,7 @@ import csv
 import io
 import math
 from .optimization import selected_devices
+from .modes import gpu_target, host_reserve
 
 GIB = 1 << 30
 
@@ -66,32 +67,51 @@ def memory_snapshot():
             current = int(Path('/sys/fs/cgroup/memory/memory.usage_in_bytes').read_text())
             total = min(total, limit)
             available = min(available, max(0, limit - current))
-    return {'total_bytes': total, 'available_bytes': available,
+    filesystem = None
+    mounts = Path('/proc/self/mountinfo')
+    if mounts.exists():
+        for line in mounts.read_text().splitlines():
+            before, separator, after = line.partition(' - ')
+            if separator and len(before.split()) >= 5 and before.split()[4] == '/dev/shm':
+                filesystem = after.split()[0] if after.split() else None
+    return {'total_bytes': total, 'available_bytes': available, 'shm_filesystem': filesystem,
             'shm_free_bytes': shutil.disk_usage('/dev/shm').free}
 
 
 def plan(config, memory=None):
     if config.cpu_kv_cache_gib == 0:
         return {'enabled': False, 'engine_options': {}}
-    if config.retention == 'zdr':
-        raise ValueError('CPU KV retention is incompatible with ZDR; explicitly select retention=kv')
+    if not config.kv_retention_enabled:
+        raise ValueError('CPU KV offload requires enabled KV retention')
     memory = memory_snapshot() if memory is None else memory
+    if config.retention in ('zdr', 'kv') and memory.get('shm_filesystem') not in {'tmpfs', 'ramfs'}:
+        raise ValueError('ZDR CPU KV requires verified RAM-backed /dev/shm; no disk fallback is allowed')
     cap = max(0, min(memory['total_bytes'] // 2,
-                     memory['available_bytes'] - gib_bytes(config.host_ram_reserve_gib),
+                     memory['available_bytes'] - gib_bytes(host_reserve(config)),
                      int(memory['shm_free_bytes'] * .8)))
     budget = cap if config.cpu_kv_cache_gib is None else gib_bytes(config.cpu_kv_cache_gib)
     if budget < GIB or budget > cap:
         raise ValueError('CPU KV pool must fit RAM/cgroup and /dev/shm with reserve, minimum 1 GiB; enlarge shm or reduce the budget')
     return {'enabled': True, 'cpu_bytes': budget,
+            'storage_medium': 'ram_backed_shm' if memory.get('shm_filesystem') in ('tmpfs', 'ramfs') else 'shm_unverified',
             'engine_options': {'kv_transfer_config': {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
-                'kv_connector_extra_config': {'cpu_bytes_to_use': budget, 'eviction_policy': 'lru', 'offload_prompt_only': False}}},
+                'kv_connector_extra_config': {'spec_name': 'CPUOffloadingSpec', 'cpu_bytes_to_use': budget, 'eviction_policy': 'lru', 'offload_prompt_only': False}}},
             'gpu_cycle_seconds': config.gpu_kv_cycle_seconds, 'host_cycle_seconds': config.host_kv_cycle_seconds,
             'semantics': 'native block offload/load and LRU, bounded pool with global generation cleanup'}
 
 
 def gpu_utilization(config, devices):
     if config.cpu_kv_cache_gib == 0:
-        return config.gpu_memory_utilization
+        target = gpu_target(config)
+        if not devices:
+            return target
+        if any(not all(math.isfinite(g[k]) for k in ('free_mib', 'total_mib')) or
+               g['total_mib'] <= 0 or not 0 <= g['free_mib'] <= g['total_mib'] for g in devices):
+            raise ValueError('invalid GPU memory budget telemetry')
+        result = min(target, *((g['free_mib'] - 2048) / g['total_mib'] for g in devices))
+        if result <= 0:
+            raise ValueError('insufficient available VRAM for the 2 GiB startup reserve')
+        return result
     if not devices:
         raise ValueError('GPU capacity required to reserve VRAM for CPU KV mode')
     if any(not all(math.isfinite(g[k]) for k in ('free_mib', 'total_mib')) or
@@ -99,7 +119,7 @@ def gpu_utilization(config, devices):
         raise ValueError('invalid GPU memory budget telemetry')
     ratios = [min(.9, (g['total_mib'] - 2048) / g['total_mib'],
                   (g['free_mib'] - 2048) / g['total_mib']) for g in devices]
-    result = min(config.gpu_memory_utilization, *ratios)
+    result = min(gpu_target(config), *ratios)
     if result <= 0:
         raise ValueError('insufficient available VRAM for the 2 GiB startup reserve')
     return result
@@ -108,7 +128,8 @@ def gpu_utilization(config, devices):
 def runtime_pressure(config):
     """Periodic admission guard, not an atomic guarantee against external allocations."""
     memory = memory_snapshot()
-    host = memory['available_bytes'] < gib_bytes(config.host_ram_reserve_gib) or memory['available_bytes'] < memory['total_bytes'] * .1
+    fraction = .05 if config.serving_mode == 'ultra' else .1
+    host = memory['available_bytes'] < gib_bytes(host_reserve(config)) or memory['available_bytes'] < memory['total_bytes'] * fraction
     result = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,memory.total,memory.free', '--format=csv,noheader,nounits'],
                             check=True, capture_output=True, text=True, timeout=2)
     try:
@@ -123,5 +144,5 @@ def runtime_pressure(config):
     if any(not all(math.isfinite(g[k]) for k in ('free_mib', 'total_mib')) or
            g['total_mib'] <= 0 or not 0 <= g['free_mib'] <= g['total_mib'] for g in devices):
         raise ValueError('invalid GPU memory telemetry')
-    gpu = any(g['free_mib'] < 2048 or g['free_mib'] < g['total_mib'] * .1 for g in devices)
+    gpu = any(g['free_mib'] < 2048 or g['free_mib'] < g['total_mib'] * fraction for g in devices)
     return host or gpu

@@ -33,7 +33,12 @@ class CoreTests(unittest.TestCase):
                        {'system_prompt': 'x' * 32769}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 Config(**kwargs).validate()
-
+    def test_default_api_port_and_explicit_legacy_port(self):
+        self.assertEqual(Config().validate().port, 6006)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'config.json'
+            path.write_text(json.dumps({'port': 8000}))
+            self.assertEqual(load(path).port, 8000)
 
     def test_invalid_model_metadata_has_clear_validation_errors(self):
         with tempfile.TemporaryDirectory() as d:
@@ -153,7 +158,22 @@ class CoreTests(unittest.TestCase):
             self.assertIn("precision_map must cover every actual tensor exactly", result["problems"])
             cmd = command(c, {})
             self.assertNotIn("--quantization", cmd)
-            self.assertIn("--no-enable-prefix-caching", cmd)
+            self.assertIn("--enable-prefix-caching", cmd)
+
+    def test_requested_awq_experiment_requires_separate_gpu_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root)
+            c = Config(evidence_path=str(root / 'missing.json'), verification_mode='verified')
+            c.repository.path = directory
+            hardware = {'gpus': [], 'packages': {'vllm': None, 'torch': None}}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch.dict('os.environ', {'ORYN_AWQ_CHUNKED_REPACK': '1'}):
+                result = preflight(c)
+            self.assertTrue(result['expected_environment']['awq_chunked_repack']['requested'])
+            self.assertIn('verification missing: awq_chunked_installed_source', result['problems'])
+            self.assertIn('verification missing: awq_chunked_cuda_bitwise', result['problems'])
+            self.assertIn('verification missing: awq_chunked_loading_stability', result['problems'])
 
 
 if __name__ == "__main__":

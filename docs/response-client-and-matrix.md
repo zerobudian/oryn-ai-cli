@@ -24,7 +24,9 @@ async with client.responses.stream(model="budian", input="你好") as stream:
 
 ## 串行四组 CUDA forward 烟测
 
-复制 `examples/acceptance-matrix.json`，填写四组真实本地 config 和非私密 JSONL cases 路径。模板保留空值，不猜模型来源。权重标签仅 FP8/MXFP4，KV 仅显式 bfloat16/fp8；config 必须与所填 KV 一致。未知实际精度仍须检查每个 worker 的 loaded_methods 报告，标签本身不是权重格式证明。
+复制 `examples/acceptance-matrix.json`，填写四组真实本地 config 和非私密 JSONL cases 路径。模板保留空值，不猜模型来源。权重标签仅 INT4/MXFP4，KV 仅显式 bfloat16/fp8；config 必须与所填 KV 一致。未知实际精度仍须检查每个 worker 的 loaded_methods 报告，标签本身不是权重格式证明。INT4 和 MXFP4 往往需要不同 GPU，逐设备分别执行适用组合；空缺或无法运行的组合须如实报告，不能把计划当成通过。NVFP4 保留兼容入口，不属于此矩阵。
+
+可分别使用 `--weights int4` 和 `--weights mxfp4`，每次仅计划或执行该格式的两种 KV；不适用的另一格式配置可以留空。分别生成独立报告并人工汇总；单卡上的两组通过不等于四组或完整质量验收。
 
 ```bash
 # 默认仅检查计划；模板未配置会明确 blocked，退出码 2。

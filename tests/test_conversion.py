@@ -10,6 +10,36 @@ from budian.conversion import template
 NUMERIC = importlib.util.find_spec("torch") is not None and importlib.util.find_spec("safetensors") is not None
 
 
+class PackedSourceTests(unittest.TestCase):
+    def test_unlabelled_packed_tensor_is_rejected_before_recipe_generation(self):
+        import struct
+        from test_core import fixture
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);fixture(root)
+            header=json.dumps({'model.layers.0.q_proj.qweight':{
+                'dtype':'I32','shape':[1],'data_offsets':[0,4]}}).encode()
+            (root/'model.safetensors').write_bytes(struct.pack('<Q',len(header))+header+b'\x00'*4)
+            with self.assertRaisesRegex(ValueError,'packed integer'):
+                template(root)
+
+    def test_declared_int4_export_cannot_lose_quantization_metadata_in_mx_conversion(self):
+        from test_core import fixture
+        from budian.conversion import convert
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)/'base';root.mkdir();fixture(root)
+            config_path=root/'config.json'
+            config=json.loads(config_path.read_text())
+            for method in ('awq','gptq'):
+                config['quantization_config']={'quant_method':method,'bits':4,'group_size':128}
+                config_path.write_text(json.dumps(config))
+                with self.assertRaisesRegex(ValueError,'native loader'):
+                    template(root)
+                destination=Path(directory)/'output'
+                with self.assertRaisesRegex(ValueError,'native loader'):
+                    convert(root,{},destination)
+                self.assertFalse(destination.exists())
+
+
 @unittest.skipUnless(NUMERIC, "install conversion extra for CPU numeric tests")
 class ConversionTests(unittest.TestCase):
     def setUp(self):

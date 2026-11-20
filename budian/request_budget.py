@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 
 import httpx
+from .performance import usage_counts
 
 from .backends import selected
 
@@ -41,24 +42,32 @@ async def prompt_budget(body, config, client):
     # Leave final enforcement to generation rather than label a different render exact.
     if body.get('tool_choice') not in (None, 'auto'):
         return estimate
+    count = await backend_token_count(body, client, config.admission_tokenize_timeout_seconds)
+    if count is not None:
+        tokens, maximum = count
+        return PromptBudget(tokens, True, min(estimate.context_limit, maximum), 'backend_tokenize')
+    return estimate
+
+
+async def backend_token_count(body, client, timeout):
     payload = {key: body[key] for key in ('model', 'messages', 'prompt', 'tools') if key in body}
     try:
-        async with asyncio.timeout(config.admission_tokenize_timeout_seconds):
+        async with asyncio.timeout(timeout):
             async with client.stream('POST', '/tokenize', json=payload) as response:
                 if response.status_code != 200:
-                    return estimate
+                    return None
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)
                     if len(data) > 8 * 1024 * 1024:
-                        return estimate
+                        return None
                 result = json.loads(data)
         count, maximum = result.get('count'), result.get('max_model_len')
         if type(count) is int and count >= 0 and type(maximum) is int and maximum > 0:
-            return PromptBudget(count, True, min(estimate.context_limit, maximum), 'backend_tokenize')
+            return count, maximum
     except (httpx.HTTPError, TimeoutError, ValueError, AttributeError, RecursionError):
         pass
-    return estimate
+    return None
 
 
 class StreamTiming:
@@ -71,6 +80,7 @@ class StreamTiming:
         self.error = False
         self.disabled = False
         self.dropping_line = False
+        self.usage = None
 
     @property
     def terminal(self):
@@ -96,6 +106,9 @@ class StreamTiming:
                 continue  # A sentinel without a finish/error packet is not success.
             try:
                 item = json.loads(line[5:])
+                observed_usage = usage_counts(item.get('usage'))
+                if observed_usage is not None:
+                    self.usage = observed_usage
                 if item.get('error'):
                     self.error = True
                 for choice in item.get('choices', []):

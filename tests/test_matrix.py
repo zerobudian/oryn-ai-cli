@@ -33,7 +33,9 @@ class MatrixTests(unittest.TestCase):
             manifest=self.fixture(root)
             data=json.loads(manifest.read_text());data['groups'][0]['weights']='nvfp4';manifest.write_text(json.dumps(data))
             with self.assertRaises(ValueError):inspect_manifest(manifest)
-            data['groups'][0]['weights']='fp8';data['groups'][-1]=data['groups'][0];manifest.write_text(json.dumps(data))
+            data['groups'][0]['weights']='fp8';manifest.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):inspect_manifest(manifest)
+            data['groups'][0]['weights']='int4';data['groups'][-1]=data['groups'][0];manifest.write_text(json.dumps(data))
             with self.assertRaises(ValueError):inspect_manifest(manifest)
 
     def test_kv_mismatch_no_gpu_and_existing_output_are_explicit(self):
@@ -46,6 +48,19 @@ class MatrixTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):run(manifest,root/'blocked')
             path=root/'config-0.json';config=json.loads(path.read_text());config['kv_cache_dtype']='fp8';path.write_text(json.dumps(config))
             self.assertIn('config_kv_does_not_match_declared_group',inspect_manifest(manifest)[0]['blockers'])
+
+    def test_weight_filter_allows_two_kv_groups_without_other_weight_configs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);manifest=self.fixture(root)
+            data=json.loads(manifest.read_text())
+            for row in data['groups']:
+                if row['weights']=='mxfp4': row['config']=''
+            manifest.write_text(json.dumps(data))
+            result=run(manifest,root/'plan',weights='int4')
+            self.assertEqual(result['status'],'planned')
+            self.assertEqual([(row['weights_declared'],row['kv']) for row in result['groups']],
+                             [('int4','bfloat16'),('int4','fp8')])
+            self.assertEqual(result['acceptance'],'not_completed')
 
     def test_serial_reports_are_smoke_only_and_first_failure_stops_later_groups(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -25,8 +25,8 @@
 | NVIDIA 图片输入 | Base64 → vision → vLLM 多模态接口 | test_vision、请求内复用和图片预算、上游 limit-mm 契约；真实 SDK PNG 的 Chat/Responses detail 传输与冲突拒绝 | 目标模型视觉能力和 kernel/encoder 性能 |
 | Apple 文本与图像 | backend-plan/serve → MLX-LM / MLX-VLM | 真实库随机 tiny CPU 文本、encoder/projector/decoder forward；processor 一次、取消/清理回归 | Apple Silicon/Metal、实际 Oryn 与内存压力 |
 | 可选本地安全与超时放行 | safety-download/配置 → middleware 本地模型 | test_local_safety、历史公开权重真实 CPU 记录 | 已知准确率/时延问题未宣称通过；可关闭，超时默认放行 |
-| 服务生命周期、配置恢复 | start/status/stop/restore-ready-config → worker/runtime/recovery | 进程归属、状态权限、原子保存、不覆盖、watchdog 与 CPU 回归 | 最近就绪不等于质量/性能“最近最佳”；执行后 CUDA 故障不热换 kernel |
-| 性能/质量报告工具 | oryn-bench/oryn-eval、validate_gpu | test_benchmark/evaluation/gpu_harness；无结果不报告成功 | FP8/MXFP4 × BF16/FP8 KV 四组、needle、视觉、MTP、32K–128K/并发实测 |
+| 服务生命周期、配置恢复 | start/status/stop/restore-ready-config → worker/runtime/recovery；可生成 systemd 用户服务单元 | 进程归属、状态权限、原子保存、不覆盖、watchdog、systemd 单元语法与 CPU 回归 | systemd 服务需目标机器安装并配置启动环境，实际机器重启未验证；最近就绪不等于质量/性能“最近最佳”；执行后 CUDA 故障不热换 kernel |
+| 性能/质量报告工具 | oryn-bench/oryn-eval、validate_gpu | test_benchmark/evaluation/gpu_harness；无结果不报告成功 | INT4/MXFP4 × BF16/FP8 KV 四组、needle、视觉、MTP、32K–128K/并发实测 |
 | 完整源码/历史/许可证 | tools/delivery.py package/verify | ZIP 每文件哈希、Git bundle/fsck、双恢复一致、上游归档；安装包工具字节校验 | 云端仅元数据读回，除非另外下载，不声称云端字节哈希通过 |
 
 NVFP4 仍是原生兼容预留/推荐候选，**不进入本轮四组验收**。CPU 正确性和接口存在均不代表已测最快 GPU 路径。当前 SDK `responses.stream().get_final_response()` 仅收集 completed；需要处理长度截断时迭代 `response.incomplete` 事件，不把它改名为 completed。

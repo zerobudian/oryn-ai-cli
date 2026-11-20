@@ -4,13 +4,13 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 **用更少的资源，理解真实的人，做好真实的事。**
 
-> **推荐显卡：RTX 4090、RTX 5090 或 RTX PRO 6000 Blackwell。**
+> **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> 支持 Ada 和 Blackwell：RTX 4090 面向 INT4 模型，RTX 5090 和 RTX PRO 6000 Blackwell 面向 FP4 模型。当前 Ada 自动使用上游兼容路径，具体 kernel 和性能需按真实权重及显卡验证。BF16 或 FP8 可用于 KV。CPU KV 已接入原生卸载接口，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
+> Ada 专项方向转为 INT4，Blackwell 专项方向为 FP4；保留其他显卡源码。当前版本保留旧 FP8 兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4／INT4 权重，后续不再投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
 >
-> **模型状态：模型尚未完成训练，计划提供 INT4 和 FP4 量化版本；HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
+> **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
-> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。旧 FP8／FP4 测试矩阵作为历史兼容记录保留；新目标模型规划 INT4／FP4 权重与 BF16／FP8 KV。见 [推荐与接入边界](docs/nvfp4-compatibility.md)。
+> **目标模型为千问 27B MTP。** Ada 面向 INT4，Blackwell 面向 FP4。Blackwell 的 NVFP4 仅预留原生加载兼容，标准 FP4／MXFP4 为备选。旧 FP8 权重路径保留兼容，本项目的新模型计划提供 INT4 和 FP4。相关精度和 MTP 效果仍待硬件与权重验收。见 [模型路线](docs/next-phase-roadmap.md)和[精度说明](docs/nvfp4-compatibility.md)。
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
@@ -39,14 +39,20 @@ python -m pip install .
 # 前台运行，使用已合并、带正确量化配置的本地模型
 oryn serve /path/to/model --served-model-name budian --max-model-len 32768
 # 常用参数沿用 vLLM 习惯
-oryn serve /path/to/model --host 0.0.0.0 --port 8000 -tp 1 \
+oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
   --dtype bfloat16 --gpu-memory-utilization 0.85 \
   --tool-call-parser qwen3_coder --reasoning-parser qwen3
 ```
 
 `--tool-call-parser` 必须与实际模板和输出格式相符；未指定时从本地模板识别明确的 tool/think 标记，不按模型商品名猜测。可用 `--no-enable-auto-tool-choice` 关闭自动工具调用。
 
-首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:8000/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
+首次 serve 自动创建 budian.json，模型路径和参数保存到配置；首次未设置密钥时生成 `.budian/api-key`（0600），仅输出文件路径。OpenAI 客户端使用该文件中的密钥及 `http://127.0.0.1:6006/v1`。也可预先设置 `BUDIAN_API_KEY`，或使用 `--api-key`。前台 Ctrl-C 停止；后台仍支持 `start/status/stop`。
+
+监督进程仍在运行时，vLLM 子进程意外退出会先清理旧进程，再按原有配置有限重启；默认最多 3 次，可设置 `backend_restart_limit` 为 0 关闭。中断的请求不会自动重放，监督进程自身退出、机器重启和启动超时等情况尚不由此恢复。
+
+本地监控面板随服务在 `127.0.0.1:8008` 启动，打开即可查看，不需要浏览器填写 API 密钥。提供浅深色、中英文和独立资源曲线；端口映射及当前指标范围见 [监控面板说明](docs/dashboard.md)。
+
+可用 `--mode standard` 或 `--mode ultra` 选择资源与准入策略。Ultra 根据当前实际请求数量区分单请求低延迟目标和多请求吞吐目标，保留手动覆盖、压力收缩与静态回退；运行时控制边界和未实测项见 [Standard／Ultra](docs/standard-ultra.md)。
 
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
@@ -76,9 +82,9 @@ oryn stop
 | 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
 | 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
-| 面向消费级与低成本云 GPU | 推荐 RTX 4090 使用 INT4，RTX 5090／RTX PRO 6000 Blackwell 使用 FP4；Ada 当前走上游兼容路径，实际可用性及性能需验证 |
-| 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
-| 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
+| 面向消费级与低成本云 GPU | 推荐 RTX 4090 走 INT4，RTX 5090、RTX PRO 6000 Blackwell 走 FP4。Ada 仅在明确识别 AWQ／GPTQ INT4 时选用专项调度候选，其他情况使用上游兼容路径 |
+| 决定请求如何留存 | 默认 ZDR 允许内存 KV，data_retention 显式保留请求日志；内存 KV 与日志独立配置 |
+| 在本地做前置判断 | 可选 decider 进程内决策，不调用分类 API；未完成或超时默认放行，默认关闭 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
 
 这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
@@ -110,11 +116,21 @@ HF 和 MC 的仓库命名、版本可能不同，MC 地址必须单独填写，�
 
 长期方向遵循 [不点 AI 宪法与项目精神总纲](docs/constitution.md)：理解人的真实目标，用证据修正判断，把能做的事完成。
 
-工程上参考 [vLLM](https://github.com/vllm-project/vllm)、[NVIDIA 架构文档](docs/rtx-architecture-optimization.md)、[OpenJev](https://github.com/IamBusy/OpenJev-Vision) 和 [decider](https://github.com/Mapika/decider)。我们保留来源、许可证与修改说明，依据实际模型决定采用方式。完整上游源码及精确版本见 [upstream/](upstream/README.md)。
+工程上参考 [vLLM](https://github.com/vllm-project/vllm)、[NVIDIA 架构文档](docs/rtx-architecture-optimization.md) 和 [decider](https://github.com/Mapika/decider)。我们保留来源、许可证与修改说明，依据实际模型决定采用方式。完整上游源码及精确版本见 [upstream/](upstream/README.md)。
 
 本仓库负责推理架构、权重转换与混合精度、CLI/API、缓存、本地决策和验证工具。总纲中的训练与 Agent 精神是共同参考；SFT 数据生产、LoRA 训练执行和 Agent 工作流不属于本仓库的实现范围。
 
 ## 默认 API 兼容行为
+
+默认 API 端口 `6006`，支持三种接入方式：
+
+| 客户端 | 生成路径 | 鉴权 |
+|---|---|---|
+| OpenAI Chat Completions | `POST /v1/chat/completions` | `Authorization: Bearer <key>` |
+| OpenAI Responses | `POST /v1/responses` | `Authorization: Bearer <key>` |
+| Anthropic Messages | `POST /v1/messages` | `x-api-key: <key>` 或 Bearer |
+
+Anthropic SDK 的 base URL 填 `http://127.0.0.1:6006`，OpenAI SDK 填 `http://127.0.0.1:6006/v1`。Messages 支持普通和流式文本、自定义工具调用与结果，以及在支持视觉的模型上使用内联 Base64 图片。文本 `POST /v1/messages/count_tokens` 使用 vLLM tokenizer。Anthropic 托管工具与扩展思考签名不在兼容范围内。
 
 支持 `/v1/models`、Chat Completions、Completions、无状态 Responses（含文本和工具调用 SSE），以及 `/health`。
 
@@ -141,15 +157,15 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 ## 缓存、决策和硬件
 
-默认 ZDR，另有仅 KV、日志+KV；TTL 默认 900 秒、上限 3600 秒，按全局缓存周期排空后清理。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。物理资源压力/到期仍安全排空。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
+默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 显式写请求日志，两者均可写不含请求内容的性能汇总。可用 `--no-kv-retention` 关闭 KV 保留。当前 GPU-only 全局周期默认 600 秒，CPU 池仍使用全局代次；按会话命中重置的 10＋30 分钟策略尚未完成。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
 
 这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 
-OpenJev-0.6B / decider-0.8b 是可关闭的本地进程内决策模块，不调用分类 HTTP API。及时结果按判定执行；未完成/超时默认放行，丢弃迟到结果，限制后台执行槽位。模型故障单独报错；主推理超时仍返回 504。CPU 实测、已知误判和时延见 [决策报告](docs/gpu-and-local-decision.md)。
+OpenJEV 集成已移除；原有配置若选择了 `openjev_06` 会明确报配置错误，不会静默启用其他模型。decider-0.8b 仍是默认关闭、可选的本地进程内决策模块，不调用分类 HTTP API；超时默认放行。其分类范围、偏差与误判尚未在目标场景验收。历史 CPU 实测及局限见 [决策报告](docs/gpu-and-local-decision.md)。
 
 Ada、Blackwell SM100/SM120 和 portable 配置族分别保留；调度值是可调候选，不宣称未经实测的收益。FP8 KV 与权重 MXFP8 独立配置，显式 BF16 KV 使用 bfloat16。视觉/MTP 可配置启用，仍需实际权重支持。
 
-MTP 启用后默认使用上游自适应验证；可用 `--no-enable-adaptive-verification` 保留固定路径。配置、兼容限制与 CPU 验测见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)。MTP 本身仍需真实权重支持并显式启用。
+MTP 默认按实际模型结构、权重组和所装 vLLM 能力自动选择，明确不支持或证据不足时保留普通推理；也可显式启用或关闭。启用后默认使用上游自适应验证，可用 `--no-enable-adaptive-verification` 保留固定路径。具体自动识别范围、兼容限制与 CPU 验测见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)；结构检查不代替真实权重、质量或性能验收。
 
 ## 审计、构建和恢复
 

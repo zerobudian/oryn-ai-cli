@@ -46,9 +46,10 @@ class BackendCacheTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.post(path)).status_code, 404)
 
     def test_server_installs_cache_bridge_only_when_needed(self):
-        for retention, vision, expected in (("zdr", False, False), ("zdr", True, True),
-                                            ("kv", False, True), ("logs_and_kv", False, True)):
-            config = Config(retention=retention, vision_enabled=vision, safety_backend="decider_08")
+        for enabled, vision, expected in ((False, False, False), (False, True, True), (True, False, True)):
+            config = Config(kv_retention_enabled=enabled, vision_enabled=vision)
             argv = command(config, {}, {"options": {}, "selected_gpus": []})
             self.assertEqual("budian.backend_cache.BackendCacheMiddleware" in argv, expected)
-            self.assertIn("budian.local_safety.LocalSafetyMiddleware", argv)
+            self.assertNotIn("budian.local_safety.LocalSafetyMiddleware", argv)
+        config=Config(retention='data_retention',safety_backend='decider_08')
+        self.assertIn('budian.local_safety.LocalSafetyMiddleware', command(config,{}, {'options':{},'selected_gpus':[]}))

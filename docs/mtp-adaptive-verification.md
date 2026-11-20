@@ -1,4 +1,4 @@
-# MTP 自适应验证（0.3.7）
+# MTP 自适应验证与自动选择
 
 启用 MTP 后默认使用 vLLM 原生 Adaptive Verification（AV）。它根据草稿置信度、在线接受/拒绝反馈与启动时实测的成本曲线，选择每步、每请求需要验证的草稿前缀。`mtp_draft_tokens` 是上限，不是每轮必须验证的长度。
 
@@ -6,7 +6,8 @@
 
 ## 默认与使用
 
-- `mtp_enabled=false`：模型训练/权重未就绪，不自动启用未知的 MTP；非 MTP 服务路径保持原样。
+- `mtp_enabled=null`：默认自动选择。当前仅对源码已核对的 Qwen3.5/Qwen3-Next 类型检查明确的 MTP 层数、未合并 adapter、fc/norm/逐层 attention 与 MLP 权重组，以及已安装 vLLM 的通用 AV 和对应模型加载器；条件不满足时关闭并报告原因。结构检查不能证明权重完整性、微调效果、输出质量或提速，真实模型仍需单独验收。
+- `mtp_enabled=false`：显式关闭；历史配置中保存的 false 保持不变。`true` 显式开启并由 vLLM 执行实际加载检查。其他模型类型不会因为名字相似而自动启用，可按真实权重和框架支持手动选择。
 - `mtp_adaptive_verification=true`：开启 MTP 时默认 AV，旧配置缺少此字段时同样采用新默认。
 - `mtp_draft_tokens=1`：保留既有上限。上限为 1 时只能在零/一个草稿预算间选择；想使用更长前缀，应按真实 MTP 支持与测试手动调整，不能把 4 或 8 当成最佳值。
 - `mtp_profile_context_len=null`：优先使用合法的继承环境配置，否则取 `min(8192, max_model_len)`。显式配置可覆盖继承值，范围为 1..max_model_len。长上下文需选择有代表性的成本采样长度，并评估预热显存与时长；不自动按 128K 做重型预热。
@@ -14,8 +15,10 @@
 ```bash
 # 已合并并确认含可用 MTP 权重的模型；4 只是示例上限
 oryn serve /path/to/model --enable-mtp --mtp-draft-tokens 4
-# 无 GPU 加载即可查看配置计划、所装源码支持情况
+# 无 GPU 加载即可查看配置计划、自动选择原因和所装源码支持情况
 oryn mtp-plan
+# 让旧配置恢复自动选择
+oryn config set mtp_enabled null
 # 保留原固定长度路径，也可兼容不支持 AV 的上游/后端
 oryn serve /path/to/model --enable-mtp --no-enable-adaptive-verification
 # 设置成本采样的 KV 上下文（示例值，不能代替调优）
@@ -37,6 +40,8 @@ oryn config set mtp_profile_context_len 16384
 ## 验测与审计
 
 配置回归覆盖新默认、手动关闭、旧配置迁移、非法类型、eager/V2 冲突、profile 边界、服务与离线参数一致、预检证据绑定、CLI 参数保存。CPU 模拟后端的真实子进程测试还确认了参数和环境变量实际传递及状态可查询；它不执行 MTP。
+
+自动探测复用 safetensors 结构校验，但不为每次探测重复哈希 tokenizer 等文件；正式预检和证据绑定仍执行原有指纹计算。可用 `python tools/benchmark_mtp_metadata.py --output /tmp/mtp-metadata.json` 复测。一次 8MiB 合成 tokenizer 的 CPU 热缓存对照见 [原始数据](audit-redesign/mtp-metadata.json)：中位数分别约 10.4ms 和 0.18ms；这是本机文件扫描开销，不是 GPU 推理收益。
 
 `tools/validate_adaptive_cpu.py` 从指定上游源码 AST 提取未修改的 CPU 可执行数学函数，使用合成输入执行置信度分配、零预算、CUDA Graph padding 成本表和成本驱动预算选择；不导入完整 vLLM/CUDA，不运行在线 Triton 估计器。在合成成本下，低验证成本选择 4 个总 token，高成本选择 1 个；这些数字是逻辑断言，不是速度测量。
 

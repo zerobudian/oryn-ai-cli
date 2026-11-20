@@ -1,5 +1,7 @@
 # 验证报告与后续验收
 
+> 历史报告（2026-10-24）：下文的 35B 和 FP8 模型路线及数字保留为当时记录，不代表当前目标。当前 27B INT4/MXFP4 × BF16/FP8 KV 验收入口见 [矩阵说明](response-client-and-matrix.md)，尚无实际模型/GPU 验收结果。
+
 日期：2026-10-24，版本 0.2.0。主构建环境：Linux、Python 3.12.14，无 NVIDIA GPU/NVCC/vLLM。另建独立 CPU PyTorch 环境，已下载并测试公开决策模型；主 35B FP8 + LoRA 权重仍待配置。
 
 ## 本次真实结果

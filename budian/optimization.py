@@ -40,8 +40,12 @@ def resolve(config, hardware):
     automatic = next(iter(families)) if len(families) == 1 and len(devices) == config.tensor_parallel_size else "portable"
     requested = config.performance_profile
     profile = automatic if requested == "auto" else requested
+    int4 = None
     if requested == 'auto' and profile == 'ada':
-        profile = 'portable'  # Blackwell is the maintained target; keep upstream compatibility.
+        from .int4 import checkpoint
+        int4 = checkpoint(config.repository.path)
+        if int4 is None:
+            profile = 'portable'
     problems = []
     if requested not in {"auto", "portable"} and automatic != requested:
         problems.append("requested architecture profile does not match every selected GPU")
@@ -72,6 +76,8 @@ def resolve(config, hardware):
     if config.activation_dtype == "bfloat16" and any(str(g["compute_capability"]).split(".")[0].isdigit() and int(str(g["compute_capability"]).split(".")[0]) < 8 for g in devices):
         problems.append("BF16 activation requires a compatible GPU; select half/auto with a compatible checkpoint")
     signature = {"profile": profile, "options": options, "activation_dtype": config.activation_dtype}
+    if int4 is not None:
+        signature['int4_checkpoint'] = int4
     if profile != "portable" and config.rtx_architecture_optimization and eligible(devices):
         signature["rtx_kernel_policy"] = "sm89_marlin_sm120_native_v1"
     return {**signature, "signature": hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest(),
@@ -86,6 +92,10 @@ def tuning_grid(config, hardware):
     base = {"performance_profile": "portable", "activation_dtype": config.activation_dtype,
             "chunked_prefill": None, "max_num_batched_tokens": None, "enforce_eager": None,
             "attention_backend": None, "moe_backend": "auto"}
+    # Eager explicitly suppresses automatic AV. The candidate grid may remove
+    # eager to compare graph configurations; do not silently turn MTP on.
+    if config.mtp_enabled is None and config.enforce_eager is True and config.mtp_adaptive_verification:
+        base['mtp_enabled'] = False
     if "rtx_kernel_policy" in plan:
         base["cudagraph_capture_sizes"] = None
     variants = [{"id": "upstream-baseline", "settings": base}]
@@ -94,7 +104,8 @@ def tuning_grid(config, hardware):
                      "chunked_prefill": True, "max_num_batched_tokens": n}} for n in (2048, 4096, 8192)]
         # Native adaptive verification needs CUDA graphs. Do not generate a
         # candidate that fails config validation or silently changes MTP mode.
-        if not (config.mtp_enabled and config.mtp_adaptive_verification):
+        from .speculation import enabled
+        if not (enabled(config) and config.mtp_adaptive_verification):
             variants.append({"id": "eager-control", "settings": {**base, "enforce_eager": True}})
     return {"status": "requires_real_runs", "profile": plan["profile"], "candidates": variants,
             "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"}

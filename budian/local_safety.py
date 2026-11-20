@@ -49,11 +49,7 @@ class LocalAdapter:
         path = Path(config.safety_model_path)
         if not path.is_dir():
             raise ValueError("local decision checkpoint missing; run safety-download before serving")
-        if config.safety_backend == "openjev_06":
-            from .openjev06 import OpenJev06
-            self.model = OpenJev06(path, config.safety_base_path, config.safety_device)
-            self.tokenizer = self.model.tokenizer
-        elif config.safety_backend == "decider_08":
+        if config.safety_backend == "decider_08":
             import torch
             from decider.infer import Decider
             dtype = torch.float32 if config.safety_device == "cpu" else (torch.bfloat16 if torch.cuda.get_device_capability(config.safety_device)[0] >= 8 else torch.float16)
@@ -70,16 +66,8 @@ class LocalAdapter:
         # Refuse incomplete inspection instead of letting the library silently truncate context.
         if len(self.tokenizer.encode(state, add_special_tokens=False)) > self.c.safety_max_state_tokens:
             raise IncompleteReview("state exceeds local decision model budget; no truncation")
-        if self.c.safety_backend == "openjev_06":
-            try:
-                out = self.model.predict(state=state, questions=QUESTION)
-            except ValueError as e:
-                if "limit" in str(e).lower() or "budget" in str(e).lower():
-                    raise IncompleteReview("OpenJev input exceeds its full prefix/branch budget") from e
-                raise
-        else:
-            out = self.model.system_one(state, QUESTION, max_state_tokens=self.c.safety_max_state_tokens,
-                                        max_fwd_tokens=self.c.safety_max_state_tokens + 2048)
+        out = self.model.system_one(state, QUESTION, max_state_tokens=self.c.safety_max_state_tokens,
+                                    max_fwd_tokens=self.c.safety_max_state_tokens + 2048)
         if time.monotonic() >= deadline:
             raise IncompleteReview("late decision is discarded")
         p = out["answers"]["gate"]["probabilities"]

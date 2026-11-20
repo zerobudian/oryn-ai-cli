@@ -22,7 +22,7 @@ oryn serve /absolute/path/to/merged-model --served-model-name budian \
   --dtype bfloat16 --max-model-len 32768 --max-num-seqs 4
 ```
 
-路径必须是已正确合并且结构受框架支持的检查点。首次运行自动保存配置并生成 .budian/api-key（0600），只打印密钥文件路径。不要将该文件提交到仓库。默认监听 127.0.0.1:8000；局域网可设置 --host 0.0.0.0，客户端仍需密钥。Ctrl-C 结束前台服务。主模型仓库目前待配置，没有预设私有权重或替代模型。
+路径必须是已正确合并且结构受框架支持的检查点。首次运行自动保存配置并生成 .budian/api-key（0600），只打印密钥文件路径。不要将该文件提交到仓库。默认监听 127.0.0.1:6006；局域网可设置 --host 0.0.0.0，客户端仍需密钥。Ctrl-C 结束前台服务。主模型仓库目前待配置，没有预设私有权重或替代模型。
 
 OpenAI SDK 示例（需另外安装 openai）：
 
@@ -30,7 +30,7 @@ OpenAI SDK 示例（需另外安装 openai）：
 from pathlib import Path
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8000/v1",
+client = OpenAI(base_url="http://127.0.0.1:6006/v1",
                 api_key=Path(".budian/api-key").read_text().strip())
 response = client.chat.completions.create(
     model="budian", messages=[{"role": "user", "content": "你好"}])
@@ -84,22 +84,24 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 strict 对 Responses 原始字段也生效。无法编码的 Unicode 在进入后端前返回400。`/health` 在后端故障、资源保护或缓存维护待完成时返回503，不能只看后端进程还活着来判断服务可接收请求。
 
-默认 ZDR；可切换为 kv 或 logs_and_kv。TTL 默认900秒、最多3600秒，按全局周期排空和压力清理；在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
+默认 ZDR 允许内存 KV，但不写请求内容；data_retention 显式记录请求日志。GPU-only 全局周期默认600秒；精确的按会话命中重置仍待实现，见 [ZDR 与内存 KV](zdr-memory-kv.md)。在途请求可能推迟清理，不是完整会话快照或显存物理擦除。
 
 ```bash
 oryn config set retention kv
 oryn config set cache_ttl_seconds 900
-# 本地 OpenJev，可关闭；不调用分类 HTTP API：
-python -m pip install '.[safety-openjev,huggingface]'
-oryn config set safety_backend openjev_06
-oryn safety-download
-oryn config set safety_timeout_action allow
-oryn config set safety_timeout_seconds 0.25
 ```
 
-决策未完成/超时默认放行并丢弃迟到结果；明确拒绝403，模型故障503，主推理超时504。CPU 公开小模型的历史时延超过默认250ms，且有已知误判；请查看 gpu-and-local-decision.md，不把开关启用等同于准确分类保证。MTP/视觉需要真实模型支持并独立验证，当前没有私有模型验收结论。
+OpenJEV 已移除，旧 `openjev_06` 配置会报错而不会自动改用其他模型；保留的 decider 默认关闭，ZDR 和 Ultra 不允许开启。MTP/视觉需要真实模型支持并独立验证，当前没有私有模型验收结论。
 
 ## 审查、构建与问题定位
+
+Linux 可以生成独立的 systemd 用户服务单元，用于监督进程崩溃后有限重启，并按现有配置重新启动 API、模型和监控。生成只写新文件，不安装、不启动，也不覆盖已有文件：
+
+```bash
+oryn --config /absolute/path/budian.json systemd-unit --output /absolute/path/oryn.service
+```
+
+核对生成内容后，在目标服务器将其安装到用户 systemd 目录并启用。生成器记录当前 Python 可执行路径，虚拟环境被移动或删除后需重新生成。默认 API 密钥文件由服务复用；如果先前通过环境变量提供自定义密钥，请用 `--environment-file /absolute/path/private.env` 提供已有的 systemd EnvironmentFile，文件内容不会被复制进单元。保护该文件权限；默认用户服务通常需配置 linger 才能在用户未登录时随机器启动。具体行为取决于服务器 systemd 配置；服务故障快速重复发生时触发重启频率限制，不会无限高速重试。systemd 重启不会恢复中断请求的生成或重放工具调用；GPU、内存不足或模型文件缺失也不会被自动修复。
 
 ```bash
 python -m pip install '.[audit,conversion]'

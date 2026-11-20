@@ -1,0 +1,22 @@
+{
+  "repository": {"provider": "local", "path": "", "repo_id": "", "revision": ""},
+  "serving_mode": "ultra",
+  "host": "127.0.0.1",
+  "port": 6006,
+  "backend_port": 8001,
+  "dashboard_host": "127.0.0.1",
+  "dashboard_port": 8008,
+  "served_model_name": "oryn-27b",
+  "performance_profile": "auto",
+  "max_model_len": 32768,
+  "max_num_seqs": 32,
+  "admission_max_concurrency": 32,
+  "gpu_memory_utilization": null,
+  "host_ram_reserve_gib": null,
+  "kv_cache_dtype": "bfloat16",
+  "retention": "zdr",
+  "safety_backend": "disabled",
+  "mtp_enabled": null,
+  "mtp_adaptive_verification": true,
+  "cpu_kv_cache_gib": 0
+}

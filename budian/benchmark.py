@@ -148,7 +148,7 @@ async def run(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--url", default="http://127.0.0.1:8000")
+    p.add_argument("--url", default="http://127.0.0.1:6006")
     p.add_argument("--api-key-env", default="BUDIAN_API_KEY")
     p.add_argument("--model", default="budian")
     p.add_argument("--cases", required=True)

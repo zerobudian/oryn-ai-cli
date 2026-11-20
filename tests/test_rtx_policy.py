@@ -80,6 +80,8 @@ class RtxPolicyTests(unittest.TestCase):
         cases = json.loads((Path(__file__).with_name("rtx_non_target_baseline.json")).read_text())
         for case in cases:
             c = Config(**case["config"])
+            # Hold the old global cache setting fixed while comparing GPU policy.
+            c.kv_retention_enabled = '--enable-prefix-caching' in case['command']
             # Compare identical inputs: the new empty repository placeholder
             # is unrelated to the preserved GPU scheduling/argv baseline.
             c.repository.path = case["command"][case["command"].index("--model") + 1]

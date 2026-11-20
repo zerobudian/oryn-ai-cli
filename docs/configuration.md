@@ -2,7 +2,7 @@
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
-本表逐项对应当前 Config / Repository 的全部字段。完整 BF16 模型不是发行目标；`activation_dtype=bfloat16` 和 BF16 KV/敏感层仍保留。FP8/FP4 权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换。
+本表逐项对应当前 Config / Repository 的全部字段。当前模型目标是 INT4 和 FP4；`activation_dtype=bfloat16` 和 BF16/FP8 KV、敏感层仍保留。权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换；FP8 基座转换能力作为兼容性保留，不是新的 FP8 发行模型目标。
 
 ## 仓库字段
 
@@ -37,11 +37,13 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | 字段 | 默认值 | 含义与约束 |
 |---|---|---|
 | `host` | `"127.0.0.1"` | 公网关监听地址；后端固定监听 loopback。 |
-| `port` | `8000` | 公网关端口，1..65535。 |
+| `port` | `6006` | 公网关端口，1..65535。 |
+| `dashboard_port` | `8008` | 只读监控面板端口；与 API/后端端口分离，null 禁用。直接访问，不要求浏览器输入 API 密钥。 |
+| `dashboard_host` | `127.0.0.1` | 面板监听 IP；云平台端口映射需要对外监听时可显式设为 `0.0.0.0`。 |
 | `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
 | `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
 | `system_prompt_enabled` | `true` | 默认注入 Oryn 宪法和每请求 UTC 时间；false 关闭，更改后需重启。显式旧配置保留原有设置。 |
-| `system_prompt` | Oryn 宪法 | 服务端提示词模板，最多 32768 个 UTF-8 字节；`{{ORYN_CURRENT_UTC}}` 在每个请求中替换为当前 UTC 时间，缺少占位符时放在模板前。 |
+| `system_prompt` | Oryn 宪法 | 服务端提示词模板，最多 32768 个 UTF-8 字节；`{{ORYN_CURRENT_UTC}}` 在每个请求中替换为当前 UTC 时间，缺少占位符时时间放在模板前。 |
 | `api_compatibility` | `"compatible"` | compatible 默认兼容规范化；strict 检查原始支持字段。 |
 | `verification_mode` | `"standard"` | standard 提示未验证；verified 要求环境与逐张量 evidence 匹配。 |
 | `enable_auto_tool_choice` | `true` | 仅在找到/配置工具 parser 时打开自动工具选择。 |
@@ -66,10 +68,13 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `admission_tokenize_timeout_seconds` | `2` | (0,30] 秒；文本精确计数失败回退明确标记的估计，不重复视觉处理。 |
 | `mtp_cpu_cost_optimization` | `true` | 全 SM120 + 单步 adaptive MTP + 专项策略及精确源哈希时，绑定 CPU 单步累乘/总量复用优化；未知版本回退。不会开启实验 D2H。 |
 | `tensor_parallel_size` | `1` | TP GPU 数量，正整数。 |
-| `gpu_memory_utilization` | `0.85` | 用户启动显存比例 (0,1)；CPU KV 模式还受额外余量限制。 |
+| `serving_mode` | `standard` | Standard 或 Ultra Fast；CLI `--mode standard/ultra`。见 [模式策略](standard-ultra.md)。 |
+| `gpu_memory_utilization` | `null` | 自动采用 Standard 0.85 / Ultra 0.92；显式比例保持优先，启动还受实测 2GiB 余量约束。 |
+| `admission_max_concurrency` | `null` | 前端准入上限，显式值须不超过引擎 max_num_seqs；自动值按 Standard/Ultra 确定，不热改引擎。 |
 | `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
-| `retention` | `"zdr"` | zdr / kv / logs_and_kv；应用留存策略，不承诺物理内存擦除。 |
-| `cache_ttl_seconds` | `900` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒。 |
+| `retention` | `"zdr"` | zdr 不写请求内容；data_retention 显式写请求日志。旧 kv/logs_and_kv 别名仍可读，kv 按无请求日志策略。 |
+| `kv_retention_enabled` | `true` | vLLM 内存前缀 KV 保留，与请求日志独立；ZDR 允许。`--no-kv-retention` 可关闭。Apple 后端仍不保留跨请求 KV。 |
+| `cache_ttl_seconds` | `600` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒；逐会话命中计时尚未实现。 |
 | `cache_pressure_threshold` | `0.95` | vLLM KV pool gauge 清理阈值 (0,1]，与整卡显存压力不同。 |
 | `api_key_env` | `"BUDIAN_API_KEY"` | 保存外部网关密钥的环境变量名；配置不保存实际密钥。 |
 | `request_timeout_seconds` | `3600` | 后端 HTTP 超时，正整数秒；不是严格总生成墙钟时限。 |
@@ -82,12 +87,12 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `vision_max_image_bytes` | `16777216` | 单图解码后的压缩文件字节上限，1..256MiB；两后端校验，仍受 max_body_bytes 限制。 |
 | `vision_max_image_pixels` | `20000000` | Apple 单图像素，1..10亿；在调用 codec 前读尺寸检查。NVIDIA 仍由实际 vLLM processor 处理像素。 |
 | `vision_max_total_pixels` | `40000000` | Apple 全请求像素，1..20亿；重复图按出现次数计入，超限前拒绝下一张解码。 |
-| `mtp_enabled` | `false` | 默认关闭；真实 MTP 权重确认后显式开启。 |
+| `mtp_enabled` | `null` | 自动检查已审查模型类型、声明层数、MTP 权重组和所装 vLLM 的 AV/加载器源码；不满足时说明原因并关闭。`true`/`false` 保留显式覆盖，历史配置中的 false 不自动改写。 |
 | `mtp_draft_tokens` | `1` | 草稿长度上限 1..8；不是最佳长度或每步固定预算。 |
 | `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |
 | `mtp_profile_context_len` | `null` | null 使用合法继承值或 min(8192,max_model_len)；显式值须在总上下文内。 |
-| `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB，ZDR 禁止。 |
-| `host_ram_reserve_gib` | `8` | CPU KV 预算和运行压力检查的主机内存余量。 |
+| `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB。ZDR 允许原生 CPU 池，但要求 RAM-backed shm，拒绝磁盘回退。 |
+| `host_ram_reserve_gib` | `null` | 自动采用 Standard 8GiB / Ultra 4GiB；显式值优先，用于主机资源预算和压力检查。 |
 | `gpu_kv_cycle_seconds` | `600` | CPU KV 模式下全局 GPU 清理周期，1..3600 秒。 |
 | `host_kv_cycle_seconds` | `1800` | CPU KV 模式下全局整代清理周期，至少 GPU 周期，最多 3600 秒。 |
 | `evidence_path` | `"evidence.json"` | 验收记录路径；人工 passed 不是独立测量证明。 |
@@ -98,6 +103,8 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `cache_reset_timeout_seconds` | `10` | 单次缓存 reset HTTP 超时 (0,60] 秒。 |
 | `load_timeout_seconds` | `1800` | 后端加载等待 1..7200 秒。 |
 | `shutdown_timeout_seconds` | `30` | 停止时的等待预算 1..120 秒，之后清理进程组。 |
+| `backend_restart_limit` | `3` | vLLM 子进程意外退出时最多重启次数，0 禁用；同一服务生命周期内累计，指数退避。启动超时、配置错误、MLX 健康故障和用户停止不自动重试；请求不会重放。 |
+| `performance_log_interval_seconds` | `30` | 写入无内容性能汇总的周期；0 关闭，最大 3600 秒。ZDR 允许该统计日志，独立于请求日志。 |
 | `performance_profile` | `"auto"` | auto / portable / ada / blackwell_sm100 / blackwell_sm120；Ada auto 走 portable。 |
 | `rtx_architecture_optimization` | `true` | 开启合适 SM120 budian_mx 层的专项选择；portable 时关闭。 |
 | `activation_dtype` | `"bfloat16"` | 激活 dtype，bfloat16/auto/half/float32；不是整模型权重精度开关。 |
@@ -108,9 +115,9 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `cudagraph_capture_sizes` | `null` | null 自动；或排序、唯一的正整数列表；eager 时不传。 |
 | `attention_backend` | `null` | null 沿用上游；显式 backend 必须实际支持。 |
 | `moe_backend` | `"auto"` | auto 默认；显式覆盖不会被本项目专项选择擅自替换。 |
-| `safety_backend` | `"disabled"` | disabled / openjev_06 / decider_08；本地进程内，可关闭。 |
+| `safety_backend` | `"disabled"` | disabled / decider_08；OpenJEV 已移除，旧值 `openjev_06` 显式报错。 |
 | `safety_model_path` | `"models/decision/待配置"` | 独立决策模型目录；默认占位，不是主模型地址。 |
-| `safety_base_path` | `"models/decision/qwen3-0.6b"` | OpenJev LoRA 的本地基础模型目录。 |
+| `safety_base_path` | `"models/decision/qwen3-0.6b"` | 旧配置兼容字段，当前不使用。 |
 | `safety_device` | `"cpu"` | cpu 或 cuda:<逻辑索引>，与主模型资源分配独立核对。 |
 | `safety_max_state_tokens` | `2048` | 决策输入预算 1..32768；超出不偷偷截断，按未完成处理。 |
 | `safety_deny_threshold` | `0.8` | 拒绝概率阈值 [0.5,1]；不能用阈值替代准确率评测。 |

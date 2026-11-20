@@ -13,7 +13,7 @@
     "connectivity_timeout_seconds": 3.0
   },
   "host": "127.0.0.1",
-  "port": 8000,
+  "port": 6006,
   "backend_port": 8001,
   "served_model_name": "budian",
   "max_model_len": 32768,
@@ -21,7 +21,7 @@
   "tensor_parallel_size": 1,
   "gpu_memory_utilization": 0.85,
   "kv_cache_dtype": "auto",
-  "retention": "zdr",
+  "retention": "data_retention",
   "cache_ttl_seconds": 900,
   "api_key_env": "BUDIAN_API_KEY",
   "request_timeout_seconds": 3600,

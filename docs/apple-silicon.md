@@ -49,7 +49,7 @@ MLX 依赖为按平台安装的可选项：mlx-lm 0.32.2、mlx 0.32.4、Transfor
 | 图片 | vision_enabled=true + apple-vision 依赖 + 实际 MLX-VLM 导出，接受内联 PNG/JPEG/WebP；CPU 路径已测，Metal/真实模型未验收 |
 | 原生 MTP、CUDA parser/graph/backend 选项 | 暂不支持，配置预检阻止 |
 | 长期 KV、CPU KV 卸载 | 暂不支持；统一内存不是显存之外的第二个容量池 |
-| NVIDIA FP8/FP4 × BF16/FP8 KV 四组验收 | 保持原范围；Apple 独立记录，不替代该矩阵 |
+| NVIDIA INT4/MXFP4 × BF16/FP8 KV 四组验收 | 当前目标；Apple 独立记录，不替代该矩阵 |
 
 MLX 导出可使用原生 affine 4/8-bit（group_size 32/64/128）及高精度中间权重。原生逐层量化表同样逐项检查。不能把 CUDA FP8/MX/NVFP4 目录改名来接入；本轮没有通用 CUDA→MLX 转换器。需先证明 LoRA 合并正确，再用实际支持的 MLX 导出路径转换并独立评估；不能推定 MTP/视觉会自动保留。MLX 实际 model class 和 tokenizer 仍在真实加载时验证。
 

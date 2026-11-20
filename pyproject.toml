@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "oryn-ai-cli"
 version = "0.6.2"
-description = "Oryn AI CLI: evidence-driven vLLM control plane for custom FP8 + LoRA MoE models"
+description = "Oryn AI CLI: adaptive vLLM control plane for local FP4 and INT4 models"
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"
@@ -20,7 +20,6 @@ huggingface = ["huggingface-hub>=0.34,<3"]
 modelscope = ["modelscope>=1.22,<2"]
 conversion = ["torch>=2.6,<3", "safetensors>=0.5,<1", "numpy>=1.26,<3", "filelock>=4.2.1,<5", "setuptools>=84.1"]
 audit = ["ruff>=0.9,<1", "bandit>=1.8,<2", "Pillow>=12.1,<14", "openai==3.46.0"]
-safety-openjev = ["torch>=2.6,<3", "transformers>=4.57,<6", "peft>=0.17,<1", "safetensors>=0.5,<1", "numpy>=1.26,<3"]
 safety-decider = ["decider-ai @ git+https://github.com/Mapika/decider.git@91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc"]
 
 [project.scripts]
@@ -41,4 +40,4 @@ license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"
 include = ["budian*"]
 
 [tool.setuptools.package-data]
-budian = ["licenses/*.txt", "patches/*.json"]
+budian = ["licenses/*.txt", "patches/*.json", "dashboard_assets/*.html", "dashboard_assets/*.css", "dashboard_assets/*.js"]

@@ -17,7 +17,7 @@
   "mlx_cache_limit_mib": 256,
   "mlx_prefill_step_size": 512,
   "host": "127.0.0.1",
-  "port": 8000,
+  "port": 6006,
   "backend_port": 8001,
   "served_model_name": "budian",
   "api_compatibility": "compatible",

@@ -1,0 +1,30 @@
+{
+  "scope": "Synthetic CPU AWQ INT4 repack only; Linux RSS high-water changes are approximate; no GPU, model quality or inference throughput",
+  "input_shape": [
+    8192,
+    128
+  ],
+  "packed_dtype": "int32",
+  "cpu_threads": 1,
+  "upstream_sha256": "e9a03bc12a4770c86d5927d1f20a4a655788c30502d7218aff285ec2a542d483",
+  "patched_sha256": "c5c6368b7ea65fdbf2138ba49da8781537c10e42178334086708b77768fc6df3",
+  "bitwise_equal": true,
+  "runs": [
+    {
+      "mode": "original",
+      "seconds": 0.248896869001328,
+      "rss_high_water_before_kib": 216176,
+      "rss_high_water_after_kib": 289672,
+      "rss_high_water_delta_kib": 73496,
+      "output_sha256": "9d3c2f027b299d8f367333fabc1d7ba14d77220e9964914dc29e57d3aa9eb3d4"
+    },
+    {
+      "mode": "chunked",
+      "seconds": 0.07678434700210346,
+      "rss_high_water_before_kib": 216196,
+      "rss_high_water_after_kib": 247024,
+      "rss_high_water_delta_kib": 30828,
+      "output_sha256": "9d3c2f027b299d8f367333fabc1d7ba14d77220e9964914dc29e57d3aa9eb3d4"
+    }
+  ]
+}

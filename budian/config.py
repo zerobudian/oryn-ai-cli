@@ -39,8 +39,10 @@ class Config:
     mlx_cache_limit_mib: int = 256
     mlx_prefill_step_size: int = 512
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 6006
     backend_port: int = 8001
+    dashboard_port: int | None = 8008
+    dashboard_host: str = '127.0.0.1'
     served_model_name: str = "budian"
     system_prompt_enabled: bool = True
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
@@ -52,6 +54,7 @@ class Config:
     max_model_len: int = 32768
     max_num_seqs: int = 4
     adaptive_admission: bool = True
+    admission_max_concurrency: int | None = None
     responses_fragment_buffering: bool = True
     admission_queue_size: int = 32
     admission_queue_timeout_seconds: float = 30
@@ -67,10 +70,12 @@ class Config:
     admission_aging_seconds: float = 10
     admission_tokenize_timeout_seconds: float = 2
     tensor_parallel_size: int = 1
-    gpu_memory_utilization: float = 0.85
+    serving_mode: str = 'standard'
+    gpu_memory_utilization: float | None = None
     kv_cache_dtype: str = "auto"
     retention: str = "zdr"
-    cache_ttl_seconds: int = 900
+    kv_retention_enabled: bool = True
+    cache_ttl_seconds: int = 600
     cache_pressure_threshold: float = 0.95
     api_key_env: str = "BUDIAN_API_KEY"
     request_timeout_seconds: int = 3600
@@ -83,14 +88,14 @@ class Config:
     vision_max_image_bytes: int = 16 * 1024 * 1024
     vision_max_image_pixels: int = 20_000_000
     vision_max_total_pixels: int = 40_000_000
-    mtp_enabled: bool = False
+    mtp_enabled: bool | None = None
     mtp_draft_tokens: int = 1
     mtp_adaptive_verification: bool = True
     mtp_nonblocking_confidence_copy: bool = False
     mtp_cpu_cost_optimization: bool = True
     mtp_profile_context_len: int | None = None
     cpu_kv_cache_gib: float | None = 0
-    host_ram_reserve_gib: float = 8
+    host_ram_reserve_gib: float | None = None
     gpu_kv_cycle_seconds: int = 600
     host_kv_cycle_seconds: int = 1800
     evidence_path: str = "evidence.json"
@@ -101,6 +106,8 @@ class Config:
     cache_reset_timeout_seconds: float = 10
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
+    backend_restart_limit: int = 3
+    performance_log_interval_seconds: float = 30
     performance_profile: str = "auto"
     rtx_architecture_optimization: bool = True
     activation_dtype: str = "bfloat16"
@@ -131,6 +138,38 @@ class Config:
             raise ValueError('system prompt can contain the UTC placeholder at most once')
         if self.system_prompt_enabled and not self.system_prompt.strip():
             raise ValueError('set a nonempty system prompt before enabling it')
+        if self.safety_backend == 'openjev_06':
+            raise ValueError('OpenJEV has been removed; set safety_backend to disabled in the configuration file')
+        if self.mtp_enabled is not None and type(self.mtp_enabled) is not bool:
+            raise ValueError('mtp_enabled must be boolean or null (auto)')
+        if type(self.kv_retention_enabled) is not bool:
+            raise ValueError('kv_retention_enabled must be boolean')
+        if self.cpu_kv_cache_gib != 0 and not self.kv_retention_enabled:
+            raise ValueError('CPU KV offload requires enabled KV retention')
+        if self.retention in ('zdr', 'kv') and self.safety_backend != 'disabled':
+            raise ValueError('ZDR mode cannot enable the safety module')
+        if self.admission_max_concurrency is not None and (type(self.admission_max_concurrency) is not int or
+                type(self.max_num_seqs) is not int or not 1 <= self.admission_max_concurrency <= self.max_num_seqs):
+            raise ValueError('admission_max_concurrency must be null or within max_num_seqs')
+        if self.serving_mode not in ('standard', 'ultra'):
+            raise ValueError('serving_mode must be standard or ultra')
+        if self.serving_mode == 'ultra' and self.safety_backend != 'disabled':
+            raise ValueError('Ultra mode cannot enable the safety module')
+        if (not finite_number(self.performance_log_interval_seconds) or
+                not 0 <= self.performance_log_interval_seconds <= 3600):
+            raise ValueError('performance_log_interval_seconds must be from 0 to 3600; 0 disables logging')
+        import ipaddress
+        if not isinstance(self.dashboard_host, str):
+            raise ValueError('dashboard_host must be an IP address')
+        try:
+            ipaddress.ip_address(self.dashboard_host)
+        except ValueError:
+            raise ValueError('dashboard_host must be an IP address') from None
+        if self.dashboard_port is not None and (type(self.dashboard_port) is not int or
+                not 1 <= self.dashboard_port <= 65535 or self.dashboard_port in (self.port, self.backend_port)):
+            raise ValueError('dashboard_port must be null or a distinct port from 1 to 65535')
+        if type(self.backend_restart_limit) is not int or not 0 <= self.backend_restart_limit <= 10:
+            raise ValueError('backend_restart_limit must be an integer from 0 to 10')
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
         if type(self.adaptive_admission) is not bool:
@@ -181,12 +220,10 @@ class Config:
             raise ValueError('host KV cycle must be at least the GPU cycle')
         for name in ('cpu_kv_cache_gib', 'host_ram_reserve_gib'):
             value = getattr(self, name)
-            if value is None and name == 'cpu_kv_cache_gib':
+            if value is None:
                 continue
             if type(value) not in {int, float} or not finite_number(value) or value < 0:
                 raise ValueError(f'{name} must be a finite nonnegative number')
-        if self.cpu_kv_cache_gib != 0 and self.retention == 'zdr':
-            raise ValueError('CPU KV offload requires explicit non-ZDR retention')
         if self.cpu_kv_cache_gib is None and self.verification_mode == 'verified':
             raise ValueError('verified mode requires a fixed CPU KV pool size to bind acceptance evidence')
         if not isinstance(self.repository, Repository):
@@ -198,7 +235,7 @@ class Config:
             for name in fields:
                 if not isinstance(getattr(obj, name), str) or not getattr(obj, name):
                     raise ValueError(f"{name} must be a nonempty string")
-        for obj, fields in ((self, ("gpu_memory_utilization", "temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds", "cache_pressure_threshold")),
+        for obj, fields in ((self, ("temperature", "top_p", "safety_timeout_seconds", "cache_reset_timeout_seconds", "cache_pressure_threshold")),
                             (self.repository, ("min_free_gib",))):
             for name in fields:
                 if type(getattr(obj, name)) not in {int, float}:
@@ -208,7 +245,7 @@ class Config:
                      "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
-        for name in ("vision_enabled", "mtp_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
+        for name in ("vision_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if not finite_number(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
@@ -235,14 +272,14 @@ class Config:
             raise ValueError("max_model_len must be 1..131072")
         if not 1 <= self.max_num_seqs <= 64 or not 1 <= self.tensor_parallel_size <= 1024:
             raise ValueError("invalid concurrency / tensor parallel size")
-        if not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1:
+        if self.gpu_memory_utilization is not None and (not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1):
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
         if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}:
             raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")
         if self.kv_cache_dtype == "bfloat16" and self.activation_dtype != "bfloat16":
             raise ValueError("explicit BF16 KV requires bfloat16 activation in this vLLM backend")
-        if self.retention not in {"zdr", "kv", "logs_and_kv"}:
-            raise ValueError("retention: zdr / kv / logs_and_kv")
+        if self.retention not in {"zdr", "data_retention", "kv", "logs_and_kv"}:
+            raise ValueError("retention: zdr / data_retention (legacy aliases: kv / logs_and_kv)")
         if not 1 <= self.cache_ttl_seconds <= 3600:
             raise ValueError("cache TTL must be 1..3600 seconds")
         if not finite_number(self.cache_pressure_threshold) or not 0 < self.cache_pressure_threshold <= 1:
@@ -274,7 +311,7 @@ class Config:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value or not value.replace("_", "").isalnum()):
                 raise ValueError(f"invalid {name}")
-        if self.safety_backend not in {"disabled", "openjev_06", "decider_08"}:
+        if self.safety_backend not in {"disabled", "decider_08"}:
             raise ValueError("invalid local safety_backend")
         if self.safety_device != "cpu" and not (isinstance(self.safety_device, str) and self.safety_device.startswith("cuda:") and self.safety_device[5:].isdigit()):
             raise ValueError("safety_device must be cpu or cuda:<logical index>")

@@ -28,7 +28,8 @@ def defaults(config, devices):
         budget = 4096 if gib < 40 else (8192 if gib < 80 else 16384)
     if config.max_model_len >= 65536 and config.max_num_seqs >= 16:
         budget = min(budget, 2048 if cap == ADA else 4096)
-    factor = 1 + config.mtp_draft_tokens if config.mtp_enabled else 1
+    from .speculation import enabled
+    factor = 1 + config.mtp_draft_tokens if enabled(config) else 1
     sizes = sorted({n * factor for n in (1, 2, 4, 8, 16, 32, 64) if n <= config.max_num_seqs} | {config.max_num_seqs * factor})
     return {"max_num_batched_tokens": max(budget, config.max_num_seqs * factor),
             "cudagraph_capture_sizes": sizes}
