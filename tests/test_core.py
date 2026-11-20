@@ -113,7 +113,7 @@ class CoreTests(unittest.TestCase):
         self.assertIsNone(result["kv_bytes_per_token_per_sequence"])
 
     def test_config_bounds_and_paths(self):
-        for k, value in [("max_model_len", 131073), ("cache_ttl_seconds", 3601), ("kv_cache_dtype", "mxfp8")]:
+        for k, value in [("max_model_len", 264 * 1024 + 1), ("cache_ttl_seconds", 3601), ("kv_cache_dtype", "mxfp8")]:
             with self.assertRaises(ValueError):
                 Config(**{k: value}).validate()
         with tempfile.TemporaryDirectory() as d:

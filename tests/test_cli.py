@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch, AsyncMock
 import os
 
-from budian.config import Config
+from budian.config import CONTEXT_LIMIT, Config
 from budian.cli import main
 
 
@@ -42,6 +42,24 @@ class CliTests(unittest.TestCase):
             self.assertEqual(saved['max_num_seqs'],32)
             self.assertEqual(saved['admission_max_concurrency'],28)
             self.assertEqual(saved['gpu_memory_utilization'],.8)
+
+    def test_new_vllm_config_targets_264k_and_fixed_override_still_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            with patch('sys.argv', ['oryn', '--config', str(path), 'init']), \
+                 patch('budian.cli.selected', return_value='vllm'), patch('builtins.print'):
+                main()
+            saved = json.loads(path.read_text())
+            self.assertTrue(saved['auto_fit_context'])
+            self.assertEqual(saved['max_model_len'], CONTEXT_LIMIT)
+            argv = ['oryn', '--config', str(path), 'serve', directory, '--max-model-len', '8192']
+            with patch('sys.argv', argv), patch.dict(os.environ, BUDIAN_API_KEY='fixture-key'), \
+                 patch('budian.cli.preflight', return_value={'ready':True,'verification_status':'unverified','warnings':[]}), \
+                 patch('budian.worker.run', new_callable=AsyncMock), patch('builtins.print'):
+                main()
+            saved = json.loads(path.read_text())
+            self.assertFalse(saved['auto_fit_context'])
+            self.assertEqual(saved['max_model_len'], 8192)
 
     def test_apple_init_uses_native_defaults_without_loading_cuda(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -122,7 +140,7 @@ class CliTests(unittest.TestCase):
             p = Path(d) / "budian.json"
             Config().save(p)
             previous = p.read_bytes()
-            r = subprocess.run([sys.executable, "-m", "budian.cli", "--config", str(p), "config", "set", "max_model_len", "131073"],
+            r = subprocess.run([sys.executable, "-m", "budian.cli", "--config", str(p), "config", "set", "max_model_len", "270337"],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 2)
             self.assertEqual(p.read_bytes(), previous)

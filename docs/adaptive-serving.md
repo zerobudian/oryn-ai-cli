@@ -1,4 +1,4 @@
-# 自适应服务与稳定性（0.6.0）
+# 自适应服务与稳定性
 
 默认开启一个统一准入控制器，管理并发、逻辑 token 预约、有限队列和重试提示。实际计算、KV 块引用与回收仍由后端负责。原始 vLLM 源码、其他显卡路径和 NVIDIA 四组权重/KV 验收范围保留；NVFP4 不纳入测试。
 
@@ -9,11 +9,15 @@
 - 读取 body 前先做入口容量检查，默认最多 max_num_seqs + admission_queue_size 个完整 HTTP 请求，覆盖 body 读取和慢客户端响应发送；满时不读取另一个大 body，返回 ingress_capacity 的 429。入口和队列都是每个网关进程的限制，不是跨进程/集群配额。
 - 队列默认最多 32 个等待请求，默认等待 30 秒；接纳后仍受请求总时限约束。满队列/超时返回 429、稳定错误码和动态 `Retry-After`（1..60 秒），不无限积压。
 - 输入、排队、后端响应和流式传输都受到请求总期限约束。请求成功、失败、取消分别记账，释放恰好一次；流中出错明确输出错误，不伪造正常完成。连接断开时无法保证向客户端送达结果，但会取消并清理。
-- 低于 128K 的有效请求不会被静默截短。当前资源不足时排队或返回可重试错误；参数和真实上下文硬超限为 400，后端失败按 5xx 处理。不能承诺任意并发下全部推理成功。
+- 上下文有效范围内的请求保留完整输入。当前负载超过容量时排队或返回可重试错误。参数或上下文超限为 400，后端失败按 5xx 处理。
 
-## 128K 和 token 预约
+## 264K 上下文和 token 预约
 
-项目硬上限为 **131072 token**，实际取用户配置、引擎和模型实际支持值的最小值。预算包含历史、模板、工具定义、视觉展开及输出预留。不会擅自改变 RoPE、训练长度、历史或显式输出上限。
+项目硬上限为 **264K（270336 token，按 K = 1024 计）**。预算包含历史、模板、工具定义、视觉展开及输出预留。模型原有的位置编码与请求内容保持原样。
+
+新建 vLLM 配置默认启用 `auto_fit_context`。启动时复用 vLLM 的 `--max-model-len -1`，按加载权重后的实际 KV 余量确定可用长度。模型支持完整目标且显存足够时，保留目标。模型或显存限制更低时，网关采用引擎报告的值。如果引擎可用长度超过配置目标，Oryn 会在 API 就绪前停止第一次加载的后端，按目标以固定长度重新启动一次。`oryn status` 显示目标和生效值，API 的 `/v1/models` 和 `/v1/oryn/status` 显示生效值。vLLM 版本须支持 `-1` 并在私有 `/v1/models` 返回 `max_model_len`。
+
+`oryn serve ... --max-model-len 270336 --auto-fit-context` 可为既有配置开启。只传 `--max-model-len` 选择固定长度，旧配置也默认保留固定长度。MLX 使用固定长度。
 
 vLLM 启动时的 `max_model_len` 与 `max_num_seqs` 保持固定。控制器只调整前端准入、总 token 预约和长请求并发，不假装热改引擎或靠缩短配置释放已分配显存。一次合法的大 `n` 或长请求，在新鲜指标确知低压且没有其他请求运行时，可以使用硬上限内的独立预约；高压或指标陈旧时继续等待/返回 429，物理资源保护优先。
 
@@ -35,9 +39,9 @@ CPU offload 仅在显式选择非 ZDR 留存、原生 connector 可用、RAM/cgr
 
 ```bash
 oryn admission-plan
-oryn serve /path/to/model --max-model-len 131072 --max-num-seqs 4 \
+oryn serve /path/to/model --max-model-len 270336 --auto-fit-context --max-num-seqs 4 \
   --admission-queue-size 32 --admission-queue-timeout-seconds 30
-# 只有实际模型/显存支持时才使用以上上下文。
+oryn status
 
 # 恢复旧静态准入行为；同样可以 config set adaptive_admission false
 oryn serve /path/to/model --no-adaptive-admission

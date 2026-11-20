@@ -30,7 +30,7 @@ def estimated_prompt(body, limit):
 
 
 async def prompt_budget(body, config, client):
-    estimate = estimated_prompt(body, min(131072, config.max_model_len))
+    estimate = estimated_prompt(body, config.max_model_len)
     if not config.adaptive_admission or selected(config) == 'mlx' or estimate.source.startswith('visual'):
         return estimate
     if config.admission_token_counting == 'estimate':

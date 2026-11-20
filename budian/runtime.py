@@ -50,7 +50,7 @@ def command(config, report, execution=None, host=None, config_path=None):
     cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
            "--model", config.repository.path, "--served-model-name", config.served_model_name,
            "--host", "127.0.0.1", "--port", str(config.backend_port),
-           "--dtype", config.activation_dtype, "--max-model-len", str(config.max_model_len),
+           "--dtype", config.activation_dtype, "--max-model-len", '-1' if config.auto_fit_context else str(config.max_model_len),
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(utilization),
            "--kv-cache-dtype", "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
@@ -97,6 +97,9 @@ def preflight(config):
     if selected(config) == 'mlx':
         from .apple import preflight as apple_preflight
         report = apple_preflight(config)
+        if config.auto_fit_context:
+            report['problems'].append('automatic context fitting requires vLLM; choose a fixed length on MLX')
+            report['ready'] = False
         report['command'] = command(config, {})
         return report
     report = inspect_model(config.repository.path, full_hash=True)
@@ -133,7 +136,7 @@ def preflight(config):
         if config.activation_dtype != "bfloat16":
             problems.append("budian_mx kernels require bfloat16 activation; convert a high precision checkpoint for other paths")
     text_limit = report["text_config"].get("max_position_embeddings")
-    if not isinstance(text_limit, int) or text_limit < config.max_model_len:
+    if type(text_limit) is not int or text_limit < (1 if config.auto_fit_context else config.max_model_len):
         problems.append("model configuration does not establish requested context length; no automatic RoPE override")
     try:
         evidence = json.loads(Path(config.evidence_path).read_text())
@@ -154,6 +157,8 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    if config.auto_fit_context:
+        expected['context_auto_fit'] = True
     from .modes import resource_policy
     expected['resource_policy'] = resource_policy(config)
     from .admission import policy as admission_policy
@@ -228,7 +233,10 @@ def preflight(config):
             "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
             "expected_environment": expected,
             "command": command(config, report, execution), "hardware": hardware, "execution": execution,
-            "cuda_version_policy": cuda}
+            "cuda_version_policy": cuda,
+            "context_plan": {'target_tokens': config.max_model_len, 'model_reported_tokens': text_limit,
+                             'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed',
+                             'effective_tokens': None}}
 
 
 def start(config, config_path):
@@ -313,7 +321,7 @@ def status(config):
         health = json.loads((state / "health.json").read_text())
         if not isinstance(health, dict):
             raise ValueError("invalid health record")
-        if not running and health.get("phase") in {"ready", "loading", "starting", "binding", "recovering"}:
+        if not running and health.get("phase") in {"ready", "loading", "starting", "binding", "recovering", "applying_context_ceiling"}:
             health = {"phase": "exited", "last_phase": health["phase"]}
     except (OSError, ValueError):
         health = {}
@@ -343,7 +351,7 @@ def release_service(config):
         fcntl.flock(guard, fcntl.LOCK_EX)
         current = status(config)
         if current.get("pid") == os.getpid():
-            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping", "recovering"}:
+            if current.get("phase") in {"ready", "loading", "starting", "binding", "stopping", "recovering", "applying_context_ceiling"}:
                 write_metadata(state / "health.json", {"phase": "stopped"})
             # Removing the service record publishes "not running". Do it
             # only after the last state write so observers cannot race cleanup.

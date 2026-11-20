@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,25 @@ class GatewayExited(BackendExited):
 
     def __init__(self):
         super().__init__('API server exited while serving', None)
+
+
+async def engine_context_limit(client, url, model, timeout):
+    try:
+        async with asyncio.timeout(timeout):
+            async with client.stream('GET', f'{url}/v1/models') as response:
+                response.raise_for_status()
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > 64 * 1024:
+                        raise ValueError('model metadata exceeds the read limit')
+                    data.extend(chunk)
+        models = json.loads(data)['data']
+        limits = [entry['max_model_len'] for entry in models if entry['id'] == model]
+        if len(limits) == 1 and type(limits[0]) is int and limits[0] > 0:
+            return limits[0]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError, RecursionError):
+        pass
+    raise ValueError('vLLM did not report the loaded context limit; use a compatible vLLM or a fixed --max-model-len')
 
 
 async def run(path):
@@ -96,7 +116,7 @@ async def run(path):
             previous = json.loads(state.read_text()).get("phase")
         except (OSError, ValueError, AttributeError):
             previous = None
-        if previous not in {"backend_failed", "gateway_failed", "load_timeout", "dashboard_failed"}:
+        if previous not in {"backend_failed", "gateway_failed", "load_timeout", "dashboard_failed", "context_limit_failed"}:
             write_metadata(state, {"phase": "failed", "error_type": type(exc).__name__})
         raise
     finally:
@@ -154,12 +174,15 @@ async def _run(config, path, stop_event=None, dashboard=None):
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
     state = Path(config.state_dir) / "health.json"
+    context = {'target_tokens': config.max_model_len, 'effective_tokens': None,
+               'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed'}
     last_phase = None
     def health(phase):
         nonlocal last_phase
         if phase == last_phase:
             return
-        metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine}
+        metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine,
+                    'context': context}
         if native:
             metadata["native_loading"] = native
         write_metadata(state, metadata)
@@ -178,6 +201,18 @@ async def _run(config, path, stop_event=None, dashboard=None):
             os.killpg(backend.pid, sig)
         except ProcessLookupError:
             pass
+    async def stop_backend():
+        nonlocal backend
+        signal_backend(signal.SIGTERM)
+        if backend is not None and backend.poll() is None:
+            try:
+                await asyncio.to_thread(backend.wait, timeout=config.shutdown_timeout_seconds)
+            except subprocess.TimeoutExpired:
+                signal_backend(signal.SIGKILL)
+                await asyncio.to_thread(backend.wait)
+        # The leader can exit before its model workers.
+        signal_backend(signal.SIGKILL)
+        backend = None
     def terminate():
         nonlocal stopping
         stopping = True
@@ -188,16 +223,17 @@ async def _run(config, path, stop_event=None, dashboard=None):
     loop.add_signal_handler(signal.SIGTERM, terminate)
     loop.add_signal_handler(signal.SIGINT, terminate)
     loop.add_signal_handler(signal.SIGHUP, terminate)
-    try:
-        backend = subprocess.Popen(command(config, {}, execution, host=host, config_path=path), env=env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        health("loading")
+    async def launch(launch_config, deadline):
+        nonlocal backend
+        backend = subprocess.Popen(command(launch_config, {}, execution, host=host, config_path=path), env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
-            deadline = time.monotonic() + config.load_timeout_seconds
+            url = f'http://127.0.0.1:{config.backend_port}'
             while time.monotonic() < deadline:
                 if stopping:
                     health("stopping")
-                    return
+                    return None
                 if dashboard is not None and dashboard.poll() is not None:
                     health('dashboard_failed')
                     raise ValueError('monitoring panel failed to start')
@@ -207,7 +243,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                         raise BackendExited("inference backend exited during loading", backend.returncode)
                     raise ValueError("inference backend exited during loading")
                 try:
-                    r = await client.get(f"http://127.0.0.1:{config.backend_port}/health", timeout=2)
+                    r = await client.get(f'{url}/health', timeout=2)
                     if r.status_code == 200:
                         break
                 except httpx.HTTPError:
@@ -216,7 +252,47 @@ async def _run(config, path, stop_event=None, dashboard=None):
             else:
                 health("load_timeout")
                 raise ValueError("inference backend load timed out")
-        app = create_app(config, backend_key)
+            if not config.auto_fit_context:
+                return config.max_model_len
+            try:
+                return await engine_context_limit(client, url, config.served_model_name,
+                                                  min(2, max(0, deadline - time.monotonic())))
+            except ValueError:
+                context['reason'] = 'engine_context_unavailable'
+                health('context_limit_failed')
+                raise
+    try:
+        deadline = time.monotonic() + config.load_timeout_seconds
+        health('loading')
+        effective = await launch(config, deadline)
+        if effective is None or stopping:
+            return
+        if config.auto_fit_context and effective > config.max_model_len:
+            # Native -1 targets the model's own maximum. Oryn/user policy can
+            # be lower. Relaunch only before readiness, after the first engine exits.
+            context['initial_engine_tokens'] = effective
+            health('applying_context_ceiling')
+            await stop_backend()
+            if stopping:
+                return
+            if time.monotonic() >= deadline:
+                health('load_timeout')
+                raise ValueError('context ceiling relaunch exceeded the startup deadline')
+            effective = await launch(replace(config, auto_fit_context=False), deadline)
+            if effective is None or stopping:
+                return
+            if effective != config.max_model_len:
+                context['reason'] = 'engine_context_ceiling_mismatch'
+                health('context_limit_failed')
+                raise ValueError('vLLM did not apply the configured context ceiling')
+        if config.auto_fit_context and config.verification_mode == 'verified' and effective != config.max_model_len:
+            context['reason'] = 'verified_context_mismatch'
+            health('context_limit_failed')
+            raise ValueError('fitted context differs from the verified context; verify the effective limit or use standard mode')
+        context['effective_tokens'] = effective
+        if effective < config.max_model_len:
+            context['reason'] = 'engine_model_or_kv_capacity'
+        app = create_app(replace(config, max_model_len=effective), backend_key)
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, access_log=False,
                                              log_level="critical", timeout_graceful_shutdown=config.shutdown_timeout_seconds))
         async def watch():
@@ -276,15 +352,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
     finally:
-        signal_backend(signal.SIGTERM)
-        if backend is not None and backend.poll() is None:
-            try:
-                await asyncio.to_thread(backend.wait, timeout=config.shutdown_timeout_seconds)
-            except subprocess.TimeoutExpired:
-                signal_backend(signal.SIGKILL)
-                await asyncio.to_thread(backend.wait)
-        # The leader may have exited before its model worker descendants.
-        signal_backend(signal.SIGKILL)
+        await stop_backend()
 
 
 if __name__ == "__main__":

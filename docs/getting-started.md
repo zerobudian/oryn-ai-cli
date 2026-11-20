@@ -114,4 +114,4 @@ Python 包构建不等于 CUDA 编译。kernel 测试使用合成契约，真实
 
 下载失败先检查仓库/commit、鉴权、网络和磁盘；未合并 LoRA 先完成 recipe；kernel 不可用先核对实际 dtype、依赖、CUDA 和目标架构。服务内容日志默认关闭，状态可用 oryn status 查看。完整限制、修复和原始检查记录见 [当前审计](review-0.3.10.md)。重复 serve 不会覆盖已运行服务的启动配置；配置不热更新，调整后需重启。
 
-默认 [自适应准入](adaptive-serving.md) 使用有限公平队列、动态并发/token 预算及 Retry-After。可通过 --no-adaptive-admission 恢复静态路径；128K 总预算不是显存或模型质量承诺。
+默认 [自适应准入](adaptive-serving.md) 使用有限公平队列、动态并发、token 预算和 Retry-After。可通过 `--no-adaptive-admission` 恢复静态准入。新建 vLLM 配置默认按显存拟合上下文，目标最多 264K。上面的 32768 示例使用固定长度。既有配置可通过 `--max-model-len 270336 --auto-fit-context` 开启拟合。
