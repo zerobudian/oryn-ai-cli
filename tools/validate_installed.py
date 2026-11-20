@@ -114,9 +114,9 @@ def main():
         check('native MTP default configured only when enabled', json.loads(cli('mtp-plan').stdout)['mode'] == 'disabled')
         check('CPU KV planning default disabled', json.loads(cli('host-kv-plan').stdout)['enabled'] is False)
         check('installed backend plan retains platform default', json.loads(cli('backend-plan').stdout)['backend'] in {'vllm','mlx'})
-        check('installed adaptive policy has explicit static rollback and 128K ceiling',
+        check('installed adaptive policy has explicit static rollback and a 264K ceiling',
               json.loads(cli('admission-plan').stdout)['settings']['adaptive_admission'] is True
-              and json.loads(cli('admission-plan').stdout)['settings']['max_model_len'] <= 131072)
+              and json.loads(cli('admission-plan').stdout)['settings']['max_model_len'] <= 270336)
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
     with zipfile.ZipFile(wheel) as archive:

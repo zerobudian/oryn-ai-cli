@@ -9,7 +9,7 @@ from starlette.requests import ClientDisconnect
 
 import httpx
 
-from budian.config import Config
+from budian.config import CONTEXT_LIMIT, Config
 from budian.gateway import create_app, ManagedStreamingResponse
 
 
@@ -111,6 +111,16 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(good.status_code, 200)
         self.assertEqual(self.seen[-1][1]['max_tokens'], 8)
         self.assertEqual(good.headers['x-oryn-token-budget'], 'exact')
+
+    async def test_exact_token_budget_accepts_through_264k_and_rejects_overflow(self):
+        self.config.max_model_len = CONTEXT_LIMIT
+        self.config.admission_token_counting = 'exact'
+        client = self.client(count=CONTEXT_LIMIT - 8)
+        within = await self.post(client, max_tokens=8)
+        self.assertEqual(within.status_code, 200)
+        beyond = await self.post(client, max_tokens=9)
+        self.assertEqual(beyond.status_code, 400)
+        self.assertEqual(beyond.json()['error']['code'], 'context_length_exceeded')
 
     async def test_backend_limit_is_authoritative_and_images_skip_tokenize(self):
         c = self.client(count=50, limit=64)

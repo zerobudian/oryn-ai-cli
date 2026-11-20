@@ -51,6 +51,15 @@ def source_contract(root):
     results.append({'symbol': 'tokenize renders actual chat/tools with cache bypass and returns count/context',
                     'matched': all(x in tokenize for x in ('preprocess_chat(', 'tool_dicts=tool_dicts',
                                   'skip_mm_cache=True', 'count=len(input_ids)', 'max_model_len=self.model_config.max_model_len'))})
+    kv_plan = (root / 'vllm/v1/core/kv_cache_planning.py').read_text()
+    engine_client = (root / 'vllm/v1/engine/core_client.py').read_text()
+    model_list = (root / 'vllm/entrypoints/openai/models/serving.py').read_text()
+    results.append({'symbol': 'native auto-fit uses actual worker KV budgets and publishes the fitted limit',
+                    'matched': 'original_max_model_len == -1' in kv_plan and '_auto_fit_max_model_len(' in kv_plan
+                    and 'vllm_config.model_config.max_model_len = auto_fit_max' in kv_plan
+                    and 'response.max_model_len' in engine_client
+                    and 'max_model_len = self.model_config.max_model_len' in model_list
+                    and 'max_model_len=max_model_len' in model_list})
     pool = (root / 'vllm/v1/core/block_pool.py').read_text()
     results.append({'symbol': 'native free-block LRU preserves active refcounts and owns eviction',
                     'matched': all(x in pool for x in ('if block.ref_cnt == 0:', 'self.free_block_queue.remove(block)',

@@ -9,7 +9,7 @@ import secrets
 import stat
 import sys
 
-from .config import Config, load
+from .config import CONTEXT_LIMIT, Config, load
 from .hardware import detect, recommend
 from .model import audit_adapter, inspect_model
 from .repository import fetch
@@ -84,10 +84,17 @@ def serve(args):
         raise ValueError("--revision requires a model argument")
     elif not config.repository.path and config.repository.provider != "local":
         config.repository.path = fetch(config)["path"]
+    if args.auto_fit_context is not None:
+        config.auto_fit_context = args.auto_fit_context
+    elif args.max_model_len is not None:
+        config.auto_fit_context = False
+    elif fresh and selected(config) == 'vllm':
+        config.auto_fit_context = True
     if fresh and args.max_model_len is None:
         limit = inspect_model(config.repository.path)["text_config"].get("max_position_embeddings")
         if type(limit) is int and limit > 0:
-            config.max_model_len = min(config.max_model_len, limit)
+            target = CONTEXT_LIMIT if config.auto_fit_context else config.max_model_len
+            config.max_model_len = min(target, limit)
     if args.api_key:
         os.environ[config.api_key_env] = args.api_key
     config.validate()
@@ -119,7 +126,8 @@ def serve(args):
     try:
         config.save(path)
         output({"config": str(path), "listen": f"{config.host}:{config.port}", "verification": result["verification_status"],
-                "warnings": result["warnings"], "api_compatibility": config.api_compatibility})
+                "warnings": result["warnings"], "api_compatibility": config.api_compatibility,
+                "context_target": config.max_model_len, "auto_fit_context": config.auto_fit_context})
         from .worker import run
         asyncio.run(run(str(path)))
     finally:
@@ -194,6 +202,8 @@ def main():
     server.add_argument("--served-model-name")
     server.add_argument("--dtype", choices=["auto", "bfloat16", "half", "float32"])
     server.add_argument("--max-model-len", type=int)
+    server.add_argument('--auto-fit-context', action=argparse.BooleanOptionalAction, default=None,
+                        help='let vLLM size KV for the longest context that fits; max-model-len is a ceiling')
     server.add_argument("--max-num-seqs", type=int)
     server.add_argument('--adaptive-admission', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument('--admission-queue-size', type=int)
@@ -234,6 +244,8 @@ def main():
             config = Config()
             if selected(config) == 'mlx':
                 config.max_num_seqs, config.activation_dtype, config.enable_auto_tool_choice = 1, 'auto', False
+            else:
+                config.max_model_len, config.auto_fit_context = CONTEXT_LIMIT, True
             config.save(args.config)
             output({"config": args.config, "repository": "", "note": "model training is not complete; URL/Repo ID not configured"})
             return

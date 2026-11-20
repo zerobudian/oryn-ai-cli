@@ -49,20 +49,21 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `enable_auto_tool_choice` | `true` | 仅在找到/配置工具 parser 时打开自动工具选择。 |
 | `tool_call_parser` | `"auto"` | auto 读取实际模板标记；null 关闭，或显式 parser 名。 |
 | `reasoning_parser` | `"auto"` | auto 识别 think 标记；null 关闭，或显式 parser 名。 |
-| `max_model_len` | `32768` | 总上下文上限 1..131072，必须由模型和容量支持。 |
+| `max_model_len` | `32768` | 总上下文上限 1..270336。新建 vLLM 配置默认以 264K 为目标，首次 `serve` 还会参考模型声明上限。 |
+| `auto_fit_context` | `false` | 新建 vLLM 配置默认开启。启动时由 vLLM 根据真实 KV 余量选择长度，保存的 `max_model_len` 作为上限。旧配置保持固定。 |
 | `max_num_seqs` | `4` | 序列并发容量 1..64；请求 n 按序列计费。 |
 | `adaptive_admission` | `true` | 统一自适应准入；false 恢复旧静态立即拒绝路径，不热改引擎。 |
 | `responses_fragment_buffering` | `true` | Responses 文本/工具参数按片段收集后合并，减少重复复制；false 恢复旧字符串累加，保留协议修复和大小保护。用 config set 切换，重启服务生效。 |
 | `admission_queue_size` | `32` | 最多等待请求数，整数 0..1024；0 不排队。 |
 | `admission_queue_timeout_seconds` | `30` | 等待预算 (0,3600] 秒，同时受请求总期限约束。 |
-| `admission_token_budget` | `null` | null 使用 max_model_len × max_num_seqs；显式 1..8388608，仅逻辑预约，非显存容量。 |
+| `admission_token_budget` | `null` | null 使用生效的 max_model_len × 前端并发上限。显式值范围为 1..17301504，作为逻辑预约。 |
 | `admission_token_counting` | `"auto"` | auto 短文本估计、长文本/工具尝试真实 tokenize；exact 对适用文本总尝试，estimate 避免往返。图片/Apple 最终由原后端处理。 |
 | `admission_cooldown_seconds` | `5` | (0,300] 秒；限制调整频率，收缩快、恢复需连续低压窗口。 |
 | `admission_metrics_stale_seconds` | `15` | (0,600] 秒；过期保留已收缩限额，不凭缺失指标恢复容量。 |
 | `admission_kv_high_watermark` | `0.9` | 原生 KV pool 高水位，必须 low < high <=1。 |
 | `admission_kv_low_watermark` | `0.65` | 原生 KV pool 低水位，必须 0<=low<high。 |
 | `admission_target_ttft_seconds` | `5` | (0,3600] 秒；已观测到真实生成内容后的后端首 token EWMA 参考，不是性能保证。 |
-| `admission_long_prompt_tokens` | `8192` | 长请求估计/实际输入分界，1..131072；图片采用保守预算。 |
+| `admission_long_prompt_tokens` | `8192` | 长请求估计/实际输入分界，1..270336。图片采用保守预算。 |
 | `admission_long_concurrency` | `1` | 同时接纳的长请求数，1..64，仍受总并发限制。 |
 | `admission_aging_seconds` | `10` | (0,3600] 秒；达到后为最早请求保留下一次容量，防止长期饥饿。 |
 | `admission_tokenize_timeout_seconds` | `2` | (0,30] 秒；文本精确计数失败回退明确标记的估计，不重复视觉处理。 |

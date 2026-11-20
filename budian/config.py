@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 from .constitutional_prompt import DEFAULT_SYSTEM_PROMPT, UTC_SLOT
 
+CONTEXT_LIMIT = 264 * 1024
+
 
 def finite_number(value):
     """Numbers used as floats must be representable, including JSON integers."""
@@ -52,6 +54,7 @@ class Config:
     tool_call_parser: str | None = "auto"
     reasoning_parser: str | None = "auto"
     max_model_len: int = 32768
+    auto_fit_context: bool = False
     max_num_seqs: int = 4
     adaptive_admission: bool = True
     admission_max_concurrency: int | None = None
@@ -174,6 +177,8 @@ class Config:
         version(self.cuda_runtime_ceiling, ceiling=True)
         if type(self.adaptive_admission) is not bool:
             raise ValueError('adaptive_admission must be boolean')
+        if type(self.auto_fit_context) is not bool:
+            raise ValueError('auto_fit_context must be boolean')
         if type(self.responses_fragment_buffering) is not bool:
             raise ValueError('responses_fragment_buffering must be boolean')
         if not isinstance(self.admission_token_counting, str) or self.admission_token_counting not in {'auto', 'exact', 'estimate'}:
@@ -181,7 +186,7 @@ class Config:
         if (not all(finite_number(v) for v in (self.admission_kv_low_watermark, self.admission_kv_high_watermark)) or
                 not 0 <= self.admission_kv_low_watermark < self.admission_kv_high_watermark <= 1):
             raise ValueError('admission KV watermarks require 0 <= low < high <= 1')
-        for name, low, high in (('admission_queue_size', 0, 1024), ('admission_long_prompt_tokens', 1, 131072),
+        for name, low, high in (('admission_queue_size', 0, 1024), ('admission_long_prompt_tokens', 1, CONTEXT_LIMIT),
                                 ('admission_long_concurrency', 1, 64)):
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
@@ -193,8 +198,8 @@ class Config:
             if not finite_number(value) or not 0 < value <= high:
                 raise ValueError(f'{name} must be finite and in (0, {high}]')
         if self.admission_token_budget is not None and (type(self.admission_token_budget) is not int or
-                not 1 <= self.admission_token_budget <= 131072 * 64):
-            raise ValueError('admission_token_budget must be 1..8388608 or null')
+                not 1 <= self.admission_token_budget <= CONTEXT_LIMIT * 64):
+            raise ValueError(f'admission_token_budget must be 1..{CONTEXT_LIMIT * 64} or null')
         for name, maximum in (('vision_max_images', 64), ('vision_max_image_bytes', 256 * 1024 * 1024),
                               ('vision_max_image_pixels', 1_000_000_000), ('vision_max_total_pixels', 2_000_000_000)):
             value = getattr(self, name)
@@ -268,8 +273,8 @@ class Config:
             values = getattr(self.repository, name)
             if not isinstance(values, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for k, v in values.items()):
                 raise ValueError(f"repository.{name} must map file names to lowercase SHA256 values")
-        if not 1 <= self.max_model_len <= 131072:
-            raise ValueError("max_model_len must be 1..131072")
+        if not 1 <= self.max_model_len <= CONTEXT_LIMIT:
+            raise ValueError(f"max_model_len must be 1..{CONTEXT_LIMIT}")
         if not 1 <= self.max_num_seqs <= 64 or not 1 <= self.tensor_parallel_size <= 1024:
             raise ValueError("invalid concurrency / tensor parallel size")
         if self.gpu_memory_utilization is not None and (not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1):

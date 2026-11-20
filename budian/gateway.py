@@ -461,7 +461,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
     async def models(request: Request):
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
-        return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian"}]}
+        return {"object": "list", "data": [{"id": config.served_model_name, "object": "model", "owned_by": "budian",
+                                            "max_model_len": config.max_model_len}]}
 
     async def release(cost=1, ticket=None, outcome='completed'):
         nonlocal active, static_requests, mm_dirty

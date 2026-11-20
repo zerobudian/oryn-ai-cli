@@ -295,7 +295,7 @@ class Admission:
                 'admission_recovery': admission_recovery(self.config, self.hard_limit),
                 'waiting_requests': len(self.waiting), 'reserved_tokens': self.reserved_tokens,
                 'token_budget': self.token_limit, 'hard_token_budget': self.hard_tokens,
-                'context_hard_limit': min(131072, self.config.max_model_len),
+                'context_hard_limit': self.config.max_model_len,
                 'token_budget_is_device_capacity': False, 'kv_usage': self.kv_usage,
                 'telemetry_age_seconds': None if self.metrics_at is None else max(0, now - self.metrics_at),
                 'reason': self.reason, 'ttft_ewma_seconds': self.ttft_ewma,

@@ -13,7 +13,7 @@ from unittest.mock import patch, MagicMock
 
 import httpx
 
-from budian.config import Config, load
+from budian.config import CONTEXT_LIMIT, Config, load
 from budian.runtime import claim_service, release_service, start, status, stop, write_metadata
 from budian.recovery import save_ready, read_ready, restore
 
@@ -66,6 +66,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import uvicorn
 p=argparse.ArgumentParser()
 p.add_argument('--port',type=int)
+p.add_argument('--max-model-len',type=int)
+p.add_argument('--served-model-name',default='budian')
 a,_=p.parse_known_args()
 if os.environ.get('ORYN_MTP_TEST_REPORT'):
  def flag(name): return sys.argv[sys.argv.index(name)+1]
@@ -77,6 +79,12 @@ if os.environ.get('ORYN_MTP_TEST_REPORT'):
 app=FastAPI()
 @app.get('/health')
 async def health(): return {'synthetic':True}
+@app.get('/v1/models')
+async def models(r:Request):
+ if r.headers.get('authorization') != 'Bearer '+os.environ['VLLM_API_KEY']:
+  return JSONResponse({},status_code=401)
+ limit=int(os.environ['ORYN_TEST_NATIVE_FIT']) if a.max_model_len == -1 else a.max_model_len
+ return {'data':[{'id':a.served_model_name,'max_model_len':limit}]}
 @app.post('/v1/chat/completions')
 async def completion(r:Request):
  if r.headers.get('authorization') != 'Bearer '+os.environ['VLLM_API_KEY']:
@@ -100,6 +108,60 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_auto_context_reports_loaded_limit_in_worker_and_gateway(self):
+        for native in (CONTEXT_LIMIT, 96_000, CONTEXT_LIMIT + 1024, 0):
+            with self.subTest(native=native), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                    folder = root / suffix
+                    folder.mkdir(exist_ok=True)
+                    (folder / '__init__.py').write_text('')
+                (root / 'vllm/entrypoints/openai/api_server.py').write_text(FAKE_BACKEND)
+                config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                                dashboard_port=None, load_timeout_seconds=15, shutdown_timeout_seconds=3,
+                                auto_fit_context=True, max_model_len=CONTEXT_LIMIT)
+                while config.port == config.backend_port:
+                    config.backend_port = free_port()
+                path = root / 'config.json'
+                config.save(path)
+                env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                       'BUDIAN_API_KEY': 'fixture-key', 'ORYN_TEST_NATIVE_FIT': str(native)}
+                with subprocess.Popen([sys.executable, '-m', 'budian.worker', str(path)], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.PIPE, start_new_session=True) as worker:
+                    try:
+                        if native == 0:
+                            self.assertNotEqual(worker.wait(timeout=20), 0)
+                            self.assertEqual(status(config)['phase'], 'context_limit_failed')
+                            continue
+                        deadline = time.monotonic() + 20
+                        while time.monotonic() < deadline and worker.poll() is None:
+                            if status(config).get('phase') == 'ready':
+                                break
+                            time.sleep(.1)
+                        else:
+                            self.fail(f'fitted worker did not start: {status(config)}')
+                        effective = min(native, CONTEXT_LIMIT)
+                        self.assertEqual(status(config)['context']['effective_tokens'], effective)
+                        if native > CONTEXT_LIMIT:
+                            self.assertEqual(status(config)['context']['initial_engine_tokens'], native)
+                        with httpx.Client(base_url=f'http://127.0.0.1:{config.port}', trust_env=False,
+                                         headers={'Authorization': 'Bearer fixture-key'}) as client:
+                            self.assertEqual(client.get('/v1/models').json()['data'][0]['max_model_len'], effective)
+                            self.assertEqual(client.get('/v1/oryn/status').json()['context_hard_limit'], effective)
+                        self.assertEqual(load(path).max_model_len, CONTEXT_LIMIT)
+                        self.assertTrue(load(path).auto_fit_context)
+                        self.assertTrue(stop(config)['stop_requested'])
+                        self.assertEqual(worker.wait(timeout=10), 0)
+                    finally:
+                        if worker.poll() is None:
+                            worker.terminate()
+                            try:
+                                worker.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                os.killpg(worker.pid, signal.SIGKILL)
+                                worker.wait(timeout=5)
+
     def test_unexpected_started_gateway_exit_restarts_with_same_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
