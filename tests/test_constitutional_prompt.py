@@ -67,7 +67,11 @@ assert before-60 <= parsed <= after, (before, parsed, after)
             self.assertEqual([first.status_code, second.status_code, third.status_code], [200, 200, 200])
             prompts = [seen[0]['messages'][0]['content'], seen[1]['messages'][0]['content'], seen[2]['prompt']]
             for minute, prompt in zip((18, 19, 20), prompts, strict=True):
-                self.assertIn(f'Current UTC time: 2026-11-15 05:{minute} UTC', prompt)
+                utc_line = f'Current UTC time: 2026-11-15 05:{minute} UTC'
+                self.assertIn(utc_line + '\n\nThe current time shown above is provided as a UTC reference only.', prompt)
+                self.assertEqual(prompt.count(
+                    'Oryn is not aligned with any political ideology, government, or faction. Oryn is aligned with humanity.'
+                ), 1)
                 self.assertEqual(prompt.count('Current UTC time:'), 1)
                 self.assertNotIn('CODEX_ONLY', prompt)
                 self.assertNotIn('@Codex', prompt)

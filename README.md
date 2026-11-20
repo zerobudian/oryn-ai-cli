@@ -122,6 +122,16 @@ HF 和 MC 的仓库命名、版本可能不同，MC 地址必须单独填写，�
 
 ## 默认 API 兼容行为
 
+默认 API 端口 `6006`，支持三种接入方式：
+
+| 客户端 | 生成路径 | 鉴权 |
+|---|---|---|
+| OpenAI Chat Completions | `POST /v1/chat/completions` | `Authorization: Bearer <key>` |
+| OpenAI Responses | `POST /v1/responses` | `Authorization: Bearer <key>` |
+| Anthropic Messages | `POST /v1/messages` | `x-api-key: <key>` 或 Bearer |
+
+Anthropic SDK 的 base URL 填 `http://127.0.0.1:6006`，OpenAI SDK 填 `http://127.0.0.1:6006/v1`。Messages 支持普通和流式文本、自定义工具调用与结果，以及在支持视觉的模型上使用内联 Base64 图片。文本 `POST /v1/messages/count_tokens` 使用 vLLM tokenizer。Anthropic 托管工具与扩展思考签名不在兼容范围内。
+
 支持 `/v1/models`、Chat Completions、Completions、无状态 Responses（含文本和工具调用 SSE），以及 `/health`。
 
 - 默认 `api_compatibility=compatible`：忽略未知非关键 SDK 字段、处理 null 默认值、token 字段别名及 legacy guided 输出配置。

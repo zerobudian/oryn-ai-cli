@@ -23,10 +23,11 @@ from .responses import to_chat, from_chat, stream_from_chat
 from .host_kv import runtime_pressure, CacheCycles
 from .vision import validate_inline, ImageInputError, update_ascii
 from .admission import Admission, AdmissionError, metric_values
-from .request_budget import prompt_budget, StreamTiming, SSEGate
+from .request_budget import backend_token_count, estimated_prompt, prompt_budget, StreamTiming, SSEGate
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
 from .backends import selected, memory_kv_enabled
 from .constitutional_prompt import render_system_prompt
+from . import anthropic_messages as anthropic
 
 
 def append_request_log(directory, body, lock):
@@ -75,26 +76,46 @@ def error(message, status, kind="invalid_request_error", *, retry_after=1, code=
                         status_code=status, headers={"Retry-After": str(retry_after)} if status == 429 else None)
 
 
+def anthropic_error(message, status, headers=None):
+    retry_after = headers.get('retry-after') if headers else None
+    return JSONResponse(anthropic.error_body(status, message), status_code=status,
+                        headers={'Retry-After': retry_after} if retry_after is not None else None)
+
+
+def request_authorized(headers, key, *, anthropic_path=False):
+    authorization = next((value for name, value in headers if name.lower() == b'authorization'), None)
+    if authorization is not None:
+        return hmac.compare_digest(authorization, b'Bearer ' + key)
+    return anthropic_path and hmac.compare_digest(
+        next((value for name, value in headers if name.lower() == b'x-api-key'), b''), key)
+
+
 class IngressLimit:
     """Bound body readers and slow response writers before allocating payloads."""
     def __init__(self, app, *, limit, key, state, reject, timeout):
-        self.app, self.limit, self.key, self.reject = app, limit, ('Bearer '+key).encode(), reject
+        self.app, self.limit, self.key, self.reject = app, limit, key.encode(), reject
         self.active = 0
         self.timeout = timeout
         state.ingress = self
 
     async def __call__(self, scope, receive, send):
-        paths = {'/v1/chat/completions', '/v1/completions', '/v1/responses'}
-        if scope['type'] != 'http' or scope.get('method') != 'POST' or scope.get('path') not in paths:
+        paths = {'/v1/chat/completions', '/v1/completions', '/v1/responses'} | anthropic.ANTHROPIC_PATHS
+        path = scope.get('path')
+        if scope['type'] != 'http' or scope.get('method') != 'POST' or path not in paths:
             await self.app(scope, receive, send)
             return
-        auth = next((value for name, value in scope.get('headers', []) if name.lower() == b'authorization'), b'')
-        if not hmac.compare_digest(auth, self.key):
-            await error('invalid API key', 401, 'authentication_error')(scope, receive, send)
+        anthropic_path = path in anthropic.ANTHROPIC_PATHS
+        headers = scope.get('headers', [])
+        if not request_authorized(headers, self.key, anthropic_path=anthropic_path):
+            response = anthropic_error('invalid API key', 401) if anthropic_path else error('invalid API key', 401, 'authentication_error')
+            await response(scope, receive, send)
             return
         # No await between checking/incrementing: one event loop per gateway.
         if self.active >= self.limit:
-            await self.reject()(scope, receive, send)
+            response = self.reject()
+            if anthropic_path:
+                response = anthropic_error('request ingress capacity reached', 429, response.headers)
+            await response(scope, receive, send)
             return
         self.active += 1
         deadline = time.monotonic() + self.timeout
@@ -390,8 +411,8 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error("backend unavailable", 503, "server_error")
 
     def authorized(request):
-        return hmac.compare_digest(request.headers.get("authorization", "").encode(),
-                                   f"Bearer {public_key}".encode())
+        return request_authorized(request.headers.raw, public_key.encode(),
+                                  anthropic_path=request.url.path in anthropic.ANTHROPIC_PATHS)
 
     def state_snapshot():
         value = admission.snapshot(clock())
@@ -509,30 +530,33 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         except TimeoutError:
             return error('request deadline exceeded', 504, 'server_error', code='request_deadline_exceeded')
 
-    async def complete(request, deadline):
+    async def complete(request, deadline, *, chat_body=None):
         nonlocal active, static_requests, mm_used, preparing
         received_at = deadline - config.request_timeout_seconds
         if not authorized(request):
             return error("invalid API key", 401, "authentication_error")
         if maintenance_failed:
             return error('admission cleanup failed; restart required', 503, 'server_error')
-        data = bytearray()
+        backend_path = '/v1/chat/completions' if chat_body is not None else request.url.path
+        body = chat_body
+        if body is None:
+            data = bytearray()
+            try:
+                async for chunk in request.stream():
+                    data.extend(chunk)
+                    if len(data) > config.max_body_bytes:
+                        return error("request too large", 413)
+            except ClientDisconnect:
+                return error("client disconnected", 400)
+            try:
+                body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
+                if not isinstance(body, dict):
+                    raise ValueError()
+                validate_unicode(body)
+            except (ValueError, UnicodeError, RecursionError):
+                return error("invalid JSON object", 400)
         try:
-            async for chunk in request.stream():
-                data.extend(chunk)
-                if len(data) > config.max_body_bytes:
-                    return error("request too large", 413)
-        except ClientDisconnect:
-            return error("client disconnected", 400)
-        try:
-            body = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
-            if not isinstance(body, dict):
-                raise ValueError()
-            validate_unicode(body)
-        except (ValueError, UnicodeError, RecursionError):
-            return error("invalid JSON object", 400)
-        try:
-            body, normalized = normalize(body, request.url.path, config.api_compatibility)
+            body, normalized = normalize(body, backend_path, config.api_compatibility)
         except (ValueError, TypeError, KeyError, RecursionError):
             return error("invalid request or ambiguous tool-call format", 400)
         if body.get("model", config.served_model_name) != config.served_model_name:
@@ -556,7 +580,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 return error(f"{name} exceeds configured range", 400)
         if "max_tokens" in body and "max_completion_tokens" in body:
             return error("supply only one output token limit", 400)
-        if request.url.path.endswith("/chat/completions"):
+        if backend_path == "/v1/chat/completions":
             if "prompt" in body:
                 return error("chat requests use messages, not prompt", 400)
             messages = body.get("messages")
@@ -597,7 +621,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
             return error("completion requires a single prompt and no messages", 400)
         if config.system_prompt_enabled:
             server_prompt = render_system_prompt(config.system_prompt)
-            if request.url.path.endswith('/chat/completions'):
+            if backend_path == '/v1/chat/completions':
                 inject_system_prompt(body['messages'], server_prompt)
             else:
                 body['prompt'] = server_prompt + '\n\n' + body['prompt']
@@ -748,7 +772,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
                 log_write = asyncio.create_task(asyncio.to_thread(append_request_log, config.state_dir, body, request_log_lock))
                 await asyncio.shield(log_write)
             started_io = time.monotonic()
-            upstream = await backend_io(client.send(client.build_request("POST", request.url.path, json=body), stream=True))
+            upstream = await backend_io(client.send(client.build_request("POST", backend_path, json=body), stream=True))
             if upstream.status_code >= 400:
                 code = upstream.status_code if upstream.status_code in {400, 403, 404, 413, 429, 503, 504} else 502
                 if code == 429:
@@ -829,6 +853,64 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic):
         finally:
             if not handed_off:
                 await asyncio.shield(finalize())
+
+    @app.post(anthropic.MESSAGES_PATH)
+    @app.post(anthropic.COUNT_TOKENS_PATH)
+    async def messages(request: Request):
+        deadline = time.monotonic() + config.request_timeout_seconds
+        count_only = request.url.path == anthropic.COUNT_TOKENS_PATH
+        if not authorized(request):
+            return anthropic_error('invalid API key', 401)
+        try:
+            async with asyncio.timeout(config.request_timeout_seconds):
+                data = bytearray()
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > config.max_body_bytes:
+                        return anthropic_error('request too large', 413)
+                    data.extend(chunk)
+                try:
+                    raw = json.loads(data, parse_constant=invalid_constant, parse_float=finite_float)
+                    validate_unicode(raw)
+                    body = anthropic.to_chat(raw, count_only=count_only)
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                    return anthropic_error('invalid or unsupported Messages request', 400)
+                if count_only:
+                    return await count_message_tokens(body)
+                stops = body.get('stop', [])
+                result = await complete(request, deadline, chat_body=body)
+                if result.status_code >= 400:
+                    message = json.loads(result.body)['error']['message']
+                    return anthropic_error(message, result.status_code, result.headers)
+                headers = {k: v for k, v in result.headers.items() if k not in {'content-type', 'content-length'}}
+                if isinstance(result, ManagedStreamingResponse):
+                    return ManagedStreamingResponse(
+                        anthropic.stream_from_chat(result.body_iterator, config.served_model_name, stops),
+                        cleanup=result.cleanup, media_type='text/event-stream', headers=headers)
+                try:
+                    content = anthropic.from_chat(json.loads(result.body), config.served_model_name, stops)
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                    return anthropic_error('invalid upstream response', 502)
+                return JSONResponse(content, headers=headers)
+        except TimeoutError:
+            return anthropic_error('request deadline exceeded', 504)
+        except ClientDisconnect:
+            return anthropic_error('client disconnected', 499)
+
+    async def count_message_tokens(body):
+        if body['model'] != config.served_model_name:
+            return anthropic_error('unknown model', 404)
+        if selected(config) != 'vllm':
+            return anthropic_error('token counting is unavailable on this backend', 501)
+        if body.get('tool_choice') not in (None, 'auto'):
+            return anthropic_error('token counting requires automatic tool choice', 400)
+        if estimated_prompt(body, config.max_model_len).source.startswith('visual'):
+            return anthropic_error('token counting supports text only', 400)
+        if config.system_prompt_enabled:
+            inject_system_prompt(body['messages'], render_system_prompt(config.system_prompt))
+        result = await backend_token_count(body, client, config.admission_tokenize_timeout_seconds)
+        if result is None:
+            return anthropic_error('tokenizer unavailable', 503)
+        return JSONResponse({'input_tokens': result[0]}, headers={'Cache-Control': 'no-store'})
 
     @app.post("/v1/responses")
     async def responses(request: Request):

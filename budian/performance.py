@@ -198,6 +198,6 @@ class RequestCounter:
 
     async def __call__(self, scope, receive, send):
         if (scope['type'] == 'http' and scope.get('method') == 'POST' and
-                scope.get('path') in {'/v1/chat/completions', '/v1/completions', '/v1/responses'}):
+                scope.get('path') in {'/v1/chat/completions', '/v1/completions', '/v1/responses', '/v1/messages'}):
             self.stats.counts['received_requests'] += 1
         await self.app(scope, receive, send)
