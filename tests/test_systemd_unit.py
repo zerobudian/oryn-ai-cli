@@ -78,6 +78,11 @@ class SystemdUnitTests(unittest.TestCase):
             if shutil.which('systemd-analyze'):
                 check = subprocess.run(['systemd-analyze', 'verify', str(unit)], capture_output=True, text=True)
                 self.assertEqual(check.returncode, 0, check.stderr)
+                monitor = root / 'monitor.service'
+                create(config, monitor, env, executable=python, dashboard_only=True,
+                       deployment_root=root / 'release state$%')
+                check = subprocess.run(['systemd-analyze', 'verify', str(monitor)], capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)
             with self.assertRaises(FileExistsError):
                 create(config, unit, executable=python)
             self.assertEqual(unit.read_text(), data)

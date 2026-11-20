@@ -61,7 +61,8 @@ def read_json(path, maximum=2 * 1024 * 1024):
 
 
 def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def config_digest(path):
@@ -113,8 +114,6 @@ def model_reference(config):
                            'generation_config.json', 'preprocessor_config.json', 'processor_config.json',
                            'hf_quant_config.json', 'quantize_config.json', 'quant_config.json',
                            'model.safetensors.index.json', 'chat_template.jinja'} or path.suffix in {'.model', '.tiktoken'}:
-            if path.stat().st_size > 32 * 1024 * 1024:
-                raise ValueError('model metadata exceeds the deployment record limit')
             files[path.name] = {'sha256': digest(path)}
     if not files or len(files) > 10000:
         raise ValueError('model metadata is missing or too large')

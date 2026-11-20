@@ -96,6 +96,15 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'changed'):
             verify_release(self.root,self.initial)
 
+    def test_large_tokenizer_metadata_is_hashed_without_rejecting_the_model(self):
+        path=Path(self.config.repository.path)/'tokenizer.json'
+        with path.open('wb') as stream:
+            stream.seek(33*1024*1024)
+            stream.write(b' ')
+        candidate=stage(self.path,self.root,sys.executable,'large-tokenizer')['release']
+        _,manifest=verify_release(self.root,candidate)
+        self.assertEqual(len(manifest['model_reference']['files']['tokenizer.json']['sha256']),64)
+
     def test_staging_preserves_ports_and_interrupted_owner_uses_confirmed_release(self):
         self.config.port+=1;self.config.save(self.path)
         with self.assertRaisesRegex(ValueError,'preserve'):
