@@ -19,6 +19,19 @@ from budian.recovery import save_ready, read_ready, restore
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_monitor_restart_budget_and_spawn_failures_are_bounded(self):
+        from budian.worker import DashboardProcess
+        for limit in (0, 2):
+            with self.subTest(limit=limit), patch('budian.worker.subprocess.Popen', side_effect=OSError('unavailable')) as spawn:
+                now = [0]
+                monitor = DashboardProcess(Config(dashboard_restart_limit=limit), 'config.json', clock=lambda: now[0])
+                for tick in range(30):
+                    now[0] = tick
+                    monitor.check()
+                self.assertEqual(spawn.call_count, limit + 1)
+                self.assertTrue(monitor.snapshot()['restart_exhausted'])
+                self.assertEqual(monitor.snapshot()['reason'], 'spawn_failed')
+
     def test_release_publishes_stopped_state_before_removing_service_record(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Config(state_dir=directory)
@@ -108,6 +121,135 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_consecutive_unhealthy_responses_restart_a_live_backend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            source = FAKE_BACKEND.replace("a,_=p.parse_known_args()", "a,_=p.parse_known_args()\n"
+                "marker=Path(os.environ['ORYN_HEALTH_TEST_MARKER'])\n"
+                "marker.write_text(marker.read_text()+'x' if marker.exists() else 'x')")
+            source = source.replace("async def health(): return {'synthetic':True}",
+                "async def health():\n"
+                " if marker.read_text() == 'x' and marker.with_suffix('.fail').exists():\n"
+                "  return JSONResponse({},status_code=503)\n"
+                " return {'synthetic':True}")
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(source)
+            marker = root / 'attempts'
+            ports = set()
+            while len(ports) < 2:
+                ports.add(free_port())
+            api, backend = ports
+            config = Config(port=api, backend_port=backend, dashboard_port=None, state_dir=str(root / 'state'),
+                            load_timeout_seconds=10, shutdown_timeout_seconds=2, backend_restart_limit=1,
+                            backend_health_interval_seconds=.1, backend_health_failures=2)
+            path = root / 'config.json'
+            config.save(path)
+            env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key', 'ORYN_HEALTH_TEST_MARKER': str(marker)}
+            with subprocess.Popen([sys.executable, '-m', 'budian.worker', str(path)], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, start_new_session=True) as worker:
+                try:
+                    deadline = time.monotonic() + 15
+                    while status(config).get('phase') != 'ready' and worker.poll() is None and time.monotonic() < deadline:
+                        time.sleep(.1)
+                    self.assertEqual(status(config).get('phase'), 'ready')
+                    marker.with_suffix('.fail').touch()
+                    deadline = time.monotonic() + 18
+                    while time.monotonic() < deadline and worker.poll() is None:
+                        if marker.read_text() == 'xx' and status(config).get('phase') == 'ready':
+                            break
+                        time.sleep(.1)
+                    else:
+                        self.fail(f'live backend was not recovered: {status(config)}')
+                    event = json.loads((root / 'state/last-interruption.json').read_text())
+                    self.assertEqual(event['kind'], 'backend_unhealthy')
+                    self.assertIsNone(event['exit_code'])
+                    self.assertTrue(stop(config)['stop_requested'])
+                    self.assertEqual(worker.wait(timeout=10), 0)
+                finally:
+                    if worker.poll() is None:
+                        worker.terminate()
+                        try:
+                            worker.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(worker.pid, signal.SIGKILL)
+                            worker.wait(timeout=5)
+
+    def test_monitor_restart_keeps_the_loaded_backend_and_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(FAKE_BACKEND)
+            ports = set()
+            while len(ports) < 3:
+                ports.add(free_port())
+            api, backend_port, monitor = ports
+            config = Config(port=api, backend_port=backend_port, dashboard_port=monitor,
+                            state_dir=str(root / 'state'), load_timeout_seconds=15, shutdown_timeout_seconds=2)
+            path = root / 'config.json'
+            config.save(path)
+            env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key'}
+            with subprocess.Popen([sys.executable, '-m', 'budian.worker', str(path)], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, start_new_session=True) as worker:
+                def children():
+                    result = {}
+                    for entry in Path('/proc').iterdir():
+                        if not entry.name.isdigit():
+                            continue
+                        try:
+                            parent = int((entry / 'stat').read_text().rsplit(')', 1)[1].split()[1])
+                            if parent == worker.pid:
+                                result[int(entry.name)] = (entry / 'cmdline').read_bytes()
+                        except (OSError, IndexError, ValueError):
+                            continue
+                    return result
+                try:
+                    deadline = time.monotonic() + 20
+                    while status(config).get('phase') != 'ready' and worker.poll() is None and time.monotonic() < deadline:
+                        time.sleep(.1)
+                    self.assertEqual(status(config).get('phase'), 'ready')
+                    before = children()
+                    panel = next(pid for pid, cmd in before.items() if b'budian.dashboard' in cmd)
+                    backend = next(pid for pid, cmd in before.items() if b'vllm.entrypoints' in cmd)
+                    os.kill(panel, signal.SIGKILL)
+                    deadline = time.monotonic() + 12
+                    with httpx.Client(trust_env=False, timeout=2) as client:
+                        while time.monotonic() < deadline:
+                            self.assertEqual(client.get(f'http://127.0.0.1:{api}/health').status_code, 200)
+                            try:
+                                response = client.get(f'http://127.0.0.1:{monitor}/api/status')
+                                if response.status_code == 200 and response.json()['service'] == 'available':
+                                    break
+                            except httpx.HTTPError:
+                                pass
+                            time.sleep(.2)
+                        else:
+                            self.fail('monitor did not recover')
+                    after = children()
+                    self.assertIn(backend, after)
+                    self.assertNotIn(panel, after)
+                    self.assertFalse((root / 'state/last-interruption.json').exists())
+                    self.assertEqual(status(config)['dashboard']['restart_attempts'], 1)
+                    self.assertTrue(stop(config)['stop_requested'])
+                    self.assertEqual(worker.wait(timeout=10), 0)
+                finally:
+                    if worker.poll() is None:
+                        worker.terminate()
+                        try:
+                            worker.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(worker.pid, signal.SIGKILL)
+                            worker.wait(timeout=5)
+
     def test_auto_context_reports_loaded_limit_in_worker_and_gateway(self):
         for native in (CONTEXT_LIMIT, 96_000, CONTEXT_LIMIT + 1024, 0):
             with self.subTest(native=native), tempfile.TemporaryDirectory() as directory:
@@ -326,7 +468,8 @@ asyncio.run(run(sys.argv[1]))
                 "return {'synthetic':True}","return JSONResponse({'synthetic':True},status_code=503 if time.monotonic()-born>2 else 200)"))
             config=Config(inference_backend='mlx',activation_dtype='auto',enable_auto_tool_choice=False,
                           max_num_seqs=1,state_dir=str(root/'state'),port=free_port(),backend_port=free_port(),
-                          shutdown_timeout_seconds=1,load_timeout_seconds=10)
+                          shutdown_timeout_seconds=1,load_timeout_seconds=10,
+                          backend_restart_limit=0,backend_health_interval_seconds=1)
             while config.port==config.backend_port:config.backend_port=free_port()
             config.repository.path=str(root)
             # Keep the model's own config separate from the service configuration.
@@ -337,10 +480,17 @@ asyncio.run(run(sys.argv[1]))
                     "a=patch('budian.apple.preflight',return_value=report); a.start(); "
                     "b=patch('budian.worker.command',return_value=[sys.executable,sys.argv[2],'--port',sys.argv[3]]); b.start(); "
                     "asyncio.run(run(sys.argv[1]))")
-            result=subprocess.run([sys.executable,'-c',script,str(path),str(backend),str(config.backend_port)],
-                                  env={**os.environ,'BUDIAN_API_KEY':'fixture-key'},capture_output=True,timeout=20)
-            self.assertNotEqual(result.returncode,0)
-            self.assertEqual(status(config)['phase'],'backend_failed',result.stderr.decode()[-500:])
+            with subprocess.Popen([sys.executable,'-c',script,str(path),str(backend),str(config.backend_port)],
+                                  env={**os.environ,'BUDIAN_API_KEY':'fixture-key'},
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE) as worker:
+                try:
+                    _, errors = worker.communicate(timeout=20)
+                    self.assertNotEqual(worker.returncode,0)
+                    self.assertEqual(status(config)['phase'],'backend_failed',errors.decode()[-500:])
+                finally:
+                    if worker.poll() is None:
+                        stop(config)
+                        worker.wait(timeout=10)
             self.assertFalse(status(config)['running'])
 
     def test_record_write_failure_reaps_the_new_supervisor(self):

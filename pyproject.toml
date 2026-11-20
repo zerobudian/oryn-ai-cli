@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oryn-ai-cli"
-version = "0.6.2"
+version = "0.7.0"
 description = "Oryn AI CLI: adaptive vLLM control plane for local FP4 and INT4 models"
 readme = "README.md"
 license = {file = "LICENSE"}

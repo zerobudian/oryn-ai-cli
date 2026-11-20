@@ -7,10 +7,35 @@ from unittest.mock import patch
 import httpx
 
 from budian.config import Config
-from budian.dashboard import ResourceSummary, create_app, last_interruption, resources
+from budian.dashboard import ResourceSummary, create_app, last_interruption, resources, supervisor_state, public_configuration
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
+    def test_lifecycle_diagnostics_only_expose_known_operational_fields(self):
+        import json
+        from pathlib import Path
+        from budian.runtime import process_ticks
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'service.json').write_text(json.dumps({'pid': os.getpid(), 'start_ticks': process_ticks(os.getpid())}))
+            config = Config(state_dir=directory)
+            (root / 'health.json').write_text(json.dumps({'phase': 'recovering', 'reason': 'backend_exited',
+                'restart_attempt': 2, 'restart_limit': 3, 'retry_delay_seconds': 2,
+                'context': {'target_tokens': 270336, 'effective_tokens': 96000, 'messages': 'private'},
+                'api_key': 'private-key', 'request': 'private-request'}))
+            result = supervisor_state(config)
+            self.assertEqual(result['phase'], 'recovering')
+            self.assertEqual(result['restart_attempt'], 2)
+            self.assertEqual(result['context']['effective_tokens'], 96000)
+            self.assertNotIn('private', json.dumps(result))
+            (root / 'service.json').unlink()
+            self.assertEqual(supervisor_state(config)['phase'], 'exited')
+            value = public_configuration({'backend': 'vllm', 'model_type': '/private/local-path',
+                                          'system_prompt_enabled': False, 'system_prompt': 'private',
+                                          'sampling': {'temperature': .6, 'messages': 'private'}})
+            self.assertEqual(value['backend'], 'vllm')
+            self.assertNotIn('private', json.dumps(value))
+
     async def test_direct_access_coalesced_samples_and_no_credential_in_assets(self):
         calls = []
         def upstream(request):

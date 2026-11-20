@@ -110,6 +110,10 @@ class Config:
     load_timeout_seconds: int = 1800
     shutdown_timeout_seconds: int = 30
     backend_restart_limit: int = 3
+    dashboard_restart_limit: int = 3
+    backend_health_interval_seconds: float = 5
+    backend_health_timeout_seconds: float = 2
+    backend_health_failures: int = 3
     performance_log_interval_seconds: float = 30
     performance_profile: str = "auto"
     rtx_architecture_optimization: bool = True
@@ -173,6 +177,14 @@ class Config:
             raise ValueError('dashboard_port must be null or a distinct port from 1 to 65535')
         if type(self.backend_restart_limit) is not int or not 0 <= self.backend_restart_limit <= 10:
             raise ValueError('backend_restart_limit must be an integer from 0 to 10')
+        if type(self.dashboard_restart_limit) is not int or not 0 <= self.dashboard_restart_limit <= 10:
+            raise ValueError('dashboard_restart_limit must be an integer from 0 to 10')
+        if type(self.backend_health_failures) is not int or not 1 <= self.backend_health_failures <= 10:
+            raise ValueError('backend_health_failures must be an integer from 1 to 10')
+        for name in ('backend_health_interval_seconds', 'backend_health_timeout_seconds'):
+            value = getattr(self, name)
+            if not finite_number(value) or not 0 < value <= 300:
+                raise ValueError(f'{name} must be finite and in (0, 300]')
         from .cuda_compat import version
         version(self.cuda_runtime_ceiling, ceiling=True)
         if type(self.adaptive_admission) is not bool:

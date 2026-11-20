@@ -8,10 +8,39 @@ from unittest.mock import patch
 
 from budian.cli import main
 from budian.config import Config
-from budian.systemd_unit import _quote, create
+from budian.systemd_unit import _quote, create, install
 
 
 class SystemdUnitTests(unittest.TestCase):
+    def test_installer_enables_existing_config_without_overwriting_or_exporting_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = Config()
+            config.repository.path = str(root)
+            path = root / 'config.json'
+            config.save(path)
+            calls = []
+            def run(command, **kwargs):
+                calls.append(command)
+                return subprocess.CompletedProcess(command, 0, stdout='no\n')
+            with patch.dict(os.environ, XDG_CONFIG_HOME=str(root)), \
+                    patch('budian.systemd_unit.subprocess.run', side_effect=run):
+                result = install(path, start=True)
+                self.assertTrue(result['enabled'])
+                self.assertFalse(result['model_ready'])
+                self.assertFalse(result['linger_enabled'])
+                unit = Path(result['unit'])
+                self.assertIn('RestartPreventExitStatus=2', unit.read_text())
+                self.assertIn(['systemctl', '--user', 'start', 'oryn.service'], calls)
+                before = unit.read_bytes()
+                with self.assertRaises(FileExistsError):
+                    install(path)
+                self.assertEqual(unit.read_bytes(), before)
+            with patch('budian.systemd_unit.subprocess.run', return_value=subprocess.CompletedProcess([], 1)):
+                with self.assertRaisesRegex(ValueError, 'manager is unavailable'):
+                    install(path, name='other.service')
+            self.assertFalse((root / 'systemd/user/other.service').exists())
+
     def test_safe_quoting_and_control_characters(self):
         self.assertEqual(_quote('a% b$"\\', exec_argument=True), '"a%% b$$\\"\\\\"')
         with self.assertRaises(ValueError):

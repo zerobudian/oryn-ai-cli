@@ -97,6 +97,8 @@ def serve(args):
             config.max_model_len = min(target, limit)
     if args.api_key:
         os.environ[config.api_key_env] = args.api_key
+    if args.system_prompt_enabled is not None:
+        config.system_prompt_enabled = args.system_prompt_enabled
     config.validate()
     result = preflight(config)
     if not result["ready"]:
@@ -148,12 +150,17 @@ def main():
     sub.add_parser("gpu")
     sub.add_parser('dashboard', help='run the directly accessible local read-only monitoring panel')
     sub.add_parser('backend-plan')
+    sub.add_parser('service-plan', help='show resolved startup settings without loading model weights')
     sub.add_parser('admission-plan', help='show bounded adaptive admission policy without loading weights')
     recover = sub.add_parser('restore-ready-config', help='write last-ready configuration to a new file; does not restart')
     recover.add_argument('--output', required=True)
     unit = sub.add_parser('systemd-unit', help='write a user-service unit for process recovery; does not install or start it')
     unit.add_argument('--output', required=True)
     unit.add_argument('--environment-file', help='existing systemd EnvironmentFile for a custom API key, if required')
+    install = sub.add_parser('service-install', help='install and enable a new systemd user service')
+    install.add_argument('--name', default='oryn.service')
+    install.add_argument('--environment-file')
+    install.add_argument('--start', action='store_true')
     sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
@@ -196,6 +203,8 @@ def main():
     server.add_argument("--host")
     server.add_argument('--backend', choices=['auto', 'vllm', 'mlx'])
     server.add_argument('--mode', choices=['standard', 'ultra'])
+    server.add_argument('--system-prompt', dest='system_prompt_enabled', action=argparse.BooleanOptionalAction,
+                        default=None, help='enable or disable the server constitutional injection')
     server.add_argument('--enable-vision', dest='vision_enabled', action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--port", type=int)
     server.add_argument("--backend-port", type=int)
@@ -260,6 +269,10 @@ def main():
             serve(args)
             return
         config = load(args.config)
+        if args.action == 'service-plan':
+            from .service_profile import profile
+            output(profile(config))
+            return
         if args.action == 'dashboard':
             from .dashboard import main as dashboard_main
             dashboard_main(args.config)
@@ -275,6 +288,10 @@ def main():
         if args.action == 'systemd-unit':
             from .systemd_unit import create
             output(create(args.config, args.output, args.environment_file))
+            return
+        if args.action == 'service-install':
+            from .systemd_unit import install
+            output(install(args.config, args.name, args.environment_file, start=args.start))
             return
         if args.action == "config":
             if args.config_action == "set":

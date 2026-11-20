@@ -97,6 +97,8 @@ OpenJEV 已移除，旧 `openjev_06` 配置会报错而不会自动改用其他�
 
 Linux 可以生成独立的 systemd 用户服务单元，用于监督进程崩溃后有限重启，并按现有配置重新启动 API、模型和监控。生成只写新文件，不安装、不启动，也不覆盖已有文件：
 
+0.7.0 另提供 `oryn --config /absolute/path/budian.json service-install --start`，在具备用户 systemd 的服务器直接安装并启用新服务。部署环境、linger 和恢复边界见 [无人值守部署](unattended-service.md)。
+
 ```bash
 oryn --config /absolute/path/budian.json systemd-unit --output /absolute/path/oryn.service
 ```

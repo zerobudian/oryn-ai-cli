@@ -48,6 +48,69 @@ class GatewayExited(BackendExited):
         super().__init__('API server exited while serving', None)
 
 
+class BackendUnhealthy(BackendExited):
+    reason = 'backend_unhealthy'
+
+    def __init__(self):
+        super().__init__('inference backend failed consecutive health checks', None)
+
+
+class DashboardProcess:
+    """A failed monitoring subprocess does not restart model inference."""
+    def __init__(self, config, path, clock=time.monotonic):
+        self.config, self.path, self.clock = config, path, clock
+        self.child = None
+        self.attempts = 0
+        self.retry_at = None
+        self.failure = None
+        self.check()
+
+    def check(self):
+        now = self.clock()
+        if self.child is not None:
+            code = self.child.poll()
+            if code is None:
+                return
+            self.child.wait()
+            self.child = None
+            self.failure = 'process_exited'
+            self.retry_at = now + min(2 ** self.attempts, 30)
+        if self.failure:
+            if self.attempts >= self.config.dashboard_restart_limit or now < self.retry_at:
+                return
+            self.attempts += 1
+        try:
+            self.child = subprocess.Popen([sys.executable, '-m', 'budian.dashboard', str(Path(self.path).resolve())],
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, start_new_session=True)
+            self.failure = None
+        except OSError:
+            self.failure = 'spawn_failed'
+            self.retry_at = now + min(2 ** self.attempts, 30)
+
+    def snapshot(self):
+        return {'phase': 'unavailable' if self.failure else 'running',
+                'reason': self.failure, 'restart_attempts': self.attempts,
+                'restart_limit': self.config.dashboard_restart_limit,
+                'restart_exhausted': bool(self.failure and self.attempts >= self.config.dashboard_restart_limit)}
+
+    async def close(self):
+        if self.child is None:
+            return
+        try:
+            os.killpg(self.child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.to_thread(self.child.wait, timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await asyncio.to_thread(self.child.wait)
+
+
 async def engine_context_limit(client, url, model, timeout):
     try:
         async with asyncio.timeout(timeout):
@@ -62,7 +125,7 @@ async def engine_context_limit(client, url, model, timeout):
         limits = [entry['max_model_len'] for entry in models if entry['id'] == model]
         if len(limits) == 1 and type(limits[0]) is int and limits[0] > 0:
             return limits[0]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError, RecursionError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, TimeoutError, RecursionError):
         pass
     raise ValueError('vLLM did not report the loaded context limit; use a compatible vLLM or a fixed --max-model-len')
 
@@ -74,9 +137,7 @@ async def run(path):
     dashboard = None
     try:
         if config.dashboard_port is not None:
-            dashboard = subprocess.Popen([sys.executable, '-m', 'budian.dashboard', str(Path(path).resolve())],
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, start_new_session=True)
+            dashboard = DashboardProcess(config, path)
         attempts = 0
         while True:
             try:
@@ -121,16 +182,7 @@ async def run(path):
         raise
     finally:
         if dashboard is not None:
-            try:
-                os.killpg(dashboard.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            if dashboard.poll() is None:
-                try:
-                    await asyncio.to_thread(dashboard.wait, timeout=3)
-                except subprocess.TimeoutExpired:
-                    os.killpg(dashboard.pid, signal.SIGKILL)
-                    await asyncio.to_thread(dashboard.wait)
+            await dashboard.close()
         release_service(config)
 
 
@@ -176,20 +228,26 @@ async def _run(config, path, stop_event=None, dashboard=None):
     state = Path(config.state_dir) / "health.json"
     context = {'target_tokens': config.max_model_len, 'effective_tokens': None,
                'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed'}
+    from .service_profile import profile
+    service_configuration = profile(config)
+    service_configuration['mtp'] = {'mode': mtp['mode'], 'selection': mtp.get('selection')}
     last_phase = None
+    last_dashboard_state = None
     def health(phase):
-        nonlocal last_phase
-        if phase == last_phase:
+        nonlocal last_phase, last_dashboard_state
+        panel = dashboard.snapshot() if dashboard is not None else {'phase': 'disabled'}
+        if phase == last_phase and panel == last_dashboard_state:
             return
         metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine,
-                    'context': context}
+                    'context': context, 'dashboard': panel, 'service_configuration': service_configuration}
         if native:
             metadata["native_loading"] = native
         write_metadata(state, metadata)
-        if phase == 'ready':
+        if phase == 'ready' and last_phase != 'ready':
             from .recovery import save_ready
             save_ready(config, execution)
         last_phase = phase
+        last_dashboard_state = panel
     server = None
     stopping = False
     backend_unhealthy = False
@@ -234,9 +292,9 @@ async def _run(config, path, stop_event=None, dashboard=None):
                 if stopping:
                     health("stopping")
                     return None
-                if dashboard is not None and dashboard.poll() is not None:
-                    health('dashboard_failed')
-                    raise ValueError('monitoring panel failed to start')
+                if dashboard is not None:
+                    dashboard.check()
+                    health(last_phase)
                 if backend.poll() is not None:
                     health("backend_failed")
                     if engine == 'vllm':
@@ -292,27 +350,28 @@ async def _run(config, path, stop_event=None, dashboard=None):
         context['effective_tokens'] = effective
         if effective < config.max_model_len:
             context['reason'] = 'engine_model_or_kv_capacity'
-        app = create_app(replace(config, max_model_len=effective), backend_key)
+        service_configuration['context']['effective_tokens'] = effective
+        app = create_app(replace(config, max_model_len=effective), backend_key, service_profile=service_configuration)
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, access_log=False,
                                              log_level="critical", timeout_graceful_shutdown=config.shutdown_timeout_seconds))
         async def watch():
             nonlocal backend_unhealthy
-            monitor = httpx.AsyncClient(trust_env=False, headers={'Authorization': f'Bearer {backend_key}'}) if engine == 'mlx' else None
+            monitor = httpx.AsyncClient(trust_env=False, headers={'Authorization': f'Bearer {backend_key}'})
             failures = 0
+            last_probe = time.monotonic()
             try:
                 while backend.poll() is None:
-                    if dashboard is not None and dashboard.poll() is not None:
-                        backend_unhealthy = True
-                        health('dashboard_failed')
-                        server.should_exit = True
-                        return
-                    if monitor is not None:
+                    if dashboard is not None:
+                        dashboard.check()
+                    if time.monotonic() - last_probe >= config.backend_health_interval_seconds:
                         try:
-                            response = await monitor.get(f'http://127.0.0.1:{config.backend_port}/health', timeout=2)
-                            failures = 0 if response.status_code == 200 else 3
+                            response = await monitor.get(f'http://127.0.0.1:{config.backend_port}/health',
+                                                         timeout=config.backend_health_timeout_seconds)
+                            failures = 0 if response.status_code == 200 else failures + 1
                         except httpx.HTTPError:
                             failures += 1
-                        if failures >= 3:
+                        last_probe = time.monotonic()
+                        if failures >= config.backend_health_failures:
                             backend_unhealthy = True
                             break
                     if server.started:
@@ -327,8 +386,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                 server.should_exit = True
                 signal_backend(signal.SIGTERM)
             finally:
-                if monitor is not None:
-                    await monitor.aclose()
+                await monitor.aclose()
         watcher = asyncio.create_task(watch())
         health("binding")
         try:
@@ -343,6 +401,8 @@ async def _run(config, path, stop_event=None, dashboard=None):
             if (backend_unhealthy or backend.poll() is not None) and not stopping:
                 if engine == 'vllm' and backend.poll() is not None:
                     raise BackendExited("inference backend exited while serving", backend.returncode)
+                if backend_unhealthy and backend.poll() is None:
+                    raise BackendUnhealthy()
                 raise ValueError("inference backend exited while serving")
             if not stopping:
                 if server.started:

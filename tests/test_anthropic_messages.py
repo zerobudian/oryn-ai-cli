@@ -122,3 +122,19 @@ class AnthropicMessagesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(limited.status_code, 429)
         self.assertEqual(limited.json()['error']['type'], 'rate_limit_error')
         self.assertIn('retry-after', limited.headers)
+
+    async def test_parallel_tool_history_and_error_results_preserve_call_identity(self):
+        calls = [{'type': 'tool_use', 'id': 'toolu_a', 'name': 'calc', 'input': {'n': 1}},
+                 {'type': 'tool_use', 'id': 'toolu_b', 'name': 'calc', 'input': {'n': 2}}]
+        response = await self.message(messages=[
+            {'role': 'user', 'content': 'calculate'},
+            {'role': 'assistant', 'content': calls},
+            {'role': 'user', 'content': [
+                {'type': 'tool_result', 'tool_use_id': 'toolu_b', 'content': 'failed', 'is_error': True},
+                {'type': 'tool_result', 'tool_use_id': 'toolu_a', 'content': '2'}]}])
+        self.assertEqual(response.status_code, 200, response.text)
+        body = self.seen[-1][2]
+        self.assertEqual([call['id'] for call in body['messages'][-3]['tool_calls']], ['toolu_a', 'toolu_b'])
+        self.assertEqual(body['messages'][-2]['tool_call_id'], 'toolu_b')
+        self.assertIn('failed', body['messages'][-2]['content'])
+        self.assertEqual(body['messages'][-1]['tool_call_id'], 'toolu_a')
