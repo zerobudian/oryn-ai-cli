@@ -1,0 +1,26 @@
+{
+  "status": "passed",
+  "browser": "Chromium via Playwright",
+  "cases": [
+    {
+      "viewport_width": 1440,
+      "theme": "light"
+    },
+    {
+      "viewport_width": 1440,
+      "theme": "dark"
+    },
+    {
+      "viewport_width": 390,
+      "theme": "light"
+    }
+  ],
+  "checks": [
+    "independent failure panel reachable",
+    "seven service-information cards",
+    "correct backend-failure badge",
+    "no page-script errors",
+    "no horizontal overflow"
+  ],
+  "scope": "Synthetic unavailable-backend and rollback-failed state. Screenshots do not demonstrate a loaded GPU model."
+}

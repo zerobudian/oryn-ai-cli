@@ -34,6 +34,18 @@ const phaseNames = zh ? {
   context_limit_failed: 'Context verification failed', applying_context_ceiling: 'Applying context ceiling'
 };
 
+const deploymentNames = zh ? {
+  initialized: '发布管理已初始化', staged: '候选已登记', checking_current: '检查当前版本',
+  stopping_current: '进入维护窗口', starting_candidate: '加载并验证候选', committed: '版本已确认',
+  rolling_back: '正在恢复原版本', rolled_back: '已恢复原版本', rollback_failed: '恢复失败，需处理',
+  interrupted: '升级中断，保留已确认版本', failed: '发布操作失败'
+} : {
+  initialized: 'Release management initialized', staged: 'Candidate staged', checking_current: 'Checking current release',
+  stopping_current: 'Entering maintenance window', starting_candidate: 'Loading and checking candidate', committed: 'Release confirmed',
+  rolling_back: 'Restoring previous release', rolled_back: 'Previous release restored', rollback_failed: 'Recovery needs intervention',
+  interrupted: 'Upgrade interrupted; confirmed release retained', failed: 'Release operation failed'
+};
+
 function renderService(data) {
   const a = data.admission || {};
   const supervisor = data.supervisor || {};
@@ -69,7 +81,11 @@ function renderService(data) {
           (zh ? '使用客户端系统提示' : 'Client system prompt'))),
     card(zh ? '默认采样' : 'Default sampling',
       `T ${fmt(sampling.temperature, 2)} · P ${fmt(sampling.top_p, 2)}`,
-      `${zh ? '默认输出预算' : 'Default output budget'} ${fmt(sampling.default_output_tokens)} tokens`)
+      `${zh ? '默认输出预算' : 'Default output budget'} ${fmt(sampling.default_output_tokens)} tokens`),
+    card(zh ? '最近就绪' : 'Last ready', supervisor.last_ready_time_unix == null ? '—' :
+      new Date(supervisor.last_ready_time_unix * 1000).toLocaleString()),
+    card(zh ? '发布与恢复' : 'Release and recovery', deploymentNames[data.deployment?.phase] || '—',
+      data.deployment?.time_unix == null ? '' : new Date(data.deployment.time_unix * 1000).toLocaleString())
   );
   if (data.service !== 'available' && supervisor.phase && supervisor.phase !== 'unknown') {
     document.getElementById('status').textContent = phase;

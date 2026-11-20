@@ -25,7 +25,7 @@ from .upstream_patches import policy as patch_policy
 _children = {}
 
 
-def write_metadata(path, value):
+def write_metadata(path, value, *, durable=False):
     """Readers see either complete state generation, never a truncated write."""
     path = Path(path)
     temporary = None
@@ -34,7 +34,16 @@ def write_metadata(path, value):
                                          delete=False, encoding="utf-8") as f:
             temporary = Path(f.name)
             json.dump(value, f, allow_nan=False)
+            if durable:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(temporary, path)
+        if durable:
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

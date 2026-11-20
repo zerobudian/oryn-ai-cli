@@ -1,0 +1,58 @@
+{
+  "version": "0.8.0",
+  "checks": [
+    "installed version",
+    "imports isolated installed package",
+    "MLX adapter imports without eager Metal loading",
+    "MLX vision adapter imports without optional runtime",
+    "installed upstream patch manifest matches source",
+    "installed CPU cost patch manifest matches source",
+    "installed experimental AWQ patch manifest matches source",
+    "installed experimental AWQ MoE patch manifest matches source",
+    "CPU optimization imports without NumPy or CUDA initialization",
+    "stream collectors import without optional OpenAI SDK",
+    "all installed Python modules match checkout",
+    "one importable plugin entry point",
+    "legacy and Oryn entry points retained",
+    "new installed cache bridge denies missing backend key",
+    "installed numeric validation rejects huge integer",
+    "CLI help outside checkout",
+    "blank model init",
+    "no guessed model sources",
+    "ZDR default and CPU offload disabled",
+    "CLI huge integer is structured error without traceback",
+    "invalid setting preserves config bytes",
+    "blank source download fails without substitution",
+    "native MTP default configured only when enabled",
+    "CPU KV planning default disabled",
+    "installed backend plan retains platform default",
+    "installed adaptive policy has explicit static rollback and a 264K ceiling",
+    "stop idle service is harmless",
+    "wheel contains exact current code",
+    "removed OpenJEV adapter absent from wheel",
+    "wheel original Apache license preserved",
+    "wheel upstream local decision license preserved",
+    "wheel MLX-LM MIT license preserved",
+    "wheel MLX-VLM MIT license preserved",
+    "wheel CPU patch recipe matches source",
+    "wheel AWQ patch recipe matches source",
+    "wheel AWQ MoE patch recipe matches source",
+    "sdist contains exact current code",
+    "removed OpenJEV adapter absent from sdist",
+    "sdist includes exact current delivery and validation tools",
+    "installed dependency metadata consistent"
+  ],
+  "passed": 40,
+  "code_modules_compared": 49,
+  "artifacts": {
+    "oryn_ai_cli-0.8.0-py3-none-any.whl": {
+      "bytes": 203091,
+      "sha256": "3872654755290cdb6a11a77f96337fa03f8edc909543220d7b8aa90ba0eaba66"
+    },
+    "oryn_ai_cli-0.8.0.tar.gz": {
+      "bytes": 783105,
+      "sha256": "a42f2a4814b5bbae2124ad31804ee13bb92d93b60924daf6d52410479c797f85"
+    }
+  },
+  "scope": "isolated installation with existing CPU dependencies; no vLLM/CUDA import or model execution; artifacts built at 6bef839; final distribution rebuilt after the audit-document commit"
+}

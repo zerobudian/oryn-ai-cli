@@ -11,6 +11,21 @@ from budian.dashboard import ResourceSummary, create_app, last_interruption, res
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_monitor_reads_key_created_after_startup(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            config=Config(state_dir=directory)
+            def upstream(request):
+                self.assertEqual(request.headers['authorization'],'Bearer generated-later')
+                return httpx.Response(200,json={})
+            app=create_app(config,httpx.MockTransport(upstream),lambda:{'host':{},'gpus':[]})
+            async with app.router.lifespan_context(app):
+                key=Path(directory)/'api-key';key.write_text('generated-later\n');key.chmod(0o600)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app),base_url='http://test') as client:
+                    response=await client.get('/api/status')
+                    self.assertEqual(response.json()['service'],'available')
+                    self.assertNotIn('generated-later',response.text)
+
     def test_lifecycle_diagnostics_only_expose_known_operational_fields(self):
         import json
         from pathlib import Path

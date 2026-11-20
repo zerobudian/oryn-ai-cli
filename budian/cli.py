@@ -161,6 +161,17 @@ def main():
     install.add_argument('--name', default='oryn.service')
     install.add_argument('--environment-file')
     install.add_argument('--start', action='store_true')
+    for action in ('release-stage', 'release-activate', 'release-rollback', 'release-status'):
+        release = sub.add_parser(action)
+        release.add_argument('--deployment-root', required=True)
+        if action == 'release-stage':
+            release.add_argument('--python', required=True)
+            release.add_argument('--candidate-config', required=True)
+            release.add_argument('--name')
+        elif action == 'release-activate':
+            release.add_argument('release')
+        if action in {'release-activate', 'release-rollback'}:
+            release.add_argument('--timeout', type=float, default=600)
     sub.add_parser("cuda-plan", help="check SM120 CUDA runtime policy without loading a model")
     sub.add_parser("download")
     sub.add_parser("safety-download")
@@ -267,6 +278,26 @@ def main():
             return
         if args.action == "serve":
             serve(args)
+            return
+        if args.action.startswith('release-'):
+            from .deployment import activate, read_json, stage
+            root = Path(args.deployment_root).absolute()
+            if args.action == 'release-stage':
+                output(stage(args.candidate_config, root, args.python, args.name))
+            elif args.action == 'release-status':
+                state = read_json(root / 'state.json')
+                output({'active': state['active'], 'previous': state['previous'],
+                        'pending': state['pending'],
+                        'releases': sorted(p.name for p in (root / 'releases').iterdir() if p.is_dir())})
+            else:
+                rollback = args.action == 'release-rollback'
+                name = read_json(root / 'state.json')['previous'] if rollback else args.release
+                if name is None:
+                    raise ValueError('no previous release is available')
+                result = activate(root, name, args.timeout, check_current=not rollback)
+                output(result)
+                if result['status'] != 'committed':
+                    sys.exit(2)
             return
         config = load(args.config)
         if args.action == 'service-plan':

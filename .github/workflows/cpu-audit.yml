@@ -43,6 +43,7 @@ jobs:
       - name: Replay adaptive scheduling and measure actual upstream CPU math
         run: |
           python tools/validate_lifecycle.py --cycles 50 --output audit-results/lifecycle.json
+          python tools/validate_service_soak.py --duration-seconds 30 --fault-interval-seconds 3 --output audit-results/process-soak.json
           python tools/replay_admission.py --output audit-results/admission-replay.json
           python tools/benchmark_av_cpu.py \
             --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 \

@@ -136,7 +136,7 @@ async def run(path):
     stop_event = asyncio.Event()
     dashboard = None
     try:
-        if config.dashboard_port is not None:
+        if config.dashboard_port is not None and os.environ.get('ORYN_EXTERNAL_DASHBOARD') != '1':
             dashboard = DashboardProcess(config, path)
         attempts = 0
         while True:
@@ -236,7 +236,8 @@ async def _run(config, path, stop_event=None, dashboard=None):
     last_dashboard_state = None
     def health(phase):
         nonlocal last_phase, last_dashboard_state
-        panel = dashboard.snapshot() if dashboard is not None else {'phase': 'disabled'}
+        panel = dashboard.snapshot() if dashboard is not None else {
+            'phase': 'external' if config.dashboard_port is not None and os.environ.get('ORYN_EXTERNAL_DASHBOARD') == '1' else 'disabled'}
         if phase == last_phase and panel == last_dashboard_state:
             return
         runtime_status.update(phase=phase, dashboard=panel)
@@ -248,6 +249,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
         if phase == 'ready' and last_phase != 'ready':
             from .recovery import save_ready
             save_ready(config, execution)
+            write_metadata(Path(config.state_dir) / 'ready-status.json', {'time_unix': time.time()})
         last_phase = phase
         last_dashboard_state = panel
     server = None

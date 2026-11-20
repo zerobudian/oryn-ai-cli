@@ -20,7 +20,10 @@ class SystemdUnitTests(unittest.TestCase):
             path = root / 'config.json'
             config.save(path)
             calls = []
+            original_run = subprocess.run
             def run(command, **kwargs):
+                if '-c' in command:
+                    return original_run(command, **kwargs)
                 calls.append(command)
                 return subprocess.CompletedProcess(command, 0, stdout='no\n')
             with patch.dict(os.environ, XDG_CONFIG_HOME=str(root)), \
@@ -31,6 +34,13 @@ class SystemdUnitTests(unittest.TestCase):
                 self.assertFalse(result['linger_enabled'])
                 unit = Path(result['unit'])
                 self.assertIn('RestartPreventExitStatus=2', unit.read_text())
+                self.assertIn('budian.deployment', unit.read_text())
+                self.assertIn('ORYN_EXTERNAL_DASHBOARD=1', unit.read_text())
+                monitor = Path(result['monitor_unit'])
+                self.assertIn('dashboard', monitor.read_text())
+                self.assertNotIn('PartOf=', monitor.read_text())
+                self.assertNotIn('BindsTo=', monitor.read_text())
+                self.assertIn(['systemctl', '--user', 'start', 'oryn-monitor.service'], calls)
                 self.assertIn(['systemctl', '--user', 'start', 'oryn.service'], calls)
                 before = unit.read_bytes()
                 with self.assertRaises(FileExistsError):
@@ -67,6 +77,11 @@ class SystemdUnitTests(unittest.TestCase):
             self.assertEqual(unit.stat().st_mode & 0o777, 0o600)
             if shutil.which('systemd-analyze'):
                 check = subprocess.run(['systemd-analyze', 'verify', str(unit)], capture_output=True, text=True)
+                self.assertEqual(check.returncode, 0, check.stderr)
+                monitor = root / 'monitor.service'
+                create(config, monitor, env, executable=python, dashboard_only=True,
+                       deployment_root=root / 'release state$%')
+                check = subprocess.run(['systemd-analyze', 'verify', str(monitor)], capture_output=True, text=True)
                 self.assertEqual(check.returncode, 0, check.stderr)
             with self.assertRaises(FileExistsError):
                 create(config, unit, executable=python)
