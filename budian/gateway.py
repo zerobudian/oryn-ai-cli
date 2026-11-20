@@ -184,7 +184,7 @@ def cache_pressure(metrics, threshold):
     return any(v >= threshold for v in values)
 
 
-def create_app(config, backend_key, transport=None, clock=time.monotonic, service_profile=None):
+def create_app(config, backend_key, transport=None, clock=time.monotonic, service_profile=None, runtime_status=None):
     active = 0
     static_requests = 0
     epoch = clock()
@@ -434,7 +434,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                     'pending_cleanups': len(pending_cleanups), 'maintenance_failed': maintenance_failed,
                     'reserve_guard_blocked': resources_blocked, 'cache_maintenance_pending': bool(caching and cleanup_scope()),
                     'cache_counters': dict(cache_counts), 'trace_storage': 'bounded_memory_only',
-                    'service_configuration': service_profile}
+                    'service_configuration': service_profile, 'supervisor': runtime_status}
 
     @app.get('/v1/oryn/configuration')
     async def service_configuration(request: Request):

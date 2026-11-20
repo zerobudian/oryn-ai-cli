@@ -239,6 +239,10 @@ class ProcessTests(unittest.TestCase):
                     self.assertNotIn(panel, after)
                     self.assertFalse((root / 'state/last-interruption.json').exists())
                     self.assertEqual(status(config)['dashboard']['restart_attempts'], 1)
+                    with httpx.Client(trust_env=False, timeout=2) as client:
+                        response = client.get(f'http://127.0.0.1:{api}/v1/oryn/status',
+                                              headers={'Authorization': 'Bearer fixture-key'})
+                        self.assertEqual(response.json()['supervisor']['dashboard']['restart_attempts'], 1)
                     self.assertTrue(stop(config)['stop_requested'])
                     self.assertEqual(worker.wait(timeout=10), 0)
                 finally:

@@ -231,6 +231,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
     from .service_profile import profile
     service_configuration = profile(config)
     service_configuration['mtp'] = {'mode': mtp['mode'], 'selection': mtp.get('selection')}
+    runtime_status = {}
     last_phase = None
     last_dashboard_state = None
     def health(phase):
@@ -238,6 +239,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
         panel = dashboard.snapshot() if dashboard is not None else {'phase': 'disabled'}
         if phase == last_phase and panel == last_dashboard_state:
             return
+        runtime_status.update(phase=phase, dashboard=panel)
         metadata = {"phase": phase, "mtp_plan": mtp, 'host_kv_plan': host, 'inference_backend': engine,
                     'context': context, 'dashboard': panel, 'service_configuration': service_configuration}
         if native:
@@ -351,7 +353,8 @@ async def _run(config, path, stop_event=None, dashboard=None):
         if effective < config.max_model_len:
             context['reason'] = 'engine_model_or_kv_capacity'
         service_configuration['context']['effective_tokens'] = effective
-        app = create_app(replace(config, max_model_len=effective), backend_key, service_profile=service_configuration)
+        app = create_app(replace(config, max_model_len=effective), backend_key,
+                         service_profile=service_configuration, runtime_status=runtime_status)
         server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, access_log=False,
                                              log_level="critical", timeout_graceful_shutdown=config.shutdown_timeout_seconds))
         async def watch():
