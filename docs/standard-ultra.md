@@ -18,6 +18,8 @@
 
 这些运行时变化作用于网关准入；vLLM 内部连续批处理、CUDA Graph 选择和原生 Adaptive Verification 继续负责实际执行。没有安全接口的启动参数不会被热修改。不能将工作目标标签理解成已经实测达到单请求最低延迟或多请求最大吞吐，仍需目标模型/GPU 的配对测试。
 
+`oryn admission-plan` 和 `GET /v1/oryn/status` 的 `admission_recovery` 显示实际使用的低压采样窗口数和每步恢复名额上限。两种模式使用同一套架构适配和基础优化。后续内核调度候选应分别测量单请求首 token 延迟和饱和负载吞吐，在目标硬件上验证收益后再采用。
+
 Ultra 禁止启用安全器。OpenJEV 已移除；Standard 的可选 decider 默认关闭。ZDR 和留存边界按各自功能的验收状态实施，不因选择模式而声称未实现的缓存策略可用。
 
 ## Ada INT4 入口

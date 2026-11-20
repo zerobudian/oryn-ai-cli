@@ -19,6 +19,14 @@ def resource_policy(config):
             'engine_limits_hot_mutable': False}
 
 
+def admission_recovery(config, ceiling):
+    if not config.adaptive_admission:
+        return None
+    ultra = config.serving_mode == 'ultra'
+    return {'healthy_windows': 2 if ultra else 3,
+            'max_slots_per_step': max(1, ceiling // 8) if ultra else 1}
+
+
 def concurrency_ceiling(config):
     if not config.adaptive_admission:
         return config.max_num_seqs

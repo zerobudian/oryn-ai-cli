@@ -72,6 +72,20 @@ class ModeTests(unittest.TestCase):
         a.first_token(10,15)
         self.assertEqual(a.limit,31)
 
+    def test_same_limits_choose_different_recovery_steps_under_identical_load(self):
+        observed = {}
+        for mode in ('standard', 'ultra'):
+            admission = Admission(Config(serving_mode=mode, max_num_seqs=32, admission_max_concurrency=32), 0)
+            admission.observe({'kv_cache_usage_perc': .96}, 5)
+            for _ in range(3):
+                admission.enqueue(1, 100, 10, False, 6)
+            for time in (10, 15):
+                admission.observe({'kv_cache_usage_perc': .2}, time)
+            snapshot = admission.snapshot(15)
+            observed[mode] = (snapshot['concurrency_limit'], snapshot['admission_recovery'])
+        self.assertEqual(observed['standard'], (16, {'healthy_windows': 3, 'max_slots_per_step': 1}))
+        self.assertEqual(observed['ultra'], (19, {'healthy_windows': 2, 'max_slots_per_step': 4}))
+
     def test_ultra_reserve_guard_does_not_misread_its_own_preallocation(self):
         memory={'total_bytes':90*GIB,'available_bytes':6*GIB,'shm_free_bytes':20*GIB}
         with patch('budian.host_kv.memory_snapshot',return_value=memory), patch.dict('os.environ',{},clear=True), patch('budian.host_kv.subprocess.run') as run:
