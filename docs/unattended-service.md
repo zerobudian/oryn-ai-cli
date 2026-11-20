@@ -31,7 +31,7 @@ oryn --config /absolute/path/oryn.json service-install --start
 
 后端恢复次数由 `backend_restart_limit` 限制。失败后退避，次数耗尽则退出并留下结构化状态。配置和加载超时等错误由 CLI 以状态 2 退出，生成的 systemd 单元对此停止重试。监督进程被强杀等意外退出由 systemd 按频率限制拉起。正常 `systemctl --user stop oryn.service` 停止服务。
 
-监控进程使用单独的 `dashboard_restart_limit`，默认最多恢复 3 次。其退出不会重载模型或停止 API。超出预算后，API 的状态接口仍显示监控不可用。面板进程存活时可显示模型加载、容量确认、恢复和失败阶段。监督器彻底退出时自动面板一起关闭，可通过 `oryn status` 或 `journalctl --user -u oryn.service` 查看保留状态。恢复期间 API 可能暂时无法连接，中断请求由客户端决定是否重新提交。
+前台服务的附属监控使用单独的 `dashboard_restart_limit`，默认最多恢复 3 次。其退出不会重载模型或停止 API。0.8.0 新安装的 systemd 部署采用独立监控单元，推理监督器退出后面板仍可访问。完整的独立监控、发布切换与恢复说明见 [受控发布](releases-and-monitoring.md)。恢复期间 API 可能暂时无法连接，中断请求由客户端决定是否重新提交。
 
 ## 生效配置与容量
 

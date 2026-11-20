@@ -23,7 +23,8 @@ def _path(value):
     return value.replace('%', '%%')
 
 
-def create(config_path, output_path, environment_file=None, executable=None):
+def create(config_path, output_path, environment_file=None, executable=None, *,
+           external_dashboard=False, deployment_root=None, dashboard_only=False):
     config = Path(config_path).expanduser().resolve(strict=True)
     if not config.is_file():
         raise ValueError('config must be an existing file')
@@ -37,13 +38,18 @@ def create(config_path, output_path, environment_file=None, executable=None):
             raise ValueError('environment file must be an existing file')
     # systemd does not expand environment variables in the executable name;
     # only the following arguments need dollar escaping.
-    command = _quote(binary) + ' ' + ' '.join(
-        _quote(arg, exec_argument=True) for arg in ('-m', 'budian.cli', '--config', config, 'serve'))
+    arguments = ('-m', 'budian.cli', '--config', config, 'dashboard' if dashboard_only else 'serve')
+    if deployment_root is not None and not dashboard_only:
+        arguments = ('-m', 'budian.deployment', str(Path(deployment_root).absolute()))
+    command = _quote(binary) + ' ' + ' '.join(_quote(arg, exec_argument=True) for arg in arguments)
     unit = ('[Unit]\nDescription=Oryn local inference service\nAfter=network-online.target\n'
             'Wants=network-online.target\nStartLimitIntervalSec=300\nStartLimitBurst=5\n\n'
             '[Service]\nType=simple\nUMask=0077\n'
             f'WorkingDirectory={_path(config.parent)}\n'
             + (f'EnvironmentFile={_path(env)}\n' if env else '')
+            + ('Environment=ORYN_EXTERNAL_DASHBOARD=1\n' if external_dashboard else '')
+            + (f'Environment={_quote("ORYN_DEPLOYMENT_ROOT=" + str(Path(deployment_root).absolute()))}\n'
+               if dashboard_only and deployment_root is not None else '')
             + f'ExecStart={command}\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=2\n'
             'KillMode=control-group\nTimeoutStopSec=150\n\n'
             '[Install]\nWantedBy=default.target\n')
@@ -81,14 +87,33 @@ def install(config_path, name='oryn.service', environment_file=None, *, start=Fa
     directory = base / 'systemd/user'
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / name
-    create(config_path, target, environment_file)
+    monitor_name = name.removesuffix('.service') + '-monitor.service'
+    monitor_target = directory / monitor_name
+    if target.exists() or target.is_symlink() or monitor_target.exists() or monitor_target.is_symlink():
+        raise FileExistsError('service or monitoring unit already exists')
+    from .deployment import initialize
+    root = Path(config.state_dir) / 'deployments' / name.removesuffix('.service')
+    initialize(config_path, root, name)
+    create(config_path, target, environment_file, external_dashboard=config.dashboard_port is not None,
+           deployment_root=root)
+    units = [name]
+    if config.dashboard_port is not None:
+        try:
+            create(root / 'monitor-config.json', monitor_target, environment_file,
+                   dashboard_only=True, deployment_root=root)
+        except BaseException:
+            target.unlink()
+            raise
+        units.append(monitor_name)
     # Once installed, keep the unit even if enable/start fails so the operator
     # can inspect and retry exactly this configuration.
-    for action in (['daemon-reload'], ['enable', name]):
+    for action in (['daemon-reload'], ['enable', *units]):
         result = systemctl(*action)
         if result.returncode:
             raise ValueError(f'unit saved at {target}, but systemctl {action[0]} failed')
     if start:
+        if len(units) == 2 and systemctl('start', monitor_name).returncode:
+            raise ValueError(f'monitoring unit enabled at {monitor_target}, but start failed')
         result = systemctl('start', name)
         if result.returncode:
             raise ValueError(f'unit enabled at {target}, but start failed; inspect journalctl --user -u {name}')
@@ -101,6 +126,8 @@ def install(config_path, name='oryn.service', environment_file=None, *, start=Fa
     except (OSError, subprocess.SubprocessError):
         pass
     return {'unit': str(target), 'name': name, 'installed': True, 'enabled': True,
+            'monitor_unit': str(monitor_target) if len(units) == 2 else None,
+            'deployment_root': str(root),
             'start_requested': start, 'model_ready': False, 'linger_enabled': linger,
             'boot_setup': None if linger else 'loginctl enable-linger ' + str(os.getuid()),
             'note': 'Use the dashboard for model readiness. Linger is required for startup without an SSH login.'}

@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 
 import httpx
@@ -15,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from .config import CONTEXT_LIMIT, finite_number
 from .performance import append_snapshot
+from .credentials import api_key
 
 ASSETS = Path(__file__).with_name('dashboard_assets')
 
@@ -44,6 +46,9 @@ def supervisor_state(config):
         if not running and phase in {'ready', 'starting', 'loading', 'binding', 'recovering', 'applying_context_ceiling'}:
             phase = 'exited'
         result = {'phase': phase, 'running': running}
+        ready = read('ready-status.json', 4096).get('time_unix')
+        if finite_number(ready) and 0 <= ready <= 253402300799:
+            result['last_ready_time_unix'] = ready
         reason = raw.get('reason')
         if isinstance(reason, str) and reason in REASONS:
             result['reason'] = reason
@@ -83,6 +88,26 @@ def public_configuration(value):
         result['sampling'] = {k: v for k in ('temperature', 'top_p', 'default_output_tokens')
                               if finite_number(v := sampling.get(k)) and 0 <= v <= CONTEXT_LIMIT}
     return result
+
+
+def deployment_status(directory):
+    from .deployment import PHASES
+    path = Path(directory) / 'deployment-status.json'
+    try:
+        if path.is_symlink() or path.stat().st_size > 4096:
+            return None
+        raw = json.loads(path.read_text())
+        phase, timestamp = raw['phase'], raw['time_unix']
+        if not isinstance(phase, str) or phase not in PHASES or not finite_number(timestamp):
+            return None
+        result = {'phase': phase, 'time_unix': timestamp}
+        reason = raw.get('reason')
+        if reason in ('candidate_failed', 'previous_release_unavailable', 'current_stop_failed',
+                      'current_unhealthy', 'operator_rollback', 'activation_owner_exited', 'release_verification_failed'):
+            result['reason'] = reason
+        return result
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def last_interruption(directory):
@@ -209,7 +234,7 @@ class ResourceSummary:
 
 
 def create_app(config, transport=None, resource_reader=resources):
-    key = os.environ.get(config.api_key_env, '')
+    initial_key = api_key(config)
     summary = ResourceSummary()
     hardware = {'host': {}, 'gpus': [], 'gpu_signal': 'unavailable'}
     hardware_sampled_at = None
@@ -254,11 +279,32 @@ def create_app(config, transport=None, resource_reader=resources):
             app.state.client = client
             await sample()
             task = asyncio.create_task(collect())
+            cancel_recovery = threading.Event()
+            async def recover():
+                from .deployment import recover_interrupted
+                while True:
+                    await asyncio.sleep(2)
+                    operation = asyncio.create_task(asyncio.to_thread(
+                        recover_interrupted, os.environ['ORYN_DEPLOYMENT_ROOT'], True,
+                        cancelled=cancel_recovery))
+                    try:
+                        await asyncio.shield(operation)
+                    except asyncio.CancelledError:
+                        cancel_recovery.set()
+                        await asyncio.gather(operation, return_exceptions=True)
+                        raise
+                    except (OSError, ValueError, KeyError, TypeError):
+                        pass  # The durable status preserves the recovery failure.
+            recovery = asyncio.create_task(recover()) if os.environ.get('ORYN_DEPLOYMENT_ROOT') else None
             try:
                 yield
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+                if recovery is not None:
+                    cancel_recovery.set()
+                    recovery.cancel()
+                    await asyncio.gather(recovery, return_exceptions=True)
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     lock = asyncio.Lock()
     cached, sampled_at = None, float('-inf')
@@ -289,6 +335,7 @@ def create_app(config, transport=None, resource_reader=resources):
             if cached is not None and now - sampled_at < 2:
                 return cached
             try:
+                key = await asyncio.to_thread(api_key, config) or initial_key or ''
                 async with app.state.client.stream('GET', '/v1/oryn/status', headers={'Authorization': f'Bearer {key}'}) as response:
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -307,6 +354,7 @@ def create_app(config, transport=None, resource_reader=resources):
                 state['service_configuration'] = public_configuration(state.get('service_configuration'))
             cached = {'service': 'available' if state is not None and ready else 'unavailable', 'admission': state,
                       'supervisor': await asyncio.to_thread(supervisor_state, config),
+                      'deployment': await asyncio.to_thread(deployment_status, config.state_dir),
                       'resources': hardware, 'resources_sampled_at_unix': hardware_sampled_at,
                       'resource_summary': summary.snapshot(),
                       'last_interruption': await asyncio.to_thread(last_interruption, config.state_dir),

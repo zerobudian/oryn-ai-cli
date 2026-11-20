@@ -19,7 +19,13 @@ from budian.config import Config
 from budian.gateway import create_app
 
 
-async def run(cycles):
+def host_sample():
+    rss = int(Path('/proc/self/statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE')
+    descriptors = len(list(Path('/proc/self/fd').iterdir()))
+    return {'rss_bytes': rss, 'file_descriptors': descriptors}
+
+
+async def run(cycles, duration_seconds=None, max_growth_mib=32):
     mode = 'ok'
     entered, unblock = asyncio.Event(), asyncio.Event()
     observed = {'success': 0, 'http_error': 0, 'stream_error': 0, 'cancelled': 0, 'queue_cancelled': 0, 'timeout': 0}
@@ -58,7 +64,10 @@ async def run(cycles):
                 gc.collect()
                 before = tracemalloc.get_traced_memory()[0]
                 tasks_before = len(asyncio.all_tasks())
-                for cycle in range(cycles):
+                host_before = host_sample()
+                samples = []
+                cycle = 0
+                while cycle < cycles or duration_seconds is not None and time.perf_counter() - start < duration_seconds:
                     for mode, stream, status in (('ok',False,200),('ok',True,200),('fail',False,503),('malformed',False,502),('broken',True,200)):
                         response = await request(stream)
                         assert response.status_code == status
@@ -104,19 +113,35 @@ async def run(cycles):
                     observed['success'] += 1
                     await asyncio.sleep(0)
                     assert app.state.admission.reserved_tokens == 0 and app.state.admission.waiting == []
+                    cycle += 1
+                    if cycle % 50 == 0:
+                        gc.collect()
+                        sample = host_sample()
+                        sample.update(cycle=cycle, elapsed_seconds=time.perf_counter()-start)
+                        if len(samples) == 200:
+                            samples.pop(0)
+                        samples.append(sample)
+                        assert sample['file_descriptors'] <= host_before['file_descriptors'] + 2
+                        assert sample['rss_bytes'] - host_before['rss_bytes'] <= max_growth_mib * 1024**2
                 gc.collect()
                 after, peak = tracemalloc.get_traced_memory()
                 tasks_after = len(asyncio.all_tasks())
+                host_after = host_sample()
                 assert tasks_after == tasks_before, (tasks_before,tasks_after)
+                assert host_after['file_descriptors'] <= host_before['file_descriptors'] + 2
+                assert host_after['rss_bytes'] - host_before['rss_bytes'] <= max_growth_mib * 1024**2
+                assert after - before <= max_growth_mib * 1024**2
                 status = (await client.get('/v1/oryn/status')).json()
                 assert status['active_sequences'] == status['reserved_tokens'] == status['preparing_requests'] == 0
                 assert not list(Path(directory).iterdir())
-        return {'cycles':cycles, 'outcomes':observed, 'cpu_host_wall_seconds':time.perf_counter()-start,
+        return {'cycles':cycle, 'requested_duration_seconds':duration_seconds, 'outcomes':observed, 'cpu_host_wall_seconds':time.perf_counter()-start,
+                'host_before':host_before,'host_after':host_after,'resource_samples':samples,
+                'max_allowed_growth_mib':max_growth_mib,
                 'traced_current_bytes_after_warmup':before, 'traced_current_bytes_after':after, 'traced_peak_bytes':peak,
                 'host_peak_rss_kib':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 'pending_tasks_before':tasks_before,'pending_tasks_after':tasks_after,
                 'final_reservations':0,'zdr_files':0,'status':'passed',
-                'scope':'Synthetic ASGI backend fault cycles on this Linux host; includes deadlines and tracemalloc overhead, not model execution, a multi-hour soak, GPU memory or throughput.'}
+                'scope':'Synthetic ASGI faults and Linux process resources; includes deadlines and tracemalloc overhead. No model/GPU execution or throughput certification.'}
     finally:
         tracemalloc.stop()
 
@@ -124,11 +149,17 @@ async def run(cycles):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cycles', type=int, default=50)
+    parser.add_argument('--duration-seconds', type=float)
+    parser.add_argument('--max-growth-mib', type=float, default=32)
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     if not 1 <= args.cycles <= 1000:
         parser.error('cycles must be within 1..1000')
-    result = asyncio.run(run(args.cycles))
+    if args.duration_seconds is not None and not 0 < args.duration_seconds <= 86400:
+        parser.error('duration-seconds must be in (0,86400]')
+    if not 0 < args.max_growth_mib <= 4096:
+        parser.error('max-growth-mib must be in (0,4096]')
+    result = asyncio.run(run(args.cycles, args.duration_seconds, args.max_growth_mib))
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result,indent=2)+'\n')
