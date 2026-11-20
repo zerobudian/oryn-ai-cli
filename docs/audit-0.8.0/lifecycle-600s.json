@@ -1,0 +1,550 @@
+{
+  "cycles": 4341,
+  "requested_duration_seconds": 600.0,
+  "outcomes": {
+    "success": 17364,
+    "http_error": 8682,
+    "stream_error": 4341,
+    "cancelled": 4341,
+    "queue_cancelled": 4341,
+    "timeout": 435
+  },
+  "cpu_host_wall_seconds": 600.1502904909867,
+  "host_before": {
+    "rss_bytes": 45056000,
+    "file_descriptors": 7
+  },
+  "host_after": {
+    "rss_bytes": 47464448,
+    "file_descriptors": 7
+  },
+  "resource_samples": [
+    {
+      "rss_bytes": 45830144,
+      "file_descriptors": 7,
+      "cycle": 50,
+      "elapsed_seconds": 6.844241498998599
+    },
+    {
+      "rss_bytes": 45969408,
+      "file_descriptors": 7,
+      "cycle": 100,
+      "elapsed_seconds": 13.679339042995707
+    },
+    {
+      "rss_bytes": 46055424,
+      "file_descriptors": 7,
+      "cycle": 150,
+      "elapsed_seconds": 20.367853207993903
+    },
+    {
+      "rss_bytes": 46096384,
+      "file_descriptors": 7,
+      "cycle": 200,
+      "elapsed_seconds": 27.24245049399906
+    },
+    {
+      "rss_bytes": 46100480,
+      "file_descriptors": 7,
+      "cycle": 250,
+      "elapsed_seconds": 34.17689219999011
+    },
+    {
+      "rss_bytes": 46112768,
+      "file_descriptors": 7,
+      "cycle": 300,
+      "elapsed_seconds": 40.95482114198967
+    },
+    {
+      "rss_bytes": 46153728,
+      "file_descriptors": 7,
+      "cycle": 350,
+      "elapsed_seconds": 47.708558878992335
+    },
+    {
+      "rss_bytes": 46153728,
+      "file_descriptors": 7,
+      "cycle": 400,
+      "elapsed_seconds": 54.42089299399231
+    },
+    {
+      "rss_bytes": 46170112,
+      "file_descriptors": 7,
+      "cycle": 450,
+      "elapsed_seconds": 61.13640604399552
+    },
+    {
+      "rss_bytes": 46190592,
+      "file_descriptors": 7,
+      "cycle": 500,
+      "elapsed_seconds": 67.89688702698913
+    },
+    {
+      "rss_bytes": 46198784,
+      "file_descriptors": 7,
+      "cycle": 550,
+      "elapsed_seconds": 74.66039065898804
+    },
+    {
+      "rss_bytes": 46235648,
+      "file_descriptors": 7,
+      "cycle": 600,
+      "elapsed_seconds": 81.40094346899423
+    },
+    {
+      "rss_bytes": 46247936,
+      "file_descriptors": 7,
+      "cycle": 650,
+      "elapsed_seconds": 88.21232179198705
+    },
+    {
+      "rss_bytes": 46252032,
+      "file_descriptors": 7,
+      "cycle": 700,
+      "elapsed_seconds": 95.06901386099344
+    },
+    {
+      "rss_bytes": 46268416,
+      "file_descriptors": 7,
+      "cycle": 750,
+      "elapsed_seconds": 101.99211774799915
+    },
+    {
+      "rss_bytes": 46276608,
+      "file_descriptors": 7,
+      "cycle": 800,
+      "elapsed_seconds": 108.83283846499398
+    },
+    {
+      "rss_bytes": 46276608,
+      "file_descriptors": 7,
+      "cycle": 850,
+      "elapsed_seconds": 115.63542663298722
+    },
+    {
+      "rss_bytes": 46280704,
+      "file_descriptors": 7,
+      "cycle": 900,
+      "elapsed_seconds": 122.5231129169988
+    },
+    {
+      "rss_bytes": 46292992,
+      "file_descriptors": 7,
+      "cycle": 950,
+      "elapsed_seconds": 129.6055374009884
+    },
+    {
+      "rss_bytes": 46292992,
+      "file_descriptors": 7,
+      "cycle": 1000,
+      "elapsed_seconds": 136.37382315599825
+    },
+    {
+      "rss_bytes": 46313472,
+      "file_descriptors": 7,
+      "cycle": 1050,
+      "elapsed_seconds": 143.2785986339877
+    },
+    {
+      "rss_bytes": 46338048,
+      "file_descriptors": 7,
+      "cycle": 1100,
+      "elapsed_seconds": 150.36195710698667
+    },
+    {
+      "rss_bytes": 46342144,
+      "file_descriptors": 7,
+      "cycle": 1150,
+      "elapsed_seconds": 157.1602593229909
+    },
+    {
+      "rss_bytes": 46342144,
+      "file_descriptors": 7,
+      "cycle": 1200,
+      "elapsed_seconds": 164.19630145299016
+    },
+    {
+      "rss_bytes": 46354432,
+      "file_descriptors": 7,
+      "cycle": 1250,
+      "elapsed_seconds": 171.08575918499264
+    },
+    {
+      "rss_bytes": 46358528,
+      "file_descriptors": 7,
+      "cycle": 1300,
+      "elapsed_seconds": 178.10603310199804
+    },
+    {
+      "rss_bytes": 46358528,
+      "file_descriptors": 7,
+      "cycle": 1350,
+      "elapsed_seconds": 184.9216235139902
+    },
+    {
+      "rss_bytes": 46391296,
+      "file_descriptors": 7,
+      "cycle": 1400,
+      "elapsed_seconds": 191.74847463799233
+    },
+    {
+      "rss_bytes": 46391296,
+      "file_descriptors": 7,
+      "cycle": 1450,
+      "elapsed_seconds": 198.6120078519889
+    },
+    {
+      "rss_bytes": 46407680,
+      "file_descriptors": 7,
+      "cycle": 1500,
+      "elapsed_seconds": 205.54139866698824
+    },
+    {
+      "rss_bytes": 46419968,
+      "file_descriptors": 7,
+      "cycle": 1550,
+      "elapsed_seconds": 212.28339846699964
+    },
+    {
+      "rss_bytes": 46419968,
+      "file_descriptors": 7,
+      "cycle": 1600,
+      "elapsed_seconds": 219.11139069999626
+    },
+    {
+      "rss_bytes": 46436352,
+      "file_descriptors": 7,
+      "cycle": 1650,
+      "elapsed_seconds": 225.9522941049945
+    },
+    {
+      "rss_bytes": 46444544,
+      "file_descriptors": 7,
+      "cycle": 1700,
+      "elapsed_seconds": 232.7275724039937
+    },
+    {
+      "rss_bytes": 46448640,
+      "file_descriptors": 7,
+      "cycle": 1750,
+      "elapsed_seconds": 239.52220345298701
+    },
+    {
+      "rss_bytes": 46460928,
+      "file_descriptors": 7,
+      "cycle": 1800,
+      "elapsed_seconds": 246.31096274899028
+    },
+    {
+      "rss_bytes": 46501888,
+      "file_descriptors": 7,
+      "cycle": 1850,
+      "elapsed_seconds": 253.17499620799208
+    },
+    {
+      "rss_bytes": 46514176,
+      "file_descriptors": 7,
+      "cycle": 1900,
+      "elapsed_seconds": 260.06462181799
+    },
+    {
+      "rss_bytes": 46526464,
+      "file_descriptors": 7,
+      "cycle": 1950,
+      "elapsed_seconds": 267.17888702799974
+    },
+    {
+      "rss_bytes": 46530560,
+      "file_descriptors": 7,
+      "cycle": 2000,
+      "elapsed_seconds": 274.26041223399807
+    },
+    {
+      "rss_bytes": 46555136,
+      "file_descriptors": 7,
+      "cycle": 2050,
+      "elapsed_seconds": 281.36451545999444
+    },
+    {
+      "rss_bytes": 46563328,
+      "file_descriptors": 7,
+      "cycle": 2100,
+      "elapsed_seconds": 288.3271557419939
+    },
+    {
+      "rss_bytes": 46571520,
+      "file_descriptors": 7,
+      "cycle": 2150,
+      "elapsed_seconds": 295.2461553699977
+    },
+    {
+      "rss_bytes": 46592000,
+      "file_descriptors": 7,
+      "cycle": 2200,
+      "elapsed_seconds": 302.0860336589976
+    },
+    {
+      "rss_bytes": 46628864,
+      "file_descriptors": 7,
+      "cycle": 2250,
+      "elapsed_seconds": 308.80225539898674
+    },
+    {
+      "rss_bytes": 46628864,
+      "file_descriptors": 7,
+      "cycle": 2300,
+      "elapsed_seconds": 315.56200771698786
+    },
+    {
+      "rss_bytes": 46632960,
+      "file_descriptors": 7,
+      "cycle": 2350,
+      "elapsed_seconds": 322.48635313399427
+    },
+    {
+      "rss_bytes": 46632960,
+      "file_descriptors": 7,
+      "cycle": 2400,
+      "elapsed_seconds": 329.5573421129957
+    },
+    {
+      "rss_bytes": 46637056,
+      "file_descriptors": 7,
+      "cycle": 2450,
+      "elapsed_seconds": 336.4184491099877
+    },
+    {
+      "rss_bytes": 46657536,
+      "file_descriptors": 7,
+      "cycle": 2500,
+      "elapsed_seconds": 343.38451994999195
+    },
+    {
+      "rss_bytes": 46657536,
+      "file_descriptors": 7,
+      "cycle": 2550,
+      "elapsed_seconds": 350.3440254469897
+    },
+    {
+      "rss_bytes": 46665728,
+      "file_descriptors": 7,
+      "cycle": 2600,
+      "elapsed_seconds": 357.21342534499126
+    },
+    {
+      "rss_bytes": 46665728,
+      "file_descriptors": 7,
+      "cycle": 2650,
+      "elapsed_seconds": 364.2225582819956
+    },
+    {
+      "rss_bytes": 46678016,
+      "file_descriptors": 7,
+      "cycle": 2700,
+      "elapsed_seconds": 371.36462370799563
+    },
+    {
+      "rss_bytes": 46678016,
+      "file_descriptors": 7,
+      "cycle": 2750,
+      "elapsed_seconds": 378.31007819499064
+    },
+    {
+      "rss_bytes": 46678016,
+      "file_descriptors": 7,
+      "cycle": 2800,
+      "elapsed_seconds": 385.30974580699694
+    },
+    {
+      "rss_bytes": 46710784,
+      "file_descriptors": 7,
+      "cycle": 2850,
+      "elapsed_seconds": 392.2064025289874
+    },
+    {
+      "rss_bytes": 46710784,
+      "file_descriptors": 7,
+      "cycle": 2900,
+      "elapsed_seconds": 399.10339531199133
+    },
+    {
+      "rss_bytes": 46714880,
+      "file_descriptors": 7,
+      "cycle": 2950,
+      "elapsed_seconds": 405.91205698599515
+    },
+    {
+      "rss_bytes": 46718976,
+      "file_descriptors": 7,
+      "cycle": 3000,
+      "elapsed_seconds": 412.72901554800046
+    },
+    {
+      "rss_bytes": 46723072,
+      "file_descriptors": 7,
+      "cycle": 3050,
+      "elapsed_seconds": 419.4960096959985
+    },
+    {
+      "rss_bytes": 46739456,
+      "file_descriptors": 7,
+      "cycle": 3100,
+      "elapsed_seconds": 426.51169202999154
+    },
+    {
+      "rss_bytes": 46739456,
+      "file_descriptors": 7,
+      "cycle": 3150,
+      "elapsed_seconds": 433.70321491899085
+    },
+    {
+      "rss_bytes": 46747648,
+      "file_descriptors": 7,
+      "cycle": 3200,
+      "elapsed_seconds": 440.6076677739911
+    },
+    {
+      "rss_bytes": 46755840,
+      "file_descriptors": 7,
+      "cycle": 3250,
+      "elapsed_seconds": 447.5790496839909
+    },
+    {
+      "rss_bytes": 46784512,
+      "file_descriptors": 7,
+      "cycle": 3300,
+      "elapsed_seconds": 454.4177027479891
+    },
+    {
+      "rss_bytes": 46784512,
+      "file_descriptors": 7,
+      "cycle": 3350,
+      "elapsed_seconds": 461.3757574409974
+    },
+    {
+      "rss_bytes": 46800896,
+      "file_descriptors": 7,
+      "cycle": 3400,
+      "elapsed_seconds": 468.47544028799166
+    },
+    {
+      "rss_bytes": 46821376,
+      "file_descriptors": 7,
+      "cycle": 3450,
+      "elapsed_seconds": 475.4019073979871
+    },
+    {
+      "rss_bytes": 46837760,
+      "file_descriptors": 7,
+      "cycle": 3500,
+      "elapsed_seconds": 482.49030791199766
+    },
+    {
+      "rss_bytes": 46845952,
+      "file_descriptors": 7,
+      "cycle": 3550,
+      "elapsed_seconds": 489.5580545499979
+    },
+    {
+      "rss_bytes": 46854144,
+      "file_descriptors": 7,
+      "cycle": 3600,
+      "elapsed_seconds": 496.8024190369906
+    },
+    {
+      "rss_bytes": 46858240,
+      "file_descriptors": 7,
+      "cycle": 3650,
+      "elapsed_seconds": 503.7946291970002
+    },
+    {
+      "rss_bytes": 46874624,
+      "file_descriptors": 7,
+      "cycle": 3700,
+      "elapsed_seconds": 510.91699609698844
+    },
+    {
+      "rss_bytes": 46874624,
+      "file_descriptors": 7,
+      "cycle": 3750,
+      "elapsed_seconds": 517.8901064620004
+    },
+    {
+      "rss_bytes": 46891008,
+      "file_descriptors": 7,
+      "cycle": 3800,
+      "elapsed_seconds": 524.8711192519986
+    },
+    {
+      "rss_bytes": 46903296,
+      "file_descriptors": 7,
+      "cycle": 3850,
+      "elapsed_seconds": 531.7107934009982
+    },
+    {
+      "rss_bytes": 46911488,
+      "file_descriptors": 7,
+      "cycle": 3900,
+      "elapsed_seconds": 538.5026973019994
+    },
+    {
+      "rss_bytes": 46915584,
+      "file_descriptors": 7,
+      "cycle": 3950,
+      "elapsed_seconds": 545.6285183430009
+    },
+    {
+      "rss_bytes": 47456256,
+      "file_descriptors": 7,
+      "cycle": 4000,
+      "elapsed_seconds": 552.5701498459966
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4050,
+      "elapsed_seconds": 559.3829707709956
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4100,
+      "elapsed_seconds": 566.2176752079977
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4150,
+      "elapsed_seconds": 573.0765690469998
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4200,
+      "elapsed_seconds": 579.8749969749915
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4250,
+      "elapsed_seconds": 586.7546223190002
+    },
+    {
+      "rss_bytes": 47460352,
+      "file_descriptors": 7,
+      "cycle": 4300,
+      "elapsed_seconds": 593.576509267994
+    }
+  ],
+  "max_allowed_growth_mib": 32,
+  "traced_current_bytes_after_warmup": 609156,
+  "traced_current_bytes_after": 902575,
+  "traced_peak_bytes": 1311513,
+  "host_peak_rss_kib": 46060,
+  "pending_tasks_before": 1,
+  "pending_tasks_after": 1,
+  "final_reservations": 0,
+  "zdr_files": 0,
+  "status": "passed",
+  "scope": "Synthetic ASGI faults and Linux process resources; includes deadlines and tracemalloc overhead. No model/GPU execution or throughput certification."
+}

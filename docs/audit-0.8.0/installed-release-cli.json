@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "version": "0.8.0",
+  "checks": [
+    "installed package loaded outside checkout",
+    "retained environment initialization",
+    "CLI release-stage without default config",
+    "CLI release-status keeps original selection"
+  ],
+  "scope": "synthetic local metadata, no model loading or systemd"
+}

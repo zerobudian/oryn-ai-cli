@@ -1,6 +1,6 @@
 # 本地监控面板
 
-当前改版分支提供 `127.0.0.1:8008` 的监控面板，随服务启动和停止。配置 `dashboard_port=null` 禁用，或设置其他与 API/后端不同的端口。需要单独启动时使用 `oryn --config budian.json dashboard`；不要与已自动启动的面板占用同一端口。
+默认监控位于 `127.0.0.1:8008`。前台 `serve` 的附属面板随服务启动和停止；0.8.0 新安装的 systemd 监控独立运行，推理退出后仍可访问。配置 `dashboard_port=null` 禁用，或设置其他与 API/后端不同的端口。需要单独启动时使用 `oryn --config budian.json dashboard`；不要与已自动启动的面板占用同一端口。
 
 云平台端口映射需要服务监听所有接口时，使用 `oryn config set dashboard_host 0.0.0.0` 后重启服务；默认保留本地监听。面板与推理 API 使用独立端口，访问监控端口不需要填写推理 API 密钥。
 

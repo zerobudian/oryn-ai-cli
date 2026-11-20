@@ -1,0 +1,1433 @@
+{
+  "status": "passed",
+  "actual_seconds": 600.580337848005,
+  "requested_seconds": 600.0,
+  "counts": {
+    "requests": 8500,
+    "stream_cancellations": 2125,
+    "backend_crashes": 8,
+    "supervisor_crashes": 8,
+    "monitor_crashes": 8,
+    "supervisor_starts": 9
+  },
+  "samples": [
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 576.341515387001,
+      "rss_bytes": 48947200,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 576.3434997440054,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 576.5593967839959,
+      "rss_bytes": 48947200,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 576.5616402349988,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 576.7789867899992,
+      "rss_bytes": 48947200,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 576.780740917995,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 576.9981678460026,
+      "rss_bytes": 48951296,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 577.0003091359977,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 577.222316860003,
+      "rss_bytes": 48955392,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 577.2245243979996,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 577.4461261639954,
+      "rss_bytes": 48955392,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 577.4484019730007,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 577.7249413259997,
+      "rss_bytes": 48963584,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 577.7266614130058,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 577.9445075880067,
+      "rss_bytes": 48963584,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 577.9460698210023,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 578.1668975539942,
+      "rss_bytes": 48967680,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 578.1685602359939,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 578.3838759229984,
+      "rss_bytes": 48967680,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 578.3855056760076,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 578.6005505840003,
+      "rss_bytes": 48967680,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 578.602517627005,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 578.8198019499978,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 578.821758637001,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 579.0385587670025,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 579.0405652280024,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 579.2650085850037,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 579.2670342140045,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 579.485255453008,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 579.486947258003,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 579.7052973590035,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 579.7081697520043,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 579.9285859179945,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 579.9304513600073,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 580.1572287300078,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 580.1595935810037,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 580.4301680210046,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 580.4318369039975,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 580.7022537110024,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 580.7042258250003,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 580.9756194719957,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 580.9772521910054,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 581.2632981009956,
+      "rss_bytes": 48971776,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 581.2654397269944,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 581.4898798430077,
+      "rss_bytes": 48975872,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 581.4915295079991,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 581.7119478800014,
+      "rss_bytes": 48979968,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 581.7140400430071,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 581.9310757089988,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 581.9332031039958,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 582.1554228739988,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 582.1605441489955,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 582.3777719860082,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 582.3795702610078,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 582.5962356240052,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 582.5980980059976,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 582.866818237002,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 582.8684746920044,
+      "rss_bytes": 48984064,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 583.5625734250061,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 583.5642740850017,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 583.7819272909983,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 583.7836127780029,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 584.0009483839967,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 584.0033108229982,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 584.2215562950005,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 584.2231032669952,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 584.4390494429972,
+      "rss_bytes": 48984064,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 584.4409076059965,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 584.6575823510066,
+      "rss_bytes": 48988160,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 584.6591315959959,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 584.8763594890042,
+      "rss_bytes": 48988160,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 584.8783077749977,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 585.0937552319956,
+      "rss_bytes": 48988160,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 585.0957091559976,
+      "rss_bytes": 48930816,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 585.3115363649995,
+      "rss_bytes": 48988160,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 585.3134107820078,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 585.5424056829943,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 585.5439281790023,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 585.7599110279989,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 585.761619900004,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 585.9804977879976,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 585.9838595790061,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 586.2012740490027,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 586.2029466569948,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 586.420488926,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 586.4228215720068,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 586.6395330859959,
+      "rss_bytes": 48992256,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 586.6411877070059,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 586.8633250090061,
+      "rss_bytes": 48996352,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 586.8654875530046,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 587.083188072007,
+      "rss_bytes": 49000448,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 587.0848772949976,
+      "rss_bytes": 48943104,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 587.3021440309967,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 587.3042265160038,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 587.5884010690061,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 587.5903707170073,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 587.8099189880013,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 587.8129842390044,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 588.0877026679955,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 588.0904927719967,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 588.362772833003,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 588.3655265720008,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 588.5873100690078,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 588.590380292997,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 588.8127236400032,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 588.8148687810026,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 589.0352360999968,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 589.0387310539954,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 589.2573599930038,
+      "rss_bytes": 49004544,
+      "file_descriptors": 13,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 589.2610874719976,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 589.513801138004,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 589.5159292449971,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 589.7367998779955,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 589.7393939150061,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 589.9654078299936,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 589.9675408540061,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 590.2030945220031,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 590.2049276909966,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 590.4248455369961,
+      "rss_bytes": 49004544,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 590.4267216000007,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 590.663303363006,
+      "rss_bytes": 49008640,
+      "file_descriptors": 13,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 590.665267386008,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 590.8811057130079,
+      "rss_bytes": 49016832,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 590.8829905890016,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 591.1073063450021,
+      "rss_bytes": 49020928,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 591.1089674889954,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 591.3673391180055,
+      "rss_bytes": 49020928,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 591.3689603130042,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 591.6410666890006,
+      "rss_bytes": 49020928,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 591.6426693359972,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 591.9101490400062,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 591.9118929870019,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 592.1284093120048,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 592.1300276919937,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 592.4000217709981,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 592.4016349839949,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 592.6193198219989,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 592.6210800130066,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 592.8894116900046,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 592.8911619660066,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 593.1621209910081,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 593.164294896007,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 593.3808244009997,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 593.3829238850012,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 593.5995982739987,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 593.6015344560001,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 593.8694525960018,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 593.8712459560047,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 594.0876401389978,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 594.0896877759951,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 594.3083616119984,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 594.3109231419949,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 594.5279263700068,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 594.529789623004,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 594.746739662005,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 594.7491299579997,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 594.9654662359972,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 594.9670041369973,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 595.1847816329973,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 595.1868560900039,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 595.402750513007,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 595.4046246229991,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 595.6203571969963,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 595.6223987819976,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 595.837767546007,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 595.8393250740046,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 596.0555597369967,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 596.0573287879961,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 596.2783086819982,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 596.2798505569954,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 596.4950930869963,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 596.4975208840042,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 596.7711800100078,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 596.7731234609964,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 596.9877452009969,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 596.9893449369993,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 597.207319344001,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 597.2099878809968,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 597.4265337039978,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 597.4281393090059,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 597.7008814099972,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 597.702777419996,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 597.9743420150044,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 597.9758884610055,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 598.2452806570072,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 598.2470907579991,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 598.5164446800045,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 598.5184636640042,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 598.740711535007,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 598.7423356430081,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 598.9631574740051,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 598.9649150699988,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 599.1802619450027,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 599.1821007120016,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 599.3997631130042,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 599.4035359270056,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 599.6744751049991,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 599.675975909995,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    },
+    {
+      "role": "supervisor",
+      "elapsed_seconds": 599.8906733490003,
+      "rss_bytes": 49029120,
+      "file_descriptors": 14,
+      "children": 1
+    },
+    {
+      "role": "monitor",
+      "elapsed_seconds": 599.8923911360034,
+      "rss_bytes": 48947200,
+      "file_descriptors": 7,
+      "children": 0
+    }
+  ],
+  "resource_peaks": {
+    "supervisor": {
+      "rss_bytes": 50917376,
+      "rss_growth_bytes": 2146304,
+      "fd_growth": 2,
+      "children": 1
+    },
+    "monitor": {
+      "rss_bytes": 49049600,
+      "rss_growth_bytes": 1142784,
+      "fd_growth": 0,
+      "children": 0
+    }
+  },
+  "growth_budget_mib": 32,
+  "owned_processes_after_cleanup": 0,
+  "python_source_sha256": "546c98b6331193ec7ff7b4a5b6b07d6a424ee8d8f02688f021683f906d2a5d7a",
+  "scope": "Linux CPU subprocess/socket fault soak with synthetic inference. Harness emulates service-manager group cleanup and restart. No systemd reboot, GPU, model quality or throughput validation."
+}
