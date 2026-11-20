@@ -1,6 +1,7 @@
 """Real Linux processes and HTTP sockets with an explicit synthetic inference backend."""
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 import httpx
 
@@ -18,6 +20,14 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from test_service import FAKE_BACKEND, free_port
 from budian.config import Config
 from budian.runtime import process_ticks, status
+
+
+def source_digest():
+    result=hashlib.sha256()
+    for path in sorted((ROOT/'budian').rglob('*.py')):
+        result.update(str(path.relative_to(ROOT)).encode())
+        result.update(path.read_bytes())
+    return result.hexdigest()
 
 
 def children(pid):
@@ -49,9 +59,10 @@ def kill_group(pid):
 
 async def run(duration, fault_interval, growth_mib):
     started = time.monotonic()
+    source_hash=source_digest()
     counts = {'requests': 0, 'stream_cancellations': 0, 'backend_crashes': 0,
               'supervisor_crashes': 0, 'monitor_crashes': 0, 'supervisor_starts': 0}
-    samples, baselines, owned_groups = [], {}, {}
+    samples, baselines, owned_groups, peaks = [], {}, {}, {}
     with tempfile.TemporaryDirectory(prefix='oryn-service-soak-') as directory:
         root = Path(directory)
         for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
@@ -135,10 +146,17 @@ uvicorn.run(app,""")
                         await asyncio.sleep(.05)
                     for role, process in (('supervisor',worker),('monitor',monitor)):
                         values=sample(process.pid)
-                        baseline=baselines.setdefault((role,process.pid),values)
+                        if role not in baselines or baselines[role][0]!=process.pid:
+                            baselines[role]=(process.pid,values)
+                        baseline=baselines[role][1]
                         assert values['rss_bytes']-baseline['rss_bytes'] <= growth_mib*1024**2
                         assert values['file_descriptors'] <= baseline['file_descriptors']+8
                         assert values['children'] <= 3
+                        peak=peaks.setdefault(role,{'rss_bytes':0,'rss_growth_bytes':0,'fd_growth':0,'children':0})
+                        peak['rss_bytes']=max(peak['rss_bytes'],values['rss_bytes'])
+                        peak['rss_growth_bytes']=max(peak['rss_growth_bytes'],values['rss_bytes']-baseline['rss_bytes'])
+                        peak['fd_growth']=max(peak['fd_growth'],values['file_descriptors']-baseline['file_descriptors'])
+                        peak['children']=max(peak['children'],values['children'])
                         samples.append({'role':role,'elapsed_seconds':time.monotonic()-started,**values})
                     if len(samples)>200:
                         del samples[:2]
@@ -179,10 +197,15 @@ uvicorn.run(app,""")
                                 else:
                                     raise ValueError('synthetic independent monitor did not restart')
                         await wait_ready(client)
+                        owned_groups={pid:ticks for pid,ticks in owned_groups.items()
+                                      if ticks is not None and process_ticks(pid)==ticks}
                         next_fault=time.monotonic()+fault_interval
                     await asyncio.sleep(.2)
                 assert not (Path(config.state_dir)/'requests.jsonl').exists()
         finally:
+            if worker is not None and worker.poll() is None:
+                for pid in children(worker.pid):
+                    owned_groups[pid]=process_ticks(pid)
             await stop(worker)
             await stop(monitor)
             for pid,ticks in owned_groups.items():
@@ -190,8 +213,10 @@ uvicorn.run(app,""")
                     kill_group(pid)
         survivors=sum(process_ticks(pid)==ticks for pid,ticks in owned_groups.items() if ticks is not None)
         assert survivors==0
+    assert source_digest()==source_hash, 'Python sources changed during soak'
     return {'status':'passed','actual_seconds':time.monotonic()-started,'requested_seconds':duration,
-            'counts':counts,'samples':samples,'growth_budget_mib':growth_mib,'owned_processes_after_cleanup':survivors,
+            'counts':counts,'samples':samples,'resource_peaks':peaks,'growth_budget_mib':growth_mib,'owned_processes_after_cleanup':survivors,
+            'python_source_sha256':source_hash,
             'scope':'Linux CPU subprocess/socket fault soak with synthetic inference. Harness emulates service-manager group cleanup and restart. No systemd reboot, GPU, model quality or throughput validation.'}
 
 
@@ -207,6 +232,7 @@ def main():
     try:
         result=asyncio.run(run(args.duration_seconds,args.fault_interval_seconds,args.max_growth_mib))
     except Exception as exc:
+        traceback.print_exc()
         result={'status':'failed','error_type':type(exc).__name__}
     target=Path(args.output);target.parent.mkdir(parents=True,exist_ok=True)
     target.write_text(json.dumps(result,indent=2)+'\n')
