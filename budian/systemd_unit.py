@@ -1,6 +1,8 @@
 """Generate a reviewable user-service unit; never install or start it."""
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 
 
@@ -42,7 +44,7 @@ def create(config_path, output_path, environment_file=None, executable=None):
             '[Service]\nType=simple\nUMask=0077\n'
             f'WorkingDirectory={_path(config.parent)}\n'
             + (f'EnvironmentFile={_path(env)}\n' if env else '')
-            + f'ExecStart={command}\nRestart=on-failure\nRestartSec=5\n'
+            + f'ExecStart={command}\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=2\n'
             'KillMode=control-group\nTimeoutStopSec=150\n\n'
             '[Install]\nWantedBy=default.target\n')
     output = Path(output_path).expanduser()
@@ -55,3 +57,50 @@ def create(config_path, output_path, environment_file=None, executable=None):
         raise
     return {'unit': str(output.resolve()), 'installed': False, 'started': False,
             'note': 'Review the unit; service manager availability and hardware are not validated.'}
+
+
+def install(config_path, name='oryn.service', environment_file=None, *, start=False):
+    """Install one new unit for this user. Never replace another service."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.service', name):
+        raise ValueError('invalid service name')
+    from .config import load
+    config = load(config_path)
+    if not config.repository.path:
+        raise ValueError('configure and check the model before installing the service')
+    def systemctl(*arguments):
+        try:
+            return subprocess.run(['systemctl', '--user', *arguments], capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f'systemctl {arguments[0]} could not complete') from exc
+    check = systemctl('show-environment')
+    if check.returncode:
+        raise ValueError('systemd user manager is unavailable; use systemd-unit to generate a unit for the server')
+    base = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    if not base.is_absolute():
+        raise ValueError('XDG_CONFIG_HOME must be absolute')
+    directory = base / 'systemd/user'
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    create(config_path, target, environment_file)
+    # Once installed, keep the unit even if enable/start fails so the operator
+    # can inspect and retry exactly this configuration.
+    for action in (['daemon-reload'], ['enable', name]):
+        result = systemctl(*action)
+        if result.returncode:
+            raise ValueError(f'unit saved at {target}, but systemctl {action[0]} failed')
+    if start:
+        result = systemctl('start', name)
+        if result.returncode:
+            raise ValueError(f'unit enabled at {target}, but start failed; inspect journalctl --user -u {name}')
+    linger = None
+    try:
+        result = subprocess.run(['loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value'],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode == 0 and result.stdout.strip() in {'yes', 'no'}:
+            linger = result.stdout.strip() == 'yes'
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {'unit': str(target), 'name': name, 'installed': True, 'enabled': True,
+            'start_requested': start, 'model_ready': False, 'linger_enabled': linger,
+            'boot_setup': None if linger else 'loginctl enable-linger ' + str(os.getuid()),
+            'note': 'Use the dashboard for model readiness. Linger is required for startup without an SSH login.'}

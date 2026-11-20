@@ -36,6 +36,18 @@ class ProtocolTests(unittest.TestCase):
             c.repository.path = d
             self.assertIsNone(resolve_protocol(c)["tool_call_parser"])
 
+    def test_template_file_wins_over_stale_tokenizer_template(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Config()
+            c.repository.path = d
+            (Path(d) / 'chat_template.jinja').write_text('plain custom template')
+            (Path(d) / 'tokenizer_config.json').write_text(
+                '{"chat_template":"<tool_call><function=old> <think></think>"}')
+            result = resolve_protocol(c)
+            self.assertIsNone(result['tool_call_parser'])
+            self.assertIsNone(result['reasoning_parser'])
+            self.assertFalse(result['enable_auto_tool_choice'])
+
     def test_standard_mode_does_not_require_manual_benchmark_receipts(self):
         with tempfile.TemporaryDirectory() as d:
             fixture(Path(d))

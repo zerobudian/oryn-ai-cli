@@ -103,6 +103,8 @@ def preflight(config):
         report['command'] = command(config, {})
         return report
     report = inspect_model(config.repository.path, full_hash=True)
+    from .service_profile import profile
+    service_configuration = profile(config)
     hardware = detect()
     execution = resolve(config, hardware)
     visible = selected_devices(hardware)
@@ -233,7 +235,7 @@ def preflight(config):
             "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
             "expected_environment": expected,
             "command": command(config, report, execution), "hardware": hardware, "execution": execution,
-            "cuda_version_policy": cuda,
+            "cuda_version_policy": cuda, "service_configuration": service_configuration,
             "context_plan": {'target_tokens': config.max_model_len, 'model_reported_tokens': text_limit,
                              'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed',
                              'effective_tokens': None}}

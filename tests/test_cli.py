@@ -32,7 +32,7 @@ class CliTests(unittest.TestCase):
             root=Path(directory);model=root/'model';model.mkdir();path=root/'service.json'
             argv=['oryn','serve',str(model),'--config',str(path),'--mode','ultra',
                   '--max-num-seqs','32','--max-model-len','32768',
-                  '--gpu-memory-utilization','.8','--admission-max-concurrency','28']
+                  '--gpu-memory-utilization','.8','--admission-max-concurrency','28', '--no-system-prompt']
             with patch('sys.argv',argv), patch.dict(os.environ,BUDIAN_API_KEY='fixture-key'), \
                  patch('budian.cli.preflight',return_value={'ready':True,'verification_status':'unverified','warnings':[]}), \
                  patch('budian.worker.run',new_callable=AsyncMock), patch('builtins.print'):
@@ -42,6 +42,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(saved['max_num_seqs'],32)
             self.assertEqual(saved['admission_max_concurrency'],28)
             self.assertEqual(saved['gpu_memory_utilization'],.8)
+            self.assertFalse(saved['system_prompt_enabled'])
 
     def test_new_vllm_config_targets_264k_and_fixed_override_still_wins(self):
         with tempfile.TemporaryDirectory() as directory:

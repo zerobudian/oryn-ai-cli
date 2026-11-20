@@ -41,6 +41,10 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `dashboard_port` | `8008` | 只读监控面板端口；与 API/后端端口分离，null 禁用。直接访问，不要求浏览器输入 API 密钥。 |
 | `dashboard_host` | `127.0.0.1` | 面板监听 IP；云平台端口映射需要对外监听时可显式设为 `0.0.0.0`。 |
 | `backend_port` | `8001` | 本地 vLLM 端口，不能与公网关相同。 |
+| `dashboard_restart_limit` | `3` | 监控进程意外退出后的独立重启上限，0..10。耗尽后 API 继续运行。 |
+| `backend_health_interval_seconds` | `5` | 就绪后后端健康检查间隔，(0,300] 秒。 |
+| `backend_health_timeout_seconds` | `2` | 每次健康检查超时，(0,300] 秒。 |
+| `backend_health_failures` | `3` | 连续失败次数达到此值触发有界恢复，1..10。 |
 | `served_model_name` | `"budian"` | API 中的模型名；保留旧默认，serve 传模型时可自动改用传入名称。 |
 | `system_prompt_enabled` | `true` | 默认注入 Oryn 宪法和每请求 UTC 时间；false 关闭，更改后需重启。显式旧配置保留原有设置。 |
 | `system_prompt` | Oryn 宪法 | 服务端提示词模板，最多 32768 个 UTF-8 字节；`{{ORYN_CURRENT_UTC}}` 在每个请求中替换为当前 UTC 时间，缺少占位符时时间放在模板前。 |

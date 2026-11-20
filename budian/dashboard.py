@@ -13,10 +13,76 @@ import time
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
-from .config import finite_number
+from .config import CONTEXT_LIMIT, finite_number
 from .performance import append_snapshot
 
 ASSETS = Path(__file__).with_name('dashboard_assets')
+
+PHASES = {'starting', 'loading', 'binding', 'ready', 'recovering', 'stopping', 'stopped', 'exited',
+          'failed', 'backend_failed', 'gateway_failed', 'load_timeout', 'dashboard_failed',
+          'applying_context_ceiling', 'context_limit_failed'}
+REASONS = {'backend_exited', 'backend_unhealthy', 'gateway_exited', 'engine_context_unavailable',
+           'engine_context_ceiling_mismatch', 'verified_context_mismatch', 'engine_model_or_kv_capacity'}
+
+
+def supervisor_state(config):
+    """Only allow known operational fields from owner-written lifecycle files."""
+    from .runtime import process_ticks
+    def read(name, maximum):
+        path = Path(config.state_dir) / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > maximum:
+            return {}
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    try:
+        raw = read('health.json', 128 * 1024)
+        record = read('service.json', 4096)
+        ticks = record.get('start_ticks')
+        running = isinstance(ticks, str) and ticks.isdigit() and process_ticks(record.get('pid')) == ticks
+        phase = raw.get('phase')
+        phase = phase if isinstance(phase, str) and phase in PHASES else 'unknown'
+        if not running and phase in {'ready', 'starting', 'loading', 'binding', 'recovering', 'applying_context_ceiling'}:
+            phase = 'exited'
+        result = {'phase': phase, 'running': running}
+        reason = raw.get('reason')
+        if isinstance(reason, str) and reason in REASONS:
+            result['reason'] = reason
+        for field in ('restart_attempt', 'restart_limit', 'retry_delay_seconds'):
+            value = raw.get(field)
+            if type(value) is int and 0 <= value <= 60:
+                result[field] = value
+        error = raw.get('error_type')
+        if error in ('ValueError', 'OSError', 'TimeoutError', 'RuntimeError', 'ImportError'):
+            result['error_type'] = error
+        context = raw.get('context')
+        if isinstance(context, dict):
+            result['context'] = {field: value for field in ('target_tokens', 'effective_tokens')
+                                 if type(value := context.get(field)) is int and 0 < value <= CONTEXT_LIMIT}
+            reason = context.get('reason')
+            if isinstance(reason, str) and reason in REASONS:
+                result['context']['reason'] = reason
+        return result
+    except (OSError, ValueError, TypeError, OverflowError):
+        return {'phase': 'unknown', 'running': False}
+
+
+def public_configuration(value):
+    """Display a small scalar summary, excluding prompts and local paths."""
+    if not isinstance(value, dict):
+        return None
+    result = {}
+    for key in ('backend', 'model_type', 'quantization', 'template_source', 'kv_dtype'):
+        item = value.get(key)
+        if isinstance(item, str) and len(item) <= 128 and all(c.isalnum() or c in '_.-' for c in item):
+            result[key] = item
+    for key in ('system_prompt_enabled', 'vision_enabled'):
+        if type(value.get(key)) is bool:
+            result[key] = value[key]
+    sampling = value.get('sampling')
+    if isinstance(sampling, dict):
+        result['sampling'] = {k: v for k in ('temperature', 'top_p', 'default_output_tokens')
+                              if finite_number(v := sampling.get(k)) and 0 <= v <= CONTEXT_LIMIT}
+    return result
 
 
 def last_interruption(directory):
@@ -29,7 +95,7 @@ def last_interruption(directory):
         timestamp, exit_code, attempt = value['time_unix'], value['exit_code'], value['restart_attempt']
         kind = value['kind']
         valid_exit = (kind == 'backend_exited' and type(exit_code) is int and -255 <= exit_code <= 255 or
-                      kind == 'gateway_exited' and exit_code is None)
+                      kind in {'gateway_exited', 'backend_unhealthy'} and exit_code is None)
         if (not valid_exit or type(timestamp) not in (int, float) or
                 not 0 <= timestamp <= 253402300799 or type(attempt) is not int or not 1 <= attempt <= 2**31):
             return None
@@ -237,7 +303,10 @@ def create_app(config, transport=None, resource_reader=resources):
             except (httpx.HTTPError, ValueError):
                 state = None
                 ready = False
+            if state is not None:
+                state['service_configuration'] = public_configuration(state.get('service_configuration'))
             cached = {'service': 'available' if state is not None and ready else 'unavailable', 'admission': state,
+                      'supervisor': await asyncio.to_thread(supervisor_state, config),
                       'resources': hardware, 'resources_sampled_at_unix': hardware_sampled_at,
                       'resource_summary': summary.snapshot(),
                       'last_interruption': await asyncio.to_thread(last_interruption, config.state_dir),

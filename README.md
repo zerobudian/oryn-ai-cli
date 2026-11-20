@@ -54,6 +54,8 @@ oryn serve /path/to/model --host 0.0.0.0 --port 6006 -tp 1 \
 
 可用 `--mode standard` 或 `--mode ultra` 选择资源与准入策略。Ultra 根据当前实际请求数量区分单请求低延迟目标和多请求吞吐目标，保留手动覆盖、压力收缩与静态回退；运行时控制边界和未实测项见 [Standard／Ultra](docs/standard-ultra.md)。
 
+长期运行可在首次确认模型就绪后使用 `oryn --config /absolute/path/oryn.json service-install --start` 安装并启用 systemd 用户服务。安装器报告开机保活所需的 linger 状态。面板显示加载/恢复阶段、实际上下文与启动配置；监控进程失败时独立恢复。首次部署与恢复边界见 [无人值守服务](docs/unattended-service.md)。
+
 ```bash
 # HF 可选依赖；启动时解析并保存不可变 commit，再下载
 python -m pip install '.[huggingface]'
@@ -193,7 +195,9 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 版本与修复记录
 
-以下是开发历史，当前版本为 0.6.2；详细记录也可查看仓库提交历史。
+当前版本为 0.7.0，以下记录开发历史，详细改动可查看仓库提交。
+
+0.7.0：补齐无人值守部署入口、独立监控恢复、后端连续健康检查恢复及启动配置摘要。面板显示监督阶段、实际上下文和默认配置，支持首次启动选择身份注入；修复模板文件与旧 tokenizer 模板混合判断的问题。部署说明见 [无人值守服务](docs/unattended-service.md)。
 
 0.6.2：提供正确保留 incomplete 的同步/异步 SDK 收尾方法；修复 GPU 烟测遗漏生产 MTP CPU 优化环境设置，增加仅四组、独立进程、首失败停止的 smoke 协调工具。补做云端原始字节 SHA256 与历史恢复验证。[说明](docs/response-client-and-matrix.md)与[剩余项清单](docs/remaining-closure-0.6.2.md)区分软件闭环和仍缺硬件/权重的验收，不修改 SDK 全局协议或宣称 GPU 通过。
 

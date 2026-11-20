@@ -149,6 +149,30 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
             await self.sdk.responses.create(model='budian', input='hi', include=['message.output_text.logprobs'])
         self.assertEqual(len(self.seen), count)
 
+    async def test_real_sdk_tool_result_round_trip_on_chat_and_responses(self):
+        self.mode = 'tool'
+        first = await self.sdk.chat.completions.create(model='budian', messages=[{'role': 'user', 'content': 'calculate'}],
+            tools=[{'type': 'function', 'function': {'name': 'calc', 'parameters': {'type': 'object'}}}])
+        assistant = first.choices[0].message.model_dump(exclude_none=True)
+        self.mode = 'text'
+        final = await self.sdk.chat.completions.create(model='budian', messages=[
+            {'role': 'user', 'content': 'calculate'}, assistant,
+            {'role': 'tool', 'tool_call_id': 'call_fixture', 'content': 'calculation failed'}])
+        self.assertEqual(final.choices[0].message.content, 'hello')
+        self.assertEqual(self.seen[-1]['messages'][-1]['tool_call_id'], 'call_fixture')
+        self.assertEqual(self.seen[-1]['messages'][-1]['content'], 'calculation failed')
+        self.mode = 'tool'
+        first = await self.sdk.responses.create(model='budian', input='calculate',
+            tools=[{'type': 'function', 'name': 'calc', 'parameters': {'type': 'object'}}])
+        self.mode = 'text'
+        final = await self.sdk.responses.create(model='budian', input=[
+            {'role': 'user', 'content': 'calculate'},
+            *[entry.model_dump(exclude_none=True) for entry in first.output],
+            {'type': 'function_call_output', 'call_id': 'call_fixture', 'output': '2'}])
+        self.assertEqual(final.output_text, 'hello')
+        self.assertEqual(self.seen[-1]['messages'][-1]['role'], 'tool')
+        self.assertEqual(self.seen[-1]['messages'][-1]['content'], '2')
+
     async def test_strict_sdk_stream_accumulation_and_incomplete(self):
         for mode in ('text', 'tool'):
             with self.subTest(mode=mode):
