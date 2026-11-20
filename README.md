@@ -10,9 +10,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
-> **下一阶段目标已调整：从 35B 转向千问 27B MTP。** 目标模型权重采用 FP4；后续不再为该目标投入 FP8 权重优化。KV 仅使用 BF16 或 FP8，明确不使用 FP4 KV。精确模型版本、仓库与训练产物仍待确认。下一阶段计划包含默认 8008 端口的可定制监控面板、崩溃后恢复原服务配置，以及 MTP 动态接受/验证策略优化。逐包调试上游源码列为后续审计任务，本阶段不宣称已完成。见 [下一阶段路线](docs/next-phase-roadmap.md)。
-
-> **Blackwell 优先推荐 NVFP4，标准 FP4／MXFP4 作为回退选项。** NVFP4 原生加载适配尚未测试，不属于验收范围；这是用户指定的推荐顺序，不是性能结论。当前版本的一般兼容验收矩阵仍保留 FP8／FP4 权重 × BF16／FP8 KV；27B 新目标只规划 FP4 权重 × BF16／FP8 KV，不规划 FP8 权重或 FP4 KV。见 [推荐与接入边界](docs/nvfp4-compatibility.md)和[下一阶段路线](docs/next-phase-roadmap.md)。
+> **目标模型为千问 27B MTP。** Ada 面向 INT4，Blackwell 面向 FP4。Blackwell 的 NVFP4 仅预留原生加载兼容，标准 FP4／MXFP4 为备选。旧 FP8 权重路径保留兼容，本项目的新模型计划提供 INT4 和 FP4。相关精度和 MTP 效果仍待硬件与权重验收。见 [模型路线](docs/next-phase-roadmap.md)和[精度说明](docs/nvfp4-compatibility.md)。
 
 > **主要部署基准：AutoDL 单卡 RTX 5090 32GB、每卡约 90GB RAM。** CUDA 上限默认保守按 **13.0**，优先选择匹配的 12.9／12.8 工具链；先运行 `oryn cuda-plan`。具体限制、CPU 内存优化和未验证项见 [5090 部署优化](docs/autodl-5090-optimization.md)。
 
@@ -84,7 +82,7 @@ oryn stop
 | 接入已有 AI 客户端 | OpenAI 兼容接口，默认处理常见工具调用和 SDK 字段差异，减少简单格式问题带来的接入阻力 |
 | 使用自己的模型与微调结果 | 支持本地与远程仓库，下载前测试 HF／MC 连通性，默认 HF 优先、MC 备用；按真实权重和 LoRA 映射合并、转换 |
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
-| 面向消费级与低成本云 GPU | 主力维护 Blackwell（SM120）架构专项适配与调优策略，Ada 默认回到上游路径，按实际 GPU 和显存配置，同时保留其他架构的上游兼容路径 |
+| 面向消费级与低成本云 GPU | 推荐 RTX 4090 走 INT4，RTX 5090、RTX PRO 6000 Blackwell 走 FP4。Ada 仅在明确识别 AWQ／GPTQ INT4 时选用专项调度候选，其他情况使用上游兼容路径 |
 | 决定请求如何留存 | 默认 ZDR 允许内存 KV，data_retention 显式保留请求日志；内存 KV 与日志独立配置 |
 | 在本地做前置判断 | 可选 decider 进程内决策，不调用分类 API；未完成或超时默认放行，默认关闭 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |

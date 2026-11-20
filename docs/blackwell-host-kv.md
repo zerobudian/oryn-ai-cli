@@ -2,7 +2,7 @@
 
 > 本文是 2026-10-30 的历史方案。当前目标已改为 27B FP4/INT4；新版 ZDR 允许 RAM/GPU KV，见 [新版规则与未实现项](zdr-memory-kv.md)。下文旧精度矩阵和 ZDR 禁止 CPU KV 的表述不再作为当前要求。
 
-当前主力支持目标为 Blackwell，推荐 RTX 5090（32GB）或 RTX PRO 6000 Blackwell；PRO 5000 按真实显存评估。不再维护 Ada 专项优化，auto 在 Ada 使用 portable 上游默认，运行期不选择本项目 SM89 kernel override。保留完整上游源码和历史实现，不人为封锁其他显卡。Ada 没有原生 FP4 算术不等于不能用 W4A16 存储和计算；退出维护是产品选择，不是声称所有 4bit 路径均不可用。
+当前推荐 RTX 4090、RTX 5090（32GB）或 RTX PRO 6000 Blackwell。4090 对应 INT4，Blackwell 对应 FP4。Ada 仅在确认 AWQ／GPTQ INT4 后选用专项调度候选，其余自动使用 portable 上游路径。内核、质量和性能以实际模型和设备验证为准。
 
 模型路线：官方 Qwen FP8 基座、BF16 LoRA；先 Q/K/V/O、FFN，最后 MTP。发行权重目标为 FP8 与 FP4，不发行完整 BF16 模型版；BF16 仍保留用于 LoRA、敏感层、激活或 KV。不能删除这些 BF16 数学路径。FP4 QAT 产物究竟是 MXFP4、NVFP4 或其他 scale/packing 必须按最终权重确认，不靠文件名转换。训练、视觉/长上下文验收及公网试用属于用户/zcode 后续工作，当前没有真实模型 URL。
 
