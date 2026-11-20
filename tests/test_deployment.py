@@ -13,7 +13,7 @@ import httpx
 from budian.config import Config
 from budian.credentials import api_key
 from budian.deployment import (activate, environment, initialize, read_json, recover_interrupted,
-                               release, selected_release, stage, verify_release)
+                               release, selected_release, stage, verify_release, smoke)
 from budian.runtime import write_metadata
 from budian.runtime import process_ticks
 from test_core import fixture
@@ -30,6 +30,10 @@ class Handler(BaseHTTPRequestHandler):
   self.answer({'data':[{'id':a.model}]} if self.path=='/v1/models' else {})
  def do_POST(self):
   self.rfile.read(int(self.headers.get('content-length',0)))
+  if a.model=='rawonly':
+   if self.path=='/v1/chat/completions':
+    self.send_response(400);self.send_header('Content-Length','0');self.end_headers();return
+   self.answer({'choices':[{'text':'OK'}],'usage':{'completion_tokens':1}});return
   self.answer({'choices':[{'message':{'content':'' if a.model=='empty' else 'OK'}}]})
 HTTPServer(('127.0.0.1',a.port),Handler).serve_forever()
 '''
@@ -105,6 +109,58 @@ class DeploymentTests(unittest.TestCase):
         _,manifest=verify_release(self.root,candidate)
         self.assertEqual(len(manifest['model_reference']['files']['tokenizer.json']['sha256']),64)
 
+    def test_base_model_without_chat_template_can_complete_release_probe(self):
+        self.config.served_model_name='rawonly';self.config.save(self.path)
+        candidate=stage(self.path,self.root,sys.executable,'rawonly')['release']
+        script=self.base/'server.py';script.write_text(SERVER)
+        manager=ProcessManager(self.root,script,self.config.port)
+        self.addCleanup(manager.stop)
+        manager.start()
+        result=activate(self.root,candidate,timeout=3,manager=manager)
+        self.assertEqual(result['status'],'committed')
+
+    def test_probe_does_not_mask_execution_errors_and_accepts_generated_special_tokens(self):
+        _,manifest=release(self.root,self.initial)
+        connection=manifest['connection']
+        original=httpx.Client
+        for mode in ('execution-error','special-token'):
+            paths=[]
+            def respond(request):
+                paths.append(request.url.path)
+                if request.url.path=='/v1/models':
+                    return httpx.Response(200,json={'data':[{'id':connection['served_model_name']}]})
+                if request.url.path=='/health':
+                    return httpx.Response(200,json={})
+                return (httpx.Response(500,json={'error':{'message':'fixture'}}) if mode=='execution-error'
+                        else httpx.Response(200,json={'choices':[{'message':{'content':''}}],
+                                                     'usage':{'completion_tokens':1}}))
+            client=original(transport=httpx.MockTransport(respond),base_url='http://fixture')
+            with patch('budian.deployment.httpx.Client',return_value=client):
+                if mode=='execution-error':
+                    with self.assertRaises(httpx.HTTPStatusError):
+                        smoke(connection,'fixture-key',3)
+                else:
+                    smoke(connection,'fixture-key',3)
+            self.assertNotIn('/v1/completions',paths)
+
+    def test_public_status_failure_after_commit_preserves_confirmed_candidate(self):
+        from budian.deployment import status
+        candidate=stage(self.path,self.root,sys.executable,'candidate')['release']
+        script=self.base/'server.py';script.write_text(SERVER)
+        manager=ProcessManager(self.root,script,self.config.port)
+        self.addCleanup(manager.stop);manager.start()
+        def public_status(root,phase,reason=None):
+            if phase=='committed':
+                raise OSError('fixture status write failure')
+            status(root,phase,reason)
+        with patch('budian.deployment.status',side_effect=public_status):
+            with self.assertRaises(OSError):
+                activate(self.root,candidate,timeout=3,manager=manager)
+        state=read_json(self.root/'state.json')
+        self.assertEqual(state['active'],candidate)
+        self.assertEqual(state['previous'],self.initial)
+        self.assertIsNone(state['pending'])
+
     def test_staging_preserves_ports_and_interrupted_owner_uses_confirmed_release(self):
         self.config.port+=1;self.config.save(self.path)
         with self.assertRaisesRegex(ValueError,'preserve'):
@@ -112,6 +168,10 @@ class DeploymentTests(unittest.TestCase):
         state=read_json(self.root/'state.json')
         state['pending']={'release':'unconfirmed','pid':-1,'start_ticks':'1'}
         write_metadata(self.root/'state.json',state)
+        with self.assertRaisesRegex(ValueError,'recovery is pending'):
+            stage(self.path,self.root,sys.executable,'blocked')
+        with self.assertRaisesRegex(ValueError,'recovery is pending'):
+            activate(self.root,self.initial,timeout=3)
         self.assertEqual(selected_release(self.root),self.initial)
         recover_interrupted(self.root)
         self.assertIsNone(read_json(self.root/'state.json')['pending'])
@@ -126,6 +186,10 @@ class DeploymentTests(unittest.TestCase):
         manager.start()
         result=activate(self.root,candidate,timeout=3,manager=manager)
         self.assertEqual(result['status'],'committed')
+        self.assertEqual(read_json(self.root/'state.json')['previous'],self.initial)
+        pid=manager.child.pid
+        self.assertTrue(activate(self.root,candidate,timeout=3,manager=manager)['already_active'])
+        self.assertEqual(manager.child.pid,pid)
         self.assertEqual(read_json(self.root/'state.json')['previous'],self.initial)
         self.assertEqual(activate(self.root,self.initial,timeout=3,manager=manager,check_current=False)['status'],'committed')
         # The unhealthy candidate's name is mismatched by the synthetic manager.
@@ -155,6 +219,7 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'intervention'):
                 activate(self.root,candidate,timeout=3,manager=manager)
         self.assertEqual(read_json(self.root/'state.json')['active'],self.initial)
+        self.assertEqual(read_json(self.root/'state.json')['pending']['phase'],'recovering')
         self.assertEqual(read_json(self.base/'state/deployment-status.json')['phase'],'rollback_failed')
 
     def test_generated_credential_is_private_and_symlinks_are_refused(self):

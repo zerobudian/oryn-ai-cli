@@ -1,4 +1,4 @@
-"""Generate a reviewable user-service unit; never install or start it."""
+"""Generate service units and explicitly install independent inference/monitor units."""
 import os
 from pathlib import Path
 import re
@@ -66,7 +66,7 @@ def create(config_path, output_path, environment_file=None, executable=None, *,
 
 
 def install(config_path, name='oryn.service', environment_file=None, *, start=False):
-    """Install one new unit for this user. Never replace another service."""
+    """Install new inference/monitor units for this user without replacing services."""
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.service', name):
         raise ValueError('invalid service name')
     from .config import load

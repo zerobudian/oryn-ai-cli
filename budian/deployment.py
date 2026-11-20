@@ -197,6 +197,8 @@ def initialize(config_path, root, service_name, python=None):
 def stage(config_path, root, python, name=None):
     with locked(root) as root:
         state = read_json(root / 'state.json')
+        if state.get('pending') is not None:
+            raise ValueError('interrupted deployment recovery is pending')
         _, original = release(root, state['active'])
         name = write_release(root, config_path, python, name)
         _, candidate = release(root, name)
@@ -253,11 +255,24 @@ def smoke(connection, key, timeout):
             'model': model, 'messages': [{'role': 'user', 'content': 'Reply OK.'}],
             'max_tokens': min(8, connection['max_output_tokens']), 'temperature': 0},
             timeout=max(.001, deadline - time.monotonic()))
+        raw_completion = result.status_code in {400, 404, 405, 422, 501}
+        if raw_completion:
+            # Base models can expose raw generation without a chat template.
+            # Only protocol rejection allows this separate maintenance probe;
+            # execution errors must still fail the release check.
+            result = client.post('/v1/completions', json={
+                'model': model, 'prompt': 'Reply OK.',
+                'max_tokens': min(8, connection['max_output_tokens']), 'temperature': 0},
+                timeout=max(.001, deadline - time.monotonic()))
         result.raise_for_status()
         value = result.json()
-        message = value['choices'][0]['message']
-        if not any(isinstance(message.get(k), str) and message[k] for k in ('content', 'reasoning_content')):
-            raise ValueError('release produced no text')
+        choice = value['choices'][0]
+        message = choice if raw_completion else choice['message']
+        fields = ('text',) if raw_completion else ('content', 'reasoning_content')
+        tokens = value.get('usage', {}).get('completion_tokens')
+        if not (any(isinstance(message.get(k), str) and message[k] for k in fields)
+                or type(tokens) is int and tokens > 0):
+            raise ValueError('release produced no tokens')
 
 
 def owner_alive(pending):
@@ -308,6 +323,8 @@ def activate(root, name, timeout=600, manager=None, *, check_current=True):
         raise ValueError('release timeout must be in (0,7200]')
     with locked(root) as root:
         state = read_json(root / 'state.json')
+        if state.get('pending') is not None:
+            raise ValueError('interrupted deployment recovery is pending')
         previous = state['active']
         _, old = verify_release(root, previous) if check_current else release(root, previous)
         _, candidate = verify_release(root, name)
@@ -325,6 +342,11 @@ def activate(root, name, timeout=600, manager=None, *, check_current=True):
             except Exception:
                 status(root, 'failed', 'current_unhealthy')
                 raise
+        if name == previous:
+            if not check_current:
+                smoke(old['connection'], key, timeout)
+            status(root, 'committed')
+            return {'status': 'committed', 'active': previous, 'previous': state['previous'], 'already_active': True}
         state['pending'] = {'release': name, 'phase': 'stopping', 'pid': os.getpid(), 'start_ticks': process_ticks(os.getpid())}
         if state['pending']['start_ticks'] is None:
             raise ValueError('deployment owner process identity unavailable')
@@ -339,24 +361,30 @@ def activate(root, name, timeout=600, manager=None, *, check_current=True):
             smoke(candidate['connection'], key, timeout)
             state.update(active=name, previous=previous, pending=None)
             write_metadata(root / 'state.json', state)
-            status(root, 'committed', None if check_current else 'operator_rollback')
-            return {'status': 'committed', 'active': name, 'previous': previous}
         except (Exception, KeyboardInterrupt):
             status(root, 'rolling_back', 'candidate_failed')
             # Stop before changing the pointer. A partially loaded CUDA process
             # must exit before the previous environment is started.
             try:
                 manager.stop()
-                state.update(active=previous, pending=None)
+                state.update(active=previous, pending={
+                    'release': previous, 'phase': 'recovering',
+                    'pid': os.getpid(), 'start_ticks': process_ticks(os.getpid())})
                 write_metadata(root / 'state.json', state)
                 verify_release(root, previous)
                 manager.start()
                 smoke(old['connection'], key, timeout)
+                state['pending'] = None
+                write_metadata(root / 'state.json', state)
             except Exception:
                 status(root, 'rollback_failed', 'previous_release_unavailable')
                 raise ValueError('release failed and rollback requires intervention') from None
             status(root, 'rolled_back', 'candidate_failed')
             return {'status': 'rolled_back', 'active': previous, 'candidate': name}
+        # The durable active pointer is authoritative. A later public-status
+        # write failure must not accidentally roll back a confirmed release.
+        status(root, 'committed', None if check_current else 'operator_rollback')
+        return {'status': 'committed', 'active': name, 'previous': previous}
 
 
 def run(root):
