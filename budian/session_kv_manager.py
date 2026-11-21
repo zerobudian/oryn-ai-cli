@@ -44,6 +44,13 @@ class SessionAwareManager:
     def lock(self):
         return self._native.lock
 
+    def __getattr__(self, name):
+        # Transparently preserve the rest of the OffloadingManager surface
+        # (reset_cache, get_stats, config_info, take_events, shutdown, ...).
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return getattr(self.__dict__['_native'], name)
+
     @staticmethod
     def session(req_context):
         params = getattr(req_context, 'kv_transfer_params', None)

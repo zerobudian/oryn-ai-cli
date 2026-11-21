@@ -56,6 +56,24 @@ class FakeNative:
     def on_request_finished(self, context):
         return self._call('on_request_finished', context)
 
+    def reset_cache(self):
+        return self._call('reset_cache')
+
+    def get_stats(self):
+        return self._call('get_stats')
+
+    def config_info(self):
+        return self._call('config_info')
+
+    def take_events(self):
+        return self._call('take_events')
+
+    def shutdown(self):
+        return self._call('shutdown')
+
+    def has_pending_work(self):
+        return self._call('has_pending_work')
+
     def on_schedule_end(self, context):
         return self._call('on_schedule_end', context)
 
@@ -205,6 +223,13 @@ class ManagerTests(unittest.TestCase):
             SessionAwareManager(self.native, self.tracker, self.executor, None)
         with self.assertRaises(ValueError):
             SessionAwareManager(self.native, self.tracker, self.executor, self.clock, hit_names=[])
+
+    def test_the_rest_of_the_manager_surface_is_delegated(self):
+        for name in ('reset_cache', 'get_stats', 'config_info', 'take_events', 'shutdown', 'has_pending_work'):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(self.manager, name)(), f'{name}-result')
+        with self.assertRaises(AttributeError):
+            self.manager.does_not_exist
 
     def test_a_context_without_a_request_id_is_rejected(self):
         with self.assertRaises(ValueError):

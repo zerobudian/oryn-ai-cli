@@ -151,7 +151,7 @@ class SessionKVRegistry:
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
 
-`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。**网关必须在请求进入引擎前覆盖或删除客户端自带的同名字段**，否则客户端可以伪造会话命名空间。
+`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。**网关必须在请求进入引擎前覆盖或删除客户端自带的同名字段**，否则客户端可以伪造会话命名空间。
 
 该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
