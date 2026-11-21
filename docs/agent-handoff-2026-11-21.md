@@ -384,3 +384,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 有界性补丁（PR #28）：`request_max_age_seconds` 可选释放超龄请求（先 flush 再 finish）；blocked 记录不计入注册表上限；永久失败后重算最小 deadline。
 
+性能补丁（PR #29）：`offload_keys` 内部改为有序 dict，计划时物化 tuple；`BlockClaim` 去掉未使用的 aliases 并启用 slots；`note_activity` 不再更新 deadline 缓存；key 缓冲上限 `key_buffer_limit`（默认 32768）。16k key / 1000 批 flush 从约 1000 ms 降到 7.7 ms。
+

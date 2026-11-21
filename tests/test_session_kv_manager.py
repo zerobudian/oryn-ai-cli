@@ -127,7 +127,7 @@ class ManagerTests(unittest.TestCase):
         self.manager.on_schedule_end('meta')
         self.assertEqual(self.tracker.stats()['hits'], 1)
         digest = self.tracker.digest('s1')
-        self.assertEqual(self.registry.get(digest).offload_keys, ('k1',))
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), ('k1',))
 
     def test_prepare_load_pins_and_a_failure_unpins(self):
         self.manager.on_new_request(context())
@@ -148,12 +148,12 @@ class ManagerTests(unittest.TestCase):
         self.manager.complete_load(('k1',), context())
         record = self.registry.get(digest)
         self.assertEqual(record.pins, 0)
-        self.assertEqual(record.offload_keys, ('k1',))
+        self.assertEqual(tuple(record.offload_keys), ('k1',))
 
     def test_complete_store_records_resident_keys(self):
         self.manager.on_new_request(context())
         self.manager.complete_store(('k1', 'k2'), context())
-        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, ('k1', 'k2'))
+        self.assertEqual(tuple(self.registry.get(self.tracker.digest('s1')).offload_keys), ('k1', 'k2'))
 
     def test_request_finished_is_recorded_even_when_the_native_call_fails(self):
         self.manager.on_new_request(context())
@@ -189,9 +189,9 @@ class ManagerTests(unittest.TestCase):
         key = b'\x00\x01\x02\x03'
         self.manager.lookup(key, context())
         self.manager.on_schedule_end('meta')
-        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
+        self.assertEqual(tuple(self.registry.get(self.tracker.digest('s1')).offload_keys), (key,))
         self.manager.complete_load((key,), context())
-        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
+        self.assertEqual(tuple(self.registry.get(self.tracker.digest('s1')).offload_keys), (key,))
 
     def test_generator_inputs_are_materialized_once_before_delegation(self):
         self.manager.on_new_request(context())
@@ -200,7 +200,7 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(name, 'touch')
         self.assertEqual(tuple(args[0]), (b'k1', b'k2'))
         self.manager.on_schedule_end('meta')
-        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1', b'k2'))
+        self.assertEqual(tuple(self.registry.get(self.tracker.digest('s1')).offload_keys), (b'k1', b'k2'))
 
     def test_a_context_without_a_request_id_only_delegates(self):
         ctx = SimpleNamespace(kv_transfer_params={SESSION_KEY: 's1'})
@@ -214,7 +214,7 @@ class ManagerTests(unittest.TestCase):
         for index in range(256):
             self.manager.lookup(index.to_bytes(4, 'big'), context())
         digest = self.tracker.digest('s1')
-        self.assertEqual(self.registry.get(digest).offload_keys, ())
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), ())
         self.assertEqual(self.tracker.stats()['hits'], 0)
         self.manager.on_schedule_end('meta')
         record = self.registry.get(digest)
@@ -239,7 +239,7 @@ class ManagerTests(unittest.TestCase):
         self.manager.lookup(b'k1', context())
         self.manager.on_request_finished(context())
         self.assertIsNone(self.tracker.digest_for('r1'))
-        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1',))
+        self.assertEqual(tuple(self.registry.get(self.tracker.digest('s1')).offload_keys), (b'k1',))
 
     def test_off_mode_is_pure_delegation(self):
         manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode='off')
@@ -297,6 +297,40 @@ class ManagerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
                                     request_max_age_seconds=value)
+
+    def test_the_key_buffer_is_flushed_when_it_reaches_the_limit(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
+                                      key_buffer_limit=4)
+        manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        for index in range(10):
+            manager.lookup(index.to_bytes(4, 'big'), context())
+        digest = self.tracker.digest('s1')
+        self.assertGreaterEqual(manager.stats()['flushes'], 2)
+        self.assertEqual(len(self.registry.get(digest).offload_keys), 8)
+        manager.on_schedule_end('meta')
+        self.assertEqual(len(self.registry.get(digest).offload_keys), 10)
+
+    def test_invalid_buffer_limit_is_rejected(self):
+        for value in (0, -1, True, 1.5, 'x'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
+                                    key_buffer_limit=value)
+
+    def test_a_long_prefix_split_into_many_flushes_stays_linear(self):
+        import time
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
+                                      key_buffer_limit=16)
+        manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        keys = [index.to_bytes(4, 'big') for index in range(16000)]
+        started = time.perf_counter()
+        for key in keys:
+            manager.lookup(key, context())
+        manager.on_schedule_end('meta')
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 2.0, f'multi-flush bookkeeping took {elapsed:.2f}s')
+        self.assertEqual(len(self.registry.get(self.tracker.digest('s1')).offload_keys), 16000)
 
     def test_invalid_mode_is_rejected(self):
         for mode in ('', 'on', None, True):

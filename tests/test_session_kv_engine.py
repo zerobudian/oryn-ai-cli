@@ -131,7 +131,7 @@ class EngineContractTests(unittest.TestCase):
         self.assertEqual(self.gpu_calls, [])
         record = self.registry.get(self.digest())
         self.assertEqual(sorted(record.claims), [10, 11])
-        self.assertEqual(record.offload_keys, (b'k1', b'k2'))
+        self.assertEqual(tuple(record.offload_keys), (b'k1', b'k2'))
         self.assertEqual(record.phase, 'gpu')
 
     def test_gpu_then_cpu_reclamation_happens_at_the_documented_boundaries(self):
