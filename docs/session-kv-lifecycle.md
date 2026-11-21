@@ -151,7 +151,11 @@ class SessionKVRegistry:
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
 
-`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。**网关必须在请求进入引擎前覆盖或删除客户端自带的同名字段**，否则客户端可以伪造会话命名空间。
+`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。
+
+**客户端无法伪造会话命名空间**：网关 `normalize` 的 `ENGINE_FIELDS`（含 `kv_transfer_params`）会直接拒绝自带这些字段的请求（400），`extra_body` 同样被拒绝；服务端注入必须走内部路径，且只注入自己的摘要。
+
+**热路径**：lookup 按 key 到达，每次只做 O(1) 的 `note_activity`，key 先进入每请求缓冲，在 `complete_load/complete_store/on_request_finished/on_schedule_end` 一次性合并。`expire` 在无到期、无溢出时走 O(1) 快速路径。基准：8192 个 key 从修复前约 40 秒降到 158 ms，并呈线性。
 
 该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
@@ -213,6 +217,8 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 13. 与原生 manager 的 CPU 方法联测：用真实 `CPUOffloadingManager`/`BlockPool` 的 CPU 路径，mock 必须显式标记。
 14. 配置关闭：`cpu_kv_cache_gib=0` 或 `--no-kv-retention` 时行为与当前基线一致。
 15. 随机序列不变量：begin/finish/hit/touch/pin/unpin/expire/complete/rotate 的 20 组种子、每组 400 步，断言不产生活跃/阻塞/过期计划、计划与归属一致、代次一致；同种子可重放。
+16. 热路径回归：8192 个 key 的逐 key lookup + 一次 flush 必须在 5 秒内完成（修复前约 40 秒），并断言整步只触发一次合并。
+17. 网关边界：客户端直接或经 `extra_body` 提交 `kv_transfer_params` 必须返回 400，且不产生上游请求。
 
 需要在 GPU 上另行验收（本次不做）：
 

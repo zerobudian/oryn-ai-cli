@@ -38,6 +38,15 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def post(self, **extra):
         return await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "private fixture"}], **extra})
 
+    async def test_client_supplied_engine_fields_are_rejected_before_the_engine(self):
+        for extra in ({'kv_transfer_params': {'_oryn_session': 'forged'}},
+                      {'extra_body': {'kv_transfer_params': {'_oryn_session': 'forged'}}}):
+            with self.subTest(extra=extra):
+                before = len(self.seen)
+                response = await self.post(**extra)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(len(self.seen), before)
+
     async def test_optional_server_system_prompt_preserves_client_order_and_raw_completions(self):
         self.config.system_prompt = 'server instructions'
         client_messages = [{'role': 'system', 'content': 'client instructions'}, {'role': 'user', 'content': 'hello'}]

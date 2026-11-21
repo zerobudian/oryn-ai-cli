@@ -123,6 +123,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.tracker.stats()['hits'], 0)
         self.native.lookup_result = SimpleNamespace(name='HIT')
         self.manager.lookup('k1', context())
+        self.assertEqual(self.tracker.stats()['hits'], 0)
+        self.manager.on_schedule_end('meta')
         self.assertEqual(self.tracker.stats()['hits'], 1)
         digest = self.tracker.digest('s1')
         self.assertEqual(self.registry.get(digest).offload_keys, ('k1',))
@@ -186,6 +188,7 @@ class ManagerTests(unittest.TestCase):
         self.native.lookup_result = SimpleNamespace(name='HIT')
         key = b'\x00\x01\x02\x03'
         self.manager.lookup(key, context())
+        self.manager.on_schedule_end('meta')
         self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
         self.manager.complete_load((key,), context())
         self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
@@ -196,6 +199,7 @@ class ManagerTests(unittest.TestCase):
         name, args = self.native.calls[-1]
         self.assertEqual(name, 'touch')
         self.assertEqual(tuple(args[0]), (b'k1', b'k2'))
+        self.manager.on_schedule_end('meta')
         self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1', b'k2'))
 
     def test_a_context_without_a_request_id_only_delegates(self):
@@ -203,6 +207,39 @@ class ManagerTests(unittest.TestCase):
         self.manager.touch((b'k1',), ctx)
         self.manager.complete_store((b'k1',), ctx)
         self.assertEqual([name for name, _ in self.native.calls], ['touch', 'complete_store'])
+
+    def test_per_key_lookups_are_buffered_and_flushed_once_per_step(self):
+        self.manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        for index in range(256):
+            self.manager.lookup(index.to_bytes(4, 'big'), context())
+        digest = self.tracker.digest('s1')
+        self.assertEqual(self.registry.get(digest).offload_keys, ())
+        self.assertEqual(self.tracker.stats()['hits'], 0)
+        self.manager.on_schedule_end('meta')
+        record = self.registry.get(digest)
+        self.assertEqual(len(record.offload_keys), 256)
+        self.assertEqual(self.tracker.stats()['hits'], 1)
+
+    def test_the_hot_path_stays_linear_for_a_264k_prefix(self):
+        import time
+        self.manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        started = time.perf_counter()
+        for index in range(8192):
+            self.manager.lookup(index.to_bytes(4, 'big'), context())
+        self.manager.on_schedule_end('meta')
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 5.0, f'per-key bookkeeping took {elapsed:.2f}s')
+        self.assertEqual(len(self.registry.get(self.tracker.digest('s1')).offload_keys), 8192)
+
+    def test_finish_flushes_buffered_keys_before_the_request_is_dropped(self):
+        self.manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        self.manager.lookup(b'k1', context())
+        self.manager.on_request_finished(context())
+        self.assertIsNone(self.tracker.digest_for('r1'))
+        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1',))
 
     def test_invalid_sessions_are_rejected_without_storing_them(self):
         for value in (5, ['x'], 'x' * 257):

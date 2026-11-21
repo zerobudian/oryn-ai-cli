@@ -15,6 +15,7 @@ import math
 
 PHASES = ('gpu', 'cpu', 'expired')
 LAYERS = ('gpu', 'cpu')
+SESSION_KEY = '_oryn_session'
 
 
 def _finite(name, value):
@@ -94,12 +95,29 @@ class SessionKVRegistry:
         self._limit = limit
         self._generation = generation
         self._records = {}
+        self._next_deadline = float('inf')
+        self._expired = 0
         self._counters = {'gpu_evictions': 0, 'cpu_evictions': 0,
                           'failed_evictions': 0, 'blocked_records': 0, 'dropped_claims': 0}
 
     @property
     def generation(self):
         return self._generation
+
+    def _advance(self, record):
+        """Lower the cached earliest deadline; never moves it later."""
+        if record.phase == 'expired' or record.busy or record.blocked:
+            return
+        deadline = record.gpu_deadline if record.phase == 'gpu' else record.cpu_deadline
+        if deadline < self._next_deadline:
+            self._next_deadline = deadline
+
+    def _recompute_deadline(self):
+        self._next_deadline = min(
+            (record.gpu_deadline if record.phase == 'gpu' else record.cpu_deadline
+             for record in self._records.values()
+             if record.phase != 'expired' and not record.busy and not record.blocked),
+            default=float('inf'))
 
     def _now(self, now):
         value = self._clock() if now is None else now
@@ -142,7 +160,10 @@ class SessionKVRegistry:
             record.gpu_deadline = now + self._gpu_seconds
             record.cpu_deadline = now + self._host_seconds
             record.fail_count = 0
+            self._expired = max(0, self._expired - 1)
         record.active_refs += 1
+        if record.active_refs == 1:
+            self._advance(record)
         return record
 
     def finish(self, digest, now=None):
@@ -154,6 +175,7 @@ class SessionKVRegistry:
         if record.active_refs == 0 and record.pins == 0 and record.phase != 'expired':
             now = self._now(now)
             record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
+            self._advance(record)
 
     def pin(self, digest):
         record = self._records.get(digest)
@@ -167,36 +189,46 @@ class SessionKVRegistry:
             if record.pins == 0 and record.active_refs == 0 and record.phase != 'expired':
                 now = self._now(now)
                 record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
+                self._advance(record)
+
+    def _merge(self, record, claims, keys):
+        for claim in claims:
+            if claim.generation != self._generation:
+                self._counters['dropped_claims'] += 1
+                continue
+            record.claims[claim.block_id] = claim
+        if keys:
+            record.offload_keys = tuple(dict.fromkeys((*record.offload_keys, *keys)))
 
     def hit(self, digest, claims=(), now=None, keys=()):
-        """Record a real prefix hit or a successful CPU load.
+        """Record a prefix hit or a successful CPU load.
 
-        Claims from an older generation are ignored; they describe blocks that
-        may already belong to another request in the new pool. ``keys`` are the
-        connector's CPU chunk identifiers, a separate namespace from block ids.
+        Ownership merges instead of replacing, so two concurrent requests in
+        one session cannot drop each other's blocks. Claims from an older
+        generation are ignored. ``keys`` are the connector's CPU chunk
+        identifiers, a separate namespace from block ids.
         """
         digest = self._digest(digest)
         now = self._now(now)
+        claims = tuple(claims)
         keys = self._keys(keys)
         record = self._records.get(digest)
         if record is None:
             record = SessionRecord(digest=digest, generation=self._generation)
             self._records[digest] = record
-        kept = {}
-        for claim in claims:
-            if claim.generation != self._generation:
-                self._counters['dropped_claims'] += 1
-                continue
-            kept[claim.block_id] = claim
-        record.claims = kept
-        record.offload_keys = keys
+        if record.phase == 'expired':
+            record.phase = 'gpu'
+            record.claims = {}
+            self._expired = max(0, self._expired - 1)
+        self._merge(record, claims, keys)
         record.generation = self._generation
         record.last_hit = now
         record.gpu_deadline = now + self._gpu_seconds
         record.cpu_deadline = now + self._host_seconds
-        if kept or record.phase == 'expired':
+        if record.claims or record.offload_keys:
             record.phase = 'gpu'
         record.fail_count = 0
+        self._advance(record)
         return record
 
     def touch(self, digest, claims=(), now=None, keys=()):
@@ -210,23 +242,31 @@ class SessionKVRegistry:
         record = self._records.get(digest)
         if record is None:
             return None
-        kept = dict(record.claims)
-        for claim in claims:
-            if claim.generation != self._generation:
-                self._counters['dropped_claims'] += 1
-                continue
-            kept[claim.block_id] = claim
-        merged = record.offload_keys
-        if keys:
-            merged = tuple(dict.fromkeys((*merged, *self._keys(keys))))
-        record.claims = kept
-        record.offload_keys = merged
+        self._merge(record, tuple(claims), self._keys(keys))
         record.last_hit = now
         record.gpu_deadline = now + self._gpu_seconds
         record.cpu_deadline = now + self._host_seconds
-        if kept or record.phase == 'expired':
+        if record.claims or record.offload_keys:
             record.phase = 'gpu'
         record.fail_count = 0
+        self._advance(record)
+        return record
+
+    def note_activity(self, digest, now=None):
+        """Mark real activity in O(1) without merging ownership.
+
+        Connector lookups arrive per key; calling this once per key must not
+        copy the claim map or rebuild the key tuple.
+        """
+        record = self._records.get(digest)
+        if record is None:
+            return None
+        now = self._now(now)
+        record.last_hit = now
+        record.gpu_deadline = now + self._gpu_seconds
+        record.cpu_deadline = now + self._host_seconds
+        record.fail_count = 0
+        self._advance(record)
         return record
 
     def expire(self, now=None, pressure=False):
@@ -238,9 +278,14 @@ class SessionKVRegistry:
         now = self._now(now)
         # An expired session is unreachable; keeping its record would grow the
         # registry without bound and skew the overflow calculation.
-        for digest in [name for name, record in self._records.items()
-                       if record.phase == 'expired' and not record.busy]:
-            del self._records[digest]
+        if self._expired:
+            for digest in [name for name, record in self._records.items()
+                           if record.phase == 'expired' and not record.busy]:
+                del self._records[digest]
+                self._expired -= 1
+            self._expired = max(0, self._expired)
+        if not pressure and now < self._next_deadline and len(self._records) <= self._limit:
+            return []
         due = []
         for record in self._records.values():
             if record.busy or record.blocked or record.phase == 'expired':
@@ -272,6 +317,7 @@ class SessionKVRegistry:
             else:
                 if not record.offload_keys:
                     record.phase = 'expired'
+                    self._expired += 1
                     continue
                 due.append(EvictionPlan(digest=record.digest, layer='cpu',
                                         generation=self._generation,
@@ -291,6 +337,7 @@ class SessionKVRegistry:
                 due.append(EvictionPlan(digest=record.digest, layer=record.phase,
                                         generation=self._generation,
                                         reason='overflow', **payload))
+        self._recompute_deadline()
         return due
 
     def complete(self, plan, success, now=None, retryable=True):
@@ -330,16 +377,22 @@ class SessionKVRegistry:
             record.claims = {}
             record.gpu_deadline = now
             self._counters['gpu_evictions'] += 1
+            self._advance(record)
         else:
             record.phase = 'expired'
             record.claims = {}
             record.offload_keys = ()
             record.cpu_deadline = now
+            self._expired += 1
             self._counters['cpu_evictions'] += 1
+            self._recompute_deadline()
 
     def forget(self, digest):
         """Drop a record after its generation became unreachable."""
-        return self._records.pop(digest, None)
+        record = self._records.pop(digest, None)
+        if record is not None and record.phase == 'expired':
+            self._expired = max(0, self._expired - 1)
+        return record
 
     def rotate(self, generation):
         """Increment the generation; every existing claim becomes unreachable."""
@@ -347,6 +400,8 @@ class SessionKVRegistry:
             raise ValueError('generation must increase')
         self._generation = generation
         self._records.clear()
+        self._expired = 0
+        self._next_deadline = float('inf')
 
     def stats(self):
         phases = {'gpu': 0, 'cpu': 0, 'expired': 0}

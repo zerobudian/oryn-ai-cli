@@ -268,6 +268,28 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertEqual(registry.get('a').cpu_deadline, 1800)
 
 
+    def test_note_activity_restarts_clocks_without_touching_ownership(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0, keys=(b'k1',))
+        self.registry.finish('a', now=0)
+        record = self.registry.note_activity('a', now=100)
+        self.assertEqual(list(record.claims), [1])
+        self.assertEqual(record.offload_keys, (b'k1',))
+        self.assertEqual(record.gpu_deadline, 700)
+        self.assertEqual(record.cpu_deadline, 1900)
+        self.assertEqual(record.fail_count, 0)
+
+    def test_hit_merges_ownership_from_concurrent_requests(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0, keys=(b'k1',))
+        self.registry.hit('a', [claim(2)], now=0, keys=(b'k2', b'k1'))
+        record = self.registry.get('a')
+        self.assertEqual(sorted(record.claims), [1, 2])
+        self.assertEqual(record.offload_keys, (b'k1', b'k2'))
+
+    def test_note_activity_ignores_an_unknown_session(self):
+        self.assertIsNone(self.registry.note_activity('missing', now=0))
+
     def test_touch_merges_ownership_and_restarts_both_clocks(self):
         self.registry.begin('a', now=0)
         self.registry.hit('a', [claim(1)], now=0, keys=('k1',))

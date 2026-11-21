@@ -96,6 +96,13 @@ class SessionRequestTracker:
         self._counters['hits'] += 1
         return record
 
+    def note_activity(self, req_id, now=None):
+        """O(1) activity update for per-key connector lookups."""
+        digest = self._requests.get(req_id)
+        if digest is None:
+            return None
+        return self._registry.note_activity(digest, now)
+
     def pin(self, req_id):
         digest = self._requests.get(req_id)
         if digest is not None:
