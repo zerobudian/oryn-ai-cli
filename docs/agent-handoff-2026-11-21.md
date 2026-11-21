@@ -350,3 +350,23 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 用户希望得到能继续工作的代码与证据，不希望收到“提醒你自己操作”、反复常规许可、没有实现的“已优化”，或为了完整措辞而捏造所有上游已经修完。
 
+## 15. 2026-11-21 后续进展（OpenCode 接手）
+
+核对：main 仍为 `7a37a8d3869b126d26db4bf4a919022ace2d7688`，PR #20 已合并，CI 44909044352 之外的精确提交 CI `44893501835` 三作业成功；无开放 PR、无 stash。仓库重新克隆于 `~/ZCodeProject/oryn-ai-cli`，未沿用旧的 0.3.10 导出快照。
+
+本轮交付（PR #21，分支 `feat/session-kv-policy`）：
+
+- `docs/session-kv-lifecycle.md`：逐会话 KV 合同、固定上游接口映射、状态机、安全规则、多 DP、指标、测试计划与分阶段实施。
+- `budian/session_kv.py`：有界 `SessionKVRegistry`。只产出回收计划，不触碰上游；GPU 块 ID 与 CPU offload key 分属两套命名空间；claim 带代次；活跃请求与 load pin 不产生计划；失败保持到期；过期记录在 sweep 时清理。
+- `budian/session_kv_runtime.py`：`SessionRequestTracker`（req_id → HMAC 会话摘要，原值不保存）与 `SessionEvictionExecutor`（调用前复核活跃块、可选锁、批量上限、失败保持）。
+- 新增 40 项 CPU 测试（`tests/test_session_kv.py` 23 项、`tests/test_session_kv_runtime.py` 17 项），Ruff `F,E9` 通过。
+
+**未完成，且不得声称完成**：
+
+1. P0.3 connector 适配器与引擎安全点接入（`on_schedule_end` 或私有 utility）尚未实现。执行器目前没有生产调用点。
+2. 真实上游 CPU manager / block pool 联测未做，因为本机无法安装 vLLM（Intel Mac，项目要求 torch>=2.6）。
+3. P0.4 GPU 验收（D2H/H2D 数值等价、混合 SWA/MTP、热命中收益、长时稳定性）仍阻塞于无 GPU/权重。
+4. 没有暴露配置开关：未接线时开启按时间触发的 sweep 会在缺少引擎命中信号时误回收活跃会话。
+
+下一步：在具备 vLLM 的 Linux/GPU 环境中读取 `kv_offload/offloading/scheduler.py` 的作业构造与 finished 回调，把 `SessionRequestTracker` 的 `start/hit/finish/pin/unpin` 对应到 connector 回调，把 `SessionEvictionExecutor.sweep` 放进 scheduler 串行安全点；随后再做真实 CPU manager 联测与 GPU 验收。
+
