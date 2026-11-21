@@ -374,3 +374,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 硬化补丁（PR #23）：同一 req_id + 同一会话的 `start` 改为幂等；不可重试的回收失败把记录标为 `blocked`（不再无限重试，需整代重建恢复）；新增 20×400 步随机操作序列的不变量测试与同种子重放测试。
 
+组合层补丁（PR #24）：`budian/session_kv_manager.py` 提供 `SessionAwareManager`，对原生 `OffloadingManager` 做纯委托并把回调映射到 tracker/executor；会话值从 `kv_transfer_params['_oryn_session']` 读取后立即哈希。网关必须先覆盖/删除客户端自带同名字段。仍未注册 out-of-tree spec，也没有真实 engine/GPU 证据。
+

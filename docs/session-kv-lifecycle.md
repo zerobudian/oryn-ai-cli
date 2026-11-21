@@ -151,6 +151,10 @@ class SessionKVRegistry:
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
 
+`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。**网关必须在请求进入引擎前覆盖或删除客户端自带的同名字段**，否则客户端可以伪造会话命名空间。
+
+该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
+
 失败语义：
 
 - 可重试失败：`complete(plan, False)` 保持到期，`fail_count` 递增，下轮继续尝试。
@@ -223,7 +227,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 |---|---|---|---|
 | P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
 | P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
-| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **接口调研完成**（见第 13 节）；适配器未实现 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **组合层已实现**（`session_kv_manager.py`，fake 测试）；spec 注册与 GPU 块归属未做 |
 | P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
 
 ## 12. 明确不做的事
