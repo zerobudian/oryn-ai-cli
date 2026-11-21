@@ -157,6 +157,14 @@ class SessionKVRegistry:
 
 **热路径**：lookup 按 key 到达，每次只做 O(1) 的 `note_activity`，key 先进入每请求缓冲，在 `complete_load/complete_store/on_request_finished/on_schedule_end` 一次性合并。`expire` 在无到期、无溢出时走 O(1) 快速路径。基准：8192 个 key 从修复前约 40 秒降到 158 ms，并呈线性。
 
+**开关与回退**：`SessionAwareManager(mode=...)`：
+
+- `off`：纯委托，不建立任何会话记录（回退到原生行为）；
+- `observe`：正常记录归属与到期计划，但只累计 `observed_plans`，不执行任何销毁调用；
+- `enforce`：默认值，完整执行回收。
+
+未接线时默认不会被构造；接入 spec 时应显式传入模式。
+
 该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
 失败语义：
@@ -220,6 +228,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 16. 热路径回归：8192 个 key 的逐 key lookup + 一次 flush 必须在 5 秒内完成（修复前约 40 秒），并断言整步只触发一次合并。
 17. 网关边界：客户端直接或经 `extra_body` 提交 `kv_transfer_params` 必须返回 400，且不产生上游请求。
 18. 假引擎端到端：按真实回调顺序 `on_new_request → lookup → prepare_load → complete_load → on_schedule_end → on_request_finished` 驱动，覆盖 600/1800 边界、活跃阻止、命中重置、并发同会话、瞬时重试、永久阻塞与 rotate 恢复。
+19. 模式开关：`off` 零簿记、`observe` 只计数不执行、`enforce` 完整执行；非法模式拒绝。
 
 需要在 GPU 上另行验收（本次不做）：
 

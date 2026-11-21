@@ -380,3 +380,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 端到端合同补丁（PR #26）：`tests/test_session_kv_engine.py` 用假引擎按真实回调顺序驱动，覆盖 600/1800 边界、活跃阻止、命中重置、并发同会话、瞬时失败重试、永久失败阻塞与 rotate 恢复。仍为纯 CPU、无 vLLM 依赖。
 
+开关补丁（PR #27）：`SessionAwareManager(mode='off'|'observe'|'enforce')`，默认 `enforce`；`observe` 只计数计划不执行，`off` 纯委托、零簿记。
+
