@@ -228,7 +228,7 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertNotIn('secret-alias', payload)
         self.assertNotIn('deadline', payload)
         self.assertEqual(set(self.registry.stats()) - {'records', 'busy_records', 'phases'},
-                         {'gpu_evictions', 'cpu_evictions', 'failed_evictions', 'dropped_claims'})
+                         {'gpu_evictions', 'cpu_evictions', 'failed_evictions', 'blocked_records', 'dropped_claims'})
 
     def test_invalid_configuration_and_inputs_are_rejected(self):
         for kwargs in ({'gpu_seconds': 0}, {'gpu_seconds': True}, {'host_seconds': 100, 'gpu_seconds': 600},

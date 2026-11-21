@@ -372,3 +372,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 后续补丁（同一天，PR #22）：新增 `SessionKVRegistry.touch` / `SessionRequestTracker.touch` 的增量合并语义（connector 按 key lookup，不能整体替换既有归属）；设计文档第 13 节记录了固定上游的源码结论：多别名块可直接按块 ID 失效、CPU 层无公开单 key 移除接口、partial tail 与分组由上游 scheduler 负责。
 
+硬化补丁（PR #23）：同一 req_id + 同一会话的 `start` 改为幂等；不可重试的回收失败把记录标为 `blocked`（不再无限重试，需整代重建恢复）；新增 20×400 步随机操作序列的不变量测试与同种子重放测试。
+

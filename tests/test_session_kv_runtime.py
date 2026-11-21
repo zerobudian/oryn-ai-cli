@@ -61,12 +61,20 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(self.registry.stats()['records'], 0)
         self.assertEqual(self.tracker.stats()['isolated'], 3)
 
-    def test_an_active_request_id_cannot_be_reused(self):
-        self.tracker.start('r1', 'a', now=0)
+    def test_repeating_start_is_idempotent_for_the_same_session(self):
+        digest = self.tracker.start('r1', 'a', now=0)
+        self.assertEqual(self.tracker.start('r1', 'a', now=0), digest)
+        self.assertEqual(self.registry.get(digest).active_refs, 1)
         with self.assertRaises(ValueError):
             self.tracker.start('r1', 'b', now=0)
         self.tracker.finish('r1', now=0)
         self.assertEqual(self.tracker.start('r1', 'b', now=0), self.tracker.digest('b'))
+
+    def test_an_isolated_request_cannot_switch_to_a_session(self):
+        self.tracker.start('r1', None, now=0)
+        self.assertIsNone(self.tracker.start('r1', None, now=0))
+        with self.assertRaises(ValueError):
+            self.tracker.start('r1', 'a', now=0)
 
     def test_finish_and_pins_are_idempotent(self):
         self.tracker.start('r1', 'a', now=0)
@@ -122,12 +130,13 @@ class ExecutorTests(unittest.TestCase):
         self.active = set()
         self.fail_gpu = False
         self.fail_cpu = False
+        self.gpu_error = OSError
 
     def executor(self, **kwargs):
         def evict_gpu(ids):
             self.gpu_calls.append(ids)
             if self.fail_gpu:
-                raise OSError('cuda failure')
+                raise self.gpu_error('cuda failure')
 
         def drop_cpu(keys):
             self.cpu_calls.append(keys)
@@ -146,7 +155,7 @@ class ExecutorTests(unittest.TestCase):
         self.seed()
         executor = self.executor()
         result = executor.sweep(now=601)
-        self.assertEqual(result, {'planned': 1, 'executed': 1, 'skipped': 0, 'failed': 0})
+        self.assertEqual(result, {'planned': 1, 'executed': 1, 'skipped': 0, 'failed': 0, 'permanent': 0})
         self.assertEqual(self.gpu_calls, [{7, 8}])
         self.assertEqual(self.registry.get('a').phase, 'cpu')
         self.assertEqual(executor.stats()['gpu'], 1)
@@ -230,6 +239,35 @@ class ExecutorTests(unittest.TestCase):
         executor.sweep(now=601)
         self.assertEqual(lock.entries, ['enter'])
         self.assertEqual(self.gpu_calls, [])
+
+    def test_a_permanent_failure_blocks_the_record_instead_of_retrying(self):
+        self.seed()
+        self.fail_gpu = True
+        self.gpu_error = MemoryError
+        executor = self.executor()
+        result = executor.sweep(now=601)
+        self.assertEqual(result['permanent'], 1)
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(executor.stats()['permanent'], 1)
+        record = self.registry.get('a')
+        self.assertTrue(record.blocked)
+        self.assertEqual(self.registry.stats()['blocked_records'], 1)
+        self.assertEqual(executor.sweep(now=602)['planned'], 0)
+        self.registry.rotate(1)
+        self.assertIsNone(self.registry.get('a'))
+
+    def test_a_blocked_record_never_produces_a_plan(self):
+        self.seed()
+        self.fail_gpu = True
+        self.gpu_error = MemoryError
+        self.executor().sweep(now=601)
+        self.assertEqual(self.registry.expire(10_000), [])
+        self.assertEqual(self.registry.expire(10_000, pressure=True), [])
+
+    def test_permanent_exceptions_must_be_a_non_empty_tuple_of_classes(self):
+        for value in ((), [], (object,), (1,), 'MemoryError'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.executor(permanent_exceptions=value)
 
     def test_counters_are_per_pass_and_cumulative_where_documented(self):
         self.seed()

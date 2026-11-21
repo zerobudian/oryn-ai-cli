@@ -55,6 +55,7 @@ class SessionRecord:
     gpu_deadline: float = 0.0
     cpu_deadline: float = 0.0
     fail_count: int = 0
+    blocked: bool = False
 
     @property
     def busy(self):
@@ -94,7 +95,7 @@ class SessionKVRegistry:
         self._generation = generation
         self._records = {}
         self._counters = {'gpu_evictions': 0, 'cpu_evictions': 0,
-                          'failed_evictions': 0, 'dropped_claims': 0}
+                          'failed_evictions': 0, 'blocked_records': 0, 'dropped_claims': 0}
 
     @property
     def generation(self):
@@ -240,7 +241,7 @@ class SessionKVRegistry:
             del self._records[digest]
         due = []
         for record in self._records.values():
-            if record.busy or record.phase == 'expired':
+            if record.busy or record.blocked or record.phase == 'expired':
                 continue
             if record.phase == 'gpu':
                 if pressure or now >= record.gpu_deadline:
@@ -279,7 +280,7 @@ class SessionKVRegistry:
         if overflow > 0:
             planned = {plan.digest for plan in due}
             extra = sorted((r for r in self._records.values()
-                            if not r.busy and r.phase != 'expired' and r.digest not in planned),
+                            if not r.busy and not r.blocked and r.phase != 'expired' and r.digest not in planned),
                            key=lambda r: (r.last_hit, r.digest))
             for record in extra[:overflow]:
                 payload = ({'block_ids': tuple(sorted(claim.block_id for claim in record.claims.values()
@@ -290,14 +291,18 @@ class SessionKVRegistry:
                                         reason='overflow', **payload))
         return due
 
-    def complete(self, plan, success, now=None):
+    def complete(self, plan, success, now=None, retryable=True):
         """Apply the result of executing ``plan``.
 
         A failed plan leaves the record due: deadlines are not advanced and the
         caller must keep admission closed for that session until it succeeds.
+        A non-retryable failure marks the record blocked instead of retrying it
+        forever; recovery requires a generation rotation.
         """
         if not isinstance(plan, EvictionPlan) or plan.layer not in LAYERS:
             raise ValueError('invalid eviction plan')
+        if not isinstance(retryable, bool):
+            raise ValueError('retryable must be boolean')
         record = self._records.get(plan.digest)
         if record is None:
             return
@@ -308,6 +313,10 @@ class SessionKVRegistry:
         if not success:
             record.fail_count += 1
             self._counters['failed_evictions'] += 1
+            if not retryable:
+                if not record.blocked:
+                    self._counters['blocked_records'] += 1
+                record.blocked = True
             return
         if plan.layer == 'gpu' and record.phase != 'gpu':
             return
