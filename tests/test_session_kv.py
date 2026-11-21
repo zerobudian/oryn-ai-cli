@@ -201,6 +201,22 @@ class SessionKVRegistryTests(unittest.TestCase):
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 self.registry.hit('a', now=0, keys=keys)
 
+    def test_blocked_records_do_not_count_towards_the_overflow_limit(self):
+        registry = SessionKVRegistry(self.clock, limit=1)
+        registry.begin('blocked', now=0)
+        registry.hit('blocked', [claim(1)], now=0)
+        registry.finish('blocked', now=0)
+        plan, = registry.expire(600)
+        registry.complete(plan, False, now=600, retryable=False)
+        self.assertEqual(registry._blocked, 1)
+        registry.begin('live', now=601)
+        registry.hit('live', [claim(2)], now=601)
+        registry.finish('live', now=601)
+        self.assertEqual(registry.expire(601), [])
+        registry.rotate(1)
+        self.assertEqual(registry._blocked, 0)
+        self.assertEqual(registry.stats()['records'], 0)
+
     def test_expired_records_are_pruned_on_the_next_sweep(self):
         self.registry.begin('a', now=0)
         self.registry.hit('a', [claim(1)], now=0)

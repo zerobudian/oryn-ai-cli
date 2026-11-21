@@ -10,6 +10,8 @@ The tracker hashes it immediately; the raw value is never stored. The gateway
 must overwrite or strip this key on client requests before the value reaches
 the engine.
 """
+import math
+
 from .session_kv import SESSION_KEY
 from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
 
@@ -23,7 +25,8 @@ _REQUIRED = ('on_new_request', 'lookup', 'touch', 'prepare_load', 'complete_load
 class SessionAwareManager:
     """Compose session tracking with a native OffloadingManager."""
 
-    def __init__(self, native, tracker, executor, clock, hit_names=('HIT',), mode='enforce'):
+    def __init__(self, native, tracker, executor, clock, hit_names=('HIT',), mode='enforce',
+                 request_max_age_seconds=None):
         if not isinstance(tracker, SessionRequestTracker):
             raise ValueError('tracker must be a SessionRequestTracker')
         if not isinstance(executor, SessionEvictionExecutor):
@@ -32,6 +35,12 @@ class SessionAwareManager:
             raise ValueError('clock must be callable')
         if mode not in MODES:
             raise ValueError(f'mode must be one of {MODES}')
+        if request_max_age_seconds is not None:
+            if (isinstance(request_max_age_seconds, bool)
+                    or not isinstance(request_max_age_seconds, (int, float))
+                    or not math.isfinite(request_max_age_seconds)
+                    or request_max_age_seconds <= 0):
+                raise ValueError('request_max_age_seconds must be a positive finite number or None')
         for name in _REQUIRED:
             if not callable(getattr(native, name, None)):
                 raise ValueError(f'native manager is missing {name}()')
@@ -43,8 +52,9 @@ class SessionAwareManager:
         self._clock = clock
         self._hit_names = hit_names
         self._mode = mode
+        self._max_age = request_max_age_seconds
         self._pending = {}
-        self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0}
+        self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0, 'stale_requests': 0}
 
     @property
     def mode(self):
@@ -185,6 +195,12 @@ class SessionAwareManager:
         result = self._native.on_schedule_end(context)
         if self._mode == 'off':
             return result
+        if self._max_age is not None:
+            now = self._clock()
+            for req_id in self._tracker.stale(now, self._max_age):
+                self._flush(req_id, now)
+                self._tracker.finish(req_id, now)
+                self._counters['stale_requests'] += 1
         self._flush_all()
         if self._mode == 'observe':
             self._counters['observed_plans'] += len(self._tracker.registry.expire(self._clock()))

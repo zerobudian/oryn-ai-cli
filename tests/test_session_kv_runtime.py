@@ -109,6 +109,22 @@ class TrackerTests(unittest.TestCase):
         self.assertIsNone(self.tracker.touch('r1', keys=('k1',), now=1))
         self.assertEqual(self.registry.stats()['records'], 0)
 
+    def test_stale_lists_requests_older_than_the_limit(self):
+        self.tracker.start('r1', 'a', now=0)
+        self.tracker.start('r2', 'b', now=50)
+        self.assertEqual(self.tracker.stale(99, 100), [])
+        self.assertEqual(self.tracker.stale(100, 100), ['r1'])
+        self.assertEqual(self.tracker.stale(150, 100), ['r1', 'r2'])
+        self.tracker.finish('r1', now=150)
+        self.assertEqual(self.tracker.stale(1000, 100), ['r2'])
+
+    def test_stale_validation(self):
+        for value in (0, -1, True, float('nan'), float('inf'), None, 'x'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.tracker.stale(0, value)
+        with self.assertRaises(ValueError):
+            self.tracker.stale(float('nan'), 10)
+
     def test_invalid_request_ids_are_rejected(self):
         for req_id in ('', 'x' * 257, None, 5):
             with self.subTest(req_id=req_id), self.assertRaises(ValueError):

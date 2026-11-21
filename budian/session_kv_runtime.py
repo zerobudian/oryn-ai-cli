@@ -11,6 +11,7 @@ verified by these tests and must be reported separately.
 """
 import hashlib
 import hmac
+import math
 import secrets
 
 from .session_kv import SessionKVRegistry
@@ -37,7 +38,8 @@ class SessionRequestTracker:
         if not isinstance(self._secret, (bytes, bytearray)) or not self._secret:
             raise ValueError('secret must be non-empty bytes')
         self._requests = {}
-        self._counters = {'started': 0, 'isolated': 0, 'finished': 0, 'hits': 0}
+        self._started = {}
+        self._counters = {'started': 0, 'isolated': 0, 'finished': 0, 'hits': 0, 'stale': 0}
 
     def digest(self, session):
         if not isinstance(session, str):
@@ -62,6 +64,7 @@ class SessionRequestTracker:
         same request id to a different session is a programming error.
         """
         req_id = self._req_id(req_id)
+        stamp = self._stamp(now)
         isolated = session is None or not session.strip()
         if req_id in self._requests:
             if isolated:
@@ -74,13 +77,28 @@ class SessionRequestTracker:
             return digest
         if isolated:
             self._requests[req_id] = None
+            self._started[req_id] = stamp
             self._counters['isolated'] += 1
             return None
         digest = self.digest(session)
         self._registry.begin(digest, now)
         self._requests[req_id] = digest
+        self._started[req_id] = stamp
         self._counters['started'] += 1
         return digest
+
+    def _stamp(self, now):
+        value = self._clock() if now is None else now
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('now must be a finite number')
+        return float(value)
+
+    def stale(self, now=None, max_age=None):
+        """Return request ids active for at least ``max_age`` seconds."""
+        if isinstance(max_age, bool) or not isinstance(max_age, (int, float)) or not math.isfinite(max_age) or max_age <= 0:
+            raise ValueError('max_age must be a positive finite number')
+        now = self._stamp(now)
+        return [req_id for req_id, started in self._started.items() if now - started >= max_age]
 
     def hit(self, req_id, claims=(), keys=(), now=None):
         """Record a real cache hit for this request's session."""
@@ -119,6 +137,7 @@ class SessionRequestTracker:
 
     def finish(self, req_id, now=None):
         digest = self._requests.pop(req_id, None)
+        self._started.pop(req_id, None)
         if digest is not None:
             self._registry.finish(digest, now)
             self._counters['finished'] += 1

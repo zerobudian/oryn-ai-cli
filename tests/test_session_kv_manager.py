@@ -273,6 +273,31 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.mode, 'enforce')
         self.assertEqual(self.manager.stats()['mode'], 'enforce')
 
+    def test_an_abandoned_request_is_released_when_the_age_limit_is_set(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
+                                      request_max_age_seconds=100)
+        manager.on_new_request(context())
+        self.clock.set(99)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.tracker.stats()['active_requests'], 1)
+        self.clock.set(100)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.tracker.stats()['active_requests'], 0)
+        self.assertEqual(manager.stats()['stale_requests'], 1)
+        self.assertFalse(self.registry.get(self.tracker.digest('s1')).busy)
+
+    def test_stale_sweep_is_disabled_by_default(self):
+        self.manager.on_new_request(context())
+        self.clock.set(10 ** 9)
+        self.manager.on_schedule_end('meta')
+        self.assertEqual(self.tracker.stats()['active_requests'], 1)
+
+    def test_invalid_request_age_is_rejected(self):
+        for value in (0, -1, True, float('nan'), float('inf'), 'x'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                SessionAwareManager(self.native, self.tracker, self.executor, self.clock,
+                                    request_max_age_seconds=value)
+
     def test_invalid_mode_is_rejected(self):
         for mode in ('', 'on', None, True):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
