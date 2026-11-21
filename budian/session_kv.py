@@ -157,10 +157,13 @@ class SessionKVRegistry:
         if record is not None:
             record.pins += 1
 
-    def unpin(self, digest):
+    def unpin(self, digest, now=None):
         record = self._records.get(digest)
         if record is not None:
             record.pins = max(0, record.pins - 1)
+            if record.pins == 0 and record.active_refs == 0 and record.phase != 'expired':
+                now = self._now(now)
+                record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
 
     def hit(self, digest, claims=(), now=None, keys=()):
         """Record a real prefix hit or a successful CPU load.
@@ -200,6 +203,11 @@ class SessionKVRegistry:
         sessions and records already in the expired phase never produce a plan.
         """
         now = self._now(now)
+        # An expired session is unreachable; keeping its record would grow the
+        # registry without bound and skew the overflow calculation.
+        for digest in [name for name, record in self._records.items()
+                       if record.phase == 'expired' and not record.busy]:
+            del self._records[digest]
         due = []
         for record in self._records.values():
             if record.busy or record.phase == 'expired':

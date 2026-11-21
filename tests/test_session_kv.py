@@ -198,6 +198,27 @@ class SessionKVRegistryTests(unittest.TestCase):
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 self.registry.hit('a', now=0, keys=keys)
 
+    def test_expired_records_are_pruned_on_the_next_sweep(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        self.registry.finish('a', now=0)
+        gpu, = self.registry.expire(600)
+        self.registry.complete(gpu, True, now=600)
+        self.assertEqual(self.registry.expire(1800), [])
+        self.assertEqual(self.registry.get('a').phase, 'expired')
+        self.assertEqual(self.registry.expire(1801), [])
+        self.assertEqual(self.registry.stats()['records'], 0)
+        self.assertEqual(self.registry.begin('a', now=1802).phase, 'gpu')
+
+    def test_unpin_restarts_the_gpu_idle_clock(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        self.registry.finish('a', now=0)
+        self.registry.pin('a')
+        self.registry.unpin('a', now=100)
+        self.assertEqual(self.registry.expire(699), [])
+        self.assertEqual(self.registry.expire(700)[0].layer, 'gpu')
+
     def test_stats_never_expose_claims_or_deadlines(self):
         self.registry.begin('a', now=0)
         self.registry.hit('a', [claim(1, aliases=('secret-alias',))], now=0)
