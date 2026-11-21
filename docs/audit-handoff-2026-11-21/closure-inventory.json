@@ -1,0 +1,31 @@
+{
+  "functional_main_baseline": "0c18c714e17200bb5b1bf3a8e098c8bbcbce6a6d",
+  "runtime_version": "0.8.0",
+  "original_main_worktree_clean": true,
+  "original_stash_count": 0,
+  "original_open_pull_requests": [],
+  "original_branch_tips_all_ancestors_of_main": true,
+  "legacy_worktree": {
+    "path_at_handoff": "/workspace/oryn-main-no-openjev",
+    "changed_files": 20,
+    "snapshot_commit": "2bb5aeb737acd92ab48b739d38ce934596948244",
+    "pushed_branch": "archive/legacy-openjev-worktree-20261121",
+    "production_merge_allowed": false,
+    "disposition": "Preserved stale code/index/worktree patches; only unique rejection regression test promoted to current main."
+  },
+  "new_runtime_implementation": false,
+  "new_regression": "test_removed_openjev_configuration_is_rejected",
+  "session_kv_implementation": "not_started_research_only",
+  "user_report": "docs/performance/user-mtp-report-2026-11-13.md",
+  "user_report_independently_reproduced": false,
+  "archive_and_license_preserved": true,
+  "actual_local_test_summary": {
+    "run": 394,
+    "failures": 0,
+    "errors": 0,
+    "skipped": [],
+    "expected_failures": 0,
+    "unexpected_successes": 0,
+    "successful": true
+  }
+}

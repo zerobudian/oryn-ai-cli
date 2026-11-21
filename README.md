@@ -171,6 +171,8 @@ MTP 默认按实际模型结构、权重组和所装 vLLM 能力自动选择，�
 
 ## 审计、构建和恢复
 
+继续开发与 Agent 接手请阅读 [完整交接文档](docs/agent-handoff-2026-11-21.md)：包含最新完成状态、原计划待办、KV 源码调研、测试与恢复步骤；用户提供的 [MTP 性能报告](docs/performance/user-mtp-report-2026-11-13.md)单独标注了来源和对照限制。
+
 当前软件版本 **0.6.0**：[本轮计划](docs/adaptive-serving-plan.md)、[实现与审查](docs/review-0.6.0.md)、[自适应服务](docs/adaptive-serving.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
@@ -187,7 +189,7 @@ oryn-bench --cases /path/to/tokenizer-verified.jsonl
 oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 ```
 
-见 [全面审计与需求覆盖](docs/review-2026-10-25.md)、[代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；新版本默认与功能以本 README 和 0.3 报告为准。
+见 [全面审计与需求覆盖](docs/review-2026-10-25.md)、[代码审计](docs/audit.md)、[转换格式](docs/conversion.md)、[0.3 交付范围](docs/delivery-0.3.md)。wheel/sdist、Git bundle、完整第三方源码及 SHA256 随交付保存。Python 构建不包含 CUDA 原生二进制编译。0.2 文档与真实 CPU 决策结果保留作历史记录；当前实现与限制以本 README、0.8.0 审查和最新交接文档为准。
 
 ## 许可证
 

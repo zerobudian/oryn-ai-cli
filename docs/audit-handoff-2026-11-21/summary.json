@@ -1,0 +1,174 @@
+{
+  "schema": 2,
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "tools": {
+    "ruff": "0.17.5",
+    "bandit": "1.9.4"
+  },
+  "checks": {
+    "bytecode_compile": true,
+    "upstream_archives": true,
+    "ruff": true,
+    "bandit_executed": true,
+    "bandit_high_findings": 0,
+    "tests": true,
+    "request_boundaries": true,
+    "source_contract": true,
+    "upstream_adaptive_cpu_math": true,
+    "upstream_cache_handlers_cpu": true
+  },
+  "source_contract": [
+    {
+      "symbol": "ModelOptMxFp8Config",
+      "expected": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "actual": [
+        "is_checkpoint_mxfp8_serialized",
+        "kv_cache_quant_algo",
+        "exclude_modules"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptMxFp8FusedMoE",
+      "expected": [
+        "quant_config",
+        "moe_config"
+      ],
+      "actual": [
+        "quant_config",
+        "moe_config"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "build_linear_method",
+      "expected": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "actual": [
+        "config",
+        "algo",
+        "prefix"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "ModelOptLinearMethod",
+      "expected": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "actual": [
+        "spec",
+        "ctx",
+        "format_scheme"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "Mxfp4MoEMethod",
+      "expected": [
+        "moe",
+        "activation_key"
+      ],
+      "actual": [
+        "moe",
+        "activation_key"
+      ],
+      "matched": true
+    },
+    {
+      "symbol": "prefix reset response success boolean",
+      "matched": true
+    },
+    {
+      "symbol": "MXFP4 selection attributes before weight allocation",
+      "matched": true
+    },
+    {
+      "symbol": "cudagraph capture size CLI",
+      "matched": true
+    },
+    {
+      "symbol": "multimodal image-count CLI and EngineArgs contract",
+      "matched": true
+    },
+    {
+      "symbol": "linear loader-v2 registration",
+      "matched": true
+    },
+    {
+      "symbol": "generic MTP adaptive verification flag and online estimator",
+      "matched": true
+    },
+    {
+      "symbol": "cache handlers require development mode upstream; private cache bridge is necessary",
+      "matched": true
+    },
+    {
+      "symbol": "tokenize renders actual chat/tools with cache bypass and returns count/context",
+      "matched": true
+    },
+    {
+      "symbol": "native auto-fit uses actual worker KV budgets and publishes the fitted limit",
+      "matched": true
+    },
+    {
+      "symbol": "native free-block LRU preserves active refcounts and owns eviction",
+      "matched": true
+    },
+    {
+      "symbol": "native token counters and cached-inclusive prompt accounting",
+      "matched": true
+    },
+    {
+      "symbol": "CPU single-step AV optimization exact original file hash",
+      "matched": true
+    },
+    {
+      "symbol": "experimental SM89 AWQ repack exact original file hash",
+      "matched": true
+    },
+    {
+      "symbol": "experimental AWQ MoE channel allocation exact original file hash",
+      "matched": true
+    }
+  ],
+  "upstream_archives": [
+    {
+      "archive": "archives/vllm-upstream.tar.gz",
+      "sha256": "3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435",
+      "matched": true
+    },
+    {
+      "archive": "archives/openjev-upstream.tar.gz",
+      "sha256": "d6287b0311c290b5e90db18b9e0621e60551dd087944228f6769fd7f3a23e7af",
+      "matched": true
+    },
+    {
+      "archive": "archives/decider-upstream.tar.gz",
+      "sha256": "2e35b1566396c89e60b53bee4de734390a85ced4e85495f924062fcfa0d7a0d3",
+      "matched": true
+    }
+  ],
+  "test_summary": {
+    "run": 394,
+    "failures": 0,
+    "errors": 0,
+    "skipped": [],
+    "expected_failures": 0,
+    "unexpected_successes": 0,
+    "successful": true
+  },
+  "upstream_contract_status": "checked",
+  "security_review": "Read audit.md alongside raw bandit.json; scanner findings require manual disposition",
+  "gpu_execution": "not_performed",
+  "model_quality": "not_evaluated"
+}
