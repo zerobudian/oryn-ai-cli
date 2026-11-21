@@ -1,0 +1,309 @@
+"""Per-session KV lifecycle policy.
+
+This module only *plans* evictions. It never calls into vLLM, never touches a
+block pool and never reads request content. The caller executes a plan at an
+engine safe point and reports the result back with :meth:`SessionKVRegistry.complete`.
+
+Invariants (see docs/session-kv-lifecycle.md):
+  * active references and load/store windows are never planned for eviction;
+  * claims from an older generation are dropped, never acted on;
+  * a failed eviction keeps the record due instead of advancing its clock;
+  * no plaintext session value, token or content hash is stored.
+"""
+from dataclasses import dataclass, field
+import math
+
+PHASES = ('gpu', 'cpu', 'expired')
+LAYERS = ('gpu', 'cpu')
+
+
+def _finite(name, value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{name} must be a finite number')
+    if math.isnan(value) or math.isinf(value):
+        raise ValueError(f'{name} must be a finite number')
+    return float(value)
+
+
+@dataclass(frozen=True)
+class BlockClaim:
+    """A physical block reported by the connector, with its cache aliases."""
+    block_id: int
+    generation: int
+    aliases: tuple = ()
+
+    def __post_init__(self):
+        if isinstance(self.block_id, bool) or not isinstance(self.block_id, int) or self.block_id < 0:
+            raise ValueError('block_id must be a non-negative integer')
+        if isinstance(self.generation, bool) or not isinstance(self.generation, int) or self.generation < 0:
+            raise ValueError('generation must be a non-negative integer')
+        for alias in self.aliases:
+            if not isinstance(alias, str) or not alias:
+                raise ValueError('aliases must be non-empty strings')
+
+
+@dataclass
+class SessionRecord:
+    digest: str
+    generation: int
+    claims: dict = field(default_factory=dict)
+    offload_keys: tuple = ()
+    active_refs: int = 0
+    pins: int = 0
+    phase: str = 'gpu'
+    last_hit: float = 0.0
+    gpu_deadline: float = 0.0
+    cpu_deadline: float = 0.0
+    fail_count: int = 0
+
+    @property
+    def busy(self):
+        return self.active_refs > 0 or self.pins > 0
+
+
+@dataclass(frozen=True)
+class EvictionPlan:
+    digest: str
+    layer: str
+    generation: int
+    block_ids: tuple = ()
+    keys: tuple = ()
+    reason: str = 'idle'
+
+
+class SessionKVRegistry:
+    """Bounded, deterministic session/block bookkeeping."""
+
+    def __init__(self, clock, gpu_seconds=600, host_seconds=1800, limit=256, generation=0):
+        if not callable(clock):
+            raise ValueError('clock must be callable')
+        for name, value in (('gpu_seconds', gpu_seconds), ('host_seconds', host_seconds)):
+            value = _finite(name, value)
+            if value <= 0 or value > 3600:
+                raise ValueError(f'{name} must be positive and at most one hour')
+        if _finite('gpu_seconds', gpu_seconds) > _finite('host_seconds', host_seconds):
+            raise ValueError('host_seconds must not be shorter than gpu_seconds')
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError('limit must be a positive integer')
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+            raise ValueError('generation must be a non-negative integer')
+        self._clock = clock
+        self._gpu_seconds = float(gpu_seconds)
+        self._host_seconds = float(host_seconds)
+        self._limit = limit
+        self._generation = generation
+        self._records = {}
+        self._counters = {'gpu_evictions': 0, 'cpu_evictions': 0,
+                          'failed_evictions': 0, 'dropped_claims': 0}
+
+    @property
+    def generation(self):
+        return self._generation
+
+    def _now(self, now):
+        value = self._clock() if now is None else now
+        return _finite('now', value)
+
+    @staticmethod
+    def _digest(digest):
+        if not isinstance(digest, str) or not digest or len(digest) > 256:
+            raise ValueError('session digest must be a non-empty string of at most 256 characters')
+        return digest
+
+    @staticmethod
+    def _keys(keys):
+        result = tuple(keys)
+        for key in result:
+            if isinstance(key, bool) or not isinstance(key, (str, int)) or key == '':
+                raise ValueError('offload keys must be non-empty strings or integers')
+        return result
+
+    def get(self, digest):
+        return self._records.get(digest)
+
+    def begin(self, digest, now=None):
+        """Start a request. Returns the record so callers can read deadlines."""
+        digest = self._digest(digest)
+        now = self._now(now)
+        record = self._records.get(digest)
+        if record is None:
+            record = SessionRecord(digest=digest, generation=self._generation,
+                                   last_hit=now, gpu_deadline=now + self._gpu_seconds,
+                                   cpu_deadline=now + self._host_seconds)
+            self._records[digest] = record
+        elif record.phase == 'expired':
+            # A new request restarts the session; old claims are gone.
+            record.phase = 'gpu'
+            record.claims = {}
+            record.last_hit = now
+            record.gpu_deadline = now + self._gpu_seconds
+            record.cpu_deadline = now + self._host_seconds
+            record.fail_count = 0
+        record.active_refs += 1
+        return record
+
+    def finish(self, digest, now=None):
+        """End a request; the GPU idle clock starts from the later of hit/end."""
+        record = self._records.get(digest)
+        if record is None:
+            return
+        record.active_refs = max(0, record.active_refs - 1)
+        if record.active_refs == 0 and record.pins == 0 and record.phase != 'expired':
+            now = self._now(now)
+            record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
+
+    def pin(self, digest):
+        record = self._records.get(digest)
+        if record is not None:
+            record.pins += 1
+
+    def unpin(self, digest):
+        record = self._records.get(digest)
+        if record is not None:
+            record.pins = max(0, record.pins - 1)
+
+    def hit(self, digest, claims=(), now=None, keys=()):
+        """Record a real prefix hit or a successful CPU load.
+
+        Claims from an older generation are ignored; they describe blocks that
+        may already belong to another request in the new pool. ``keys`` are the
+        connector's CPU chunk identifiers, a separate namespace from block ids.
+        """
+        digest = self._digest(digest)
+        now = self._now(now)
+        keys = self._keys(keys)
+        record = self._records.get(digest)
+        if record is None:
+            record = SessionRecord(digest=digest, generation=self._generation)
+            self._records[digest] = record
+        kept = {}
+        for claim in claims:
+            if claim.generation != self._generation:
+                self._counters['dropped_claims'] += 1
+                continue
+            kept[claim.block_id] = claim
+        record.claims = kept
+        record.offload_keys = keys
+        record.generation = self._generation
+        record.last_hit = now
+        record.gpu_deadline = now + self._gpu_seconds
+        record.cpu_deadline = now + self._host_seconds
+        if kept or record.phase == 'expired':
+            record.phase = 'gpu'
+        record.fail_count = 0
+        return record
+
+    def expire(self, now=None, pressure=False):
+        """Return plans for sessions that are due, oldest first.
+
+        ``pressure`` also releases sessions that are not idle-due yet. Busy
+        sessions and records already in the expired phase never produce a plan.
+        """
+        now = self._now(now)
+        due = []
+        for record in self._records.values():
+            if record.busy or record.phase == 'expired':
+                continue
+            if record.phase == 'gpu':
+                if pressure or now >= record.gpu_deadline:
+                    layer = 'gpu'
+                else:
+                    continue
+            elif record.phase == 'cpu':
+                if pressure or now >= record.cpu_deadline:
+                    layer = 'cpu'
+                else:
+                    continue
+            else:
+                continue
+            ids = tuple(sorted(claim.block_id for claim in record.claims.values()
+                               if claim.generation == self._generation))
+            if layer == 'gpu':
+                if not ids:
+                    # Nothing cached on GPU: moving to the CPU phase is
+                    # bookkeeping, not an eviction, and must not be reported.
+                    record.phase = 'cpu'
+                    record.gpu_deadline = now
+                    continue
+                due.append(EvictionPlan(digest=record.digest, layer='gpu',
+                                        generation=self._generation, block_ids=ids,
+                                        reason='pressure' if pressure else 'idle'))
+            else:
+                if not record.offload_keys:
+                    record.phase = 'expired'
+                    continue
+                due.append(EvictionPlan(digest=record.digest, layer='cpu',
+                                        generation=self._generation,
+                                        keys=record.offload_keys,
+                                        reason='pressure' if pressure else 'idle'))
+        due.sort(key=lambda plan: (self._records[plan.digest].last_hit, plan.digest))
+        overflow = len(self._records) - self._limit
+        if overflow > 0:
+            planned = {plan.digest for plan in due}
+            extra = sorted((r for r in self._records.values()
+                            if not r.busy and r.phase != 'expired' and r.digest not in planned),
+                           key=lambda r: (r.last_hit, r.digest))
+            for record in extra[:overflow]:
+                payload = ({'block_ids': tuple(sorted(claim.block_id for claim in record.claims.values()
+                                                      if claim.generation == self._generation))}
+                           if record.phase == 'gpu' else {'keys': record.offload_keys})
+                due.append(EvictionPlan(digest=record.digest, layer=record.phase,
+                                        generation=self._generation,
+                                        reason='overflow', **payload))
+        return due
+
+    def complete(self, plan, success, now=None):
+        """Apply the result of executing ``plan``.
+
+        A failed plan leaves the record due: deadlines are not advanced and the
+        caller must keep admission closed for that session until it succeeds.
+        """
+        if not isinstance(plan, EvictionPlan) or plan.layer not in LAYERS:
+            raise ValueError('invalid eviction plan')
+        record = self._records.get(plan.digest)
+        if record is None:
+            return
+        now = self._now(now)
+        if plan.generation != self._generation or record.generation != self._generation:
+            self._counters['dropped_claims'] += 1
+            return
+        if not success:
+            record.fail_count += 1
+            self._counters['failed_evictions'] += 1
+            return
+        if plan.layer == 'gpu' and record.phase != 'gpu':
+            return
+        if plan.layer == 'cpu' and record.phase != 'cpu':
+            return
+        record.fail_count = 0
+        if plan.layer == 'gpu':
+            record.phase = 'cpu'
+            record.claims = {}
+            record.gpu_deadline = now
+            self._counters['gpu_evictions'] += 1
+        else:
+            record.phase = 'expired'
+            record.claims = {}
+            record.offload_keys = ()
+            record.cpu_deadline = now
+            self._counters['cpu_evictions'] += 1
+
+    def forget(self, digest):
+        """Drop a record after its generation became unreachable."""
+        return self._records.pop(digest, None)
+
+    def rotate(self, generation):
+        """Increment the generation; every existing claim becomes unreachable."""
+        if isinstance(generation, bool) or not isinstance(generation, int) or generation <= self._generation:
+            raise ValueError('generation must increase')
+        self._generation = generation
+        self._records.clear()
+
+    def stats(self):
+        phases = {'gpu': 0, 'cpu': 0, 'expired': 0}
+        active = 0
+        for record in self._records.values():
+            phases[record.phase] += 1
+            active += record.busy
+        return {'records': len(self._records), 'busy_records': active,
+                'phases': phases, **dict(self._counters)}
