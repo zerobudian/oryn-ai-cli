@@ -164,9 +164,9 @@ cpu_kv_cache_gib 默认 0；None 是自动启动预算，正数为固定 GiB，�
 4. 允许复用原生提前复制的 CPU 副本，在文档明确“600s 是 GPU 驻留策略，不是首次复制时刻”。当 CPU 池显式关闭时，仅 GPU 过期，不能承诺 RAM 30min。是否改变默认池策略需依据真实容量，不能静默扩大内存分配。
 5. 块归属必须带实际 hash/alias 或 generation 验证，防止 block ID 复用误删别的请求。保护所有活动引用、native store/load pin 与 fence；针对共享前缀、partial tail、多个 cache groups/MTP 状态单独验证。
 6. CPU TTL 删除必须通过协调 policy、evictable/free-list、generation、event 的 manager 方法实现，维护与原生 load/store 相同锁域。禁止直接修改 CUDA allocator 指针。
-7. 空闲期也应有真正的 engine 侧 sweep。若采用私有 utility，要固定允许的方法、版本/文件哈希、身份和参数；不得开启整个 VLLM_SERVER_DEV_MODE 或公开任意 collective RPC。API 定时线程只提交受控请求，不直接操作 scheduler。
+7. 空闲期也应有真正的 engine 侧 sweep。若采用私有 utility，要固定允许的方法、版本/文件哈希、身份和参数；不得开启整个 VLLM_SERVER_DEV_MODE 或公开任意 collective RPC。API 定时线程只提交受控请求，不直接操作 scheduler。若存在多个 DP engine，须确认覆盖所有拥有该会话状态的引擎；不能只扫客户端默认 core 就宣称全服务到期。
 8. GPU/CPU 预分配池的容量不会因删除 hash 或把 chunk 放回 free list 自动减少。资源紧张时先缩准入与回收可重算缓存；不能把固定池逻辑空闲伪称可用 VRAM/RSS 已归还。需要缩池时应走已验证的重建/重新加载流程。
-9. GPU >90%/余量不足、RAM reserve 不足时按高低水位和冷却回收最旧安全缓存；native pool 使用率与 nvidia-smi 预分配显存分开。不要每轮全局清空热前缀。清理失败维持安全状态并报告，不吞 CUDA 错误继续复用污染实例。
+9. 原生 GPU KV 池的业务占用超过高水位（例如 90%）、实际显存余量不足或 RAM reserve 不足时，按高低水位和冷却回收最旧安全缓存；native pool 使用率与 nvidia-smi 预分配显存分开，不能因 Ultra 启动预分配约 92% 就不断清空缓存。不要每轮全局清空热前缀。清理失败维持安全状态并报告，不吞 CUDA 错误继续复用污染实例。
 10. 明确开关和关闭后的成熟原生回退。预检缺接口/版本未知时在权重分配前拒绝候选或回退；不能已开始运行后拿不匹配布局继续执行。没有充分证据的 GPU/异步行为保持实验状态。
 11. 用可控 monotonic 时钟验证命中重置、临界时刻、到期、活跃请求、并发同会话、压力、块重用、复制失败、ZDR、取消、重启/盐变化、配置关闭与 legacy 基线；尽量运行真实原生 manager/block pool 的 CPU 方法。mock 与 AST 提取必须明确标记。
 12. 真实 GPU 验证 D2H→H2D 数值等价、混合状态/MTP、显存余量、热命中收益及长时稳定性。不能用一个网关时间戳或 TTL 状态机测试就交付“物理迁移已通过”。
