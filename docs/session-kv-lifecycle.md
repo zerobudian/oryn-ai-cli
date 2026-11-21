@@ -141,6 +141,15 @@ class SessionKVRegistry:
 - 有界：最多 N 个会话（默认与 `max_num_seqs` 同阶），超限按最旧回收。
 - 不持有明文会话键。
 
+## 6.1 已实现的执行层（P0.2）
+
+`budian/session_kv_runtime.py` 提供两个可注入依赖的类，不 import vLLM：
+
+- `SessionRequestTracker`：`req_id → HMAC 会话摘要` 映射；无会话/空会话请求直接隔离；会话原值不保存；重复活跃 req_id 拒绝；`pin/unpin` 表达 `prepare_load` 保护窗。
+- `SessionEvictionExecutor`：从注册表取计划，在调用前**再次复核**活跃块；持可选锁执行；失败调用 `complete(plan, False)` 并保留到期状态；`max_batch` 限制单次批量。
+
+执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
+
 ## 7. Sweep 执行顺序（实现时）
 
 1. 准入/调度安全点取得锁。
@@ -203,9 +212,9 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 | 阶段 | 内容 | 完成证据 | 当前状态 |
 |---|---|---|---|
-| P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | 未开始 |
-| P0.2 | 连接器适配器（读块归属、代次、活跃性） | 真实上游 CPU 方法联测 | 未开始 |
-| P0.3 | 引擎安全点 sweep（私有 utility，白名单方法） | 合成 engine 测试 + 审计 | 未开始 |
+| P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
+| P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | 未开始 |
 | P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
 
 ## 12. 明确不做的事
