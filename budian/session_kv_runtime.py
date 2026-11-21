@@ -74,6 +74,15 @@ class SessionRequestTracker:
         self._counters['hits'] += 1
         return record
 
+    def touch(self, req_id, claims=(), keys=(), now=None):
+        """Merge incremental activity from a connector lookup or load."""
+        digest = self._requests.get(req_id)
+        if digest is None:
+            return None
+        record = self._registry.touch(digest, claims, now, keys)
+        self._counters['hits'] += 1
+        return record
+
     def pin(self, req_id):
         digest = self._requests.get(req_id)
         if digest is not None:

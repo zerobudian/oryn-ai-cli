@@ -88,6 +88,19 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(record.offload_keys, ('k1',))
         self.assertEqual(self.tracker.stats()['hits'], 1)
 
+    def test_touch_merges_incremental_activity_for_a_tracked_request(self):
+        digest = self.tracker.start('r1', 'a', now=0)
+        self.tracker.hit('r1', [claim(3)], keys=('k1',), now=1)
+        self.tracker.touch('r1', keys=('k2',), now=2)
+        record = self.registry.get(digest)
+        self.assertEqual(record.offload_keys, ('k1', 'k2'))
+        self.assertEqual(self.tracker.stats()['hits'], 2)
+
+    def test_touch_on_an_isolated_request_is_a_noop(self):
+        self.tracker.start('r1', None, now=0)
+        self.assertIsNone(self.tracker.touch('r1', keys=('k1',), now=1))
+        self.assertEqual(self.registry.stats()['records'], 0)
+
     def test_invalid_request_ids_are_rejected(self):
         for req_id in ('', 'x' * 257, None, 5):
             with self.subTest(req_id=req_id), self.assertRaises(ValueError):

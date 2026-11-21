@@ -370,3 +370,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 下一步：在具备 vLLM 的 Linux/GPU 环境中读取 `kv_offload/offloading/scheduler.py` 的作业构造与 finished 回调，把 `SessionRequestTracker` 的 `start/hit/finish/pin/unpin` 对应到 connector 回调，把 `SessionEvictionExecutor.sweep` 放进 scheduler 串行安全点；随后再做真实 CPU manager 联测与 GPU 验收。
 
+后续补丁（同一天，PR #22）：新增 `SessionKVRegistry.touch` / `SessionRequestTracker.touch` 的增量合并语义（connector 按 key lookup，不能整体替换既有归属）；设计文档第 13 节记录了固定上游的源码结论：多别名块可直接按块 ID 失效、CPU 层无公开单 key 移除接口、partial tail 与分组由上游 scheduler 负责。
+

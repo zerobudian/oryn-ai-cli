@@ -196,6 +196,36 @@ class SessionKVRegistry:
         record.fail_count = 0
         return record
 
+    def touch(self, digest, claims=(), now=None, keys=()):
+        """Record incremental activity without discarding prior ownership.
+
+        Connector lookups arrive per key, so a single hit must merge into the
+        record instead of replacing the blocks an earlier hit established.
+        """
+        digest = self._digest(digest)
+        now = self._now(now)
+        record = self._records.get(digest)
+        if record is None:
+            return None
+        kept = dict(record.claims)
+        for claim in claims:
+            if claim.generation != self._generation:
+                self._counters['dropped_claims'] += 1
+                continue
+            kept[claim.block_id] = claim
+        merged = record.offload_keys
+        if keys:
+            merged = tuple(dict.fromkeys((*merged, *self._keys(keys))))
+        record.claims = kept
+        record.offload_keys = merged
+        record.last_hit = now
+        record.gpu_deadline = now + self._gpu_seconds
+        record.cpu_deadline = now + self._host_seconds
+        if kept or record.phase == 'expired':
+            record.phase = 'gpu'
+        record.fail_count = 0
+        return record
+
     def expire(self, now=None, pressure=False):
         """Return plans for sessions that are due, oldest first.
 
