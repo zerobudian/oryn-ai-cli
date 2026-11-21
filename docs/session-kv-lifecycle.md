@@ -160,12 +160,14 @@ class SessionKVRegistry:
 **开关与回退**：`SessionAwareManager(mode=...)`：
 
 - `off`：纯委托，不建立任何会话记录（回退到原生行为）；
-- `observe`：正常记录归属与到期计划，但只累计 `observed_plans`，不执行任何销毁调用；
+- `observe`：正常记录归属与到期计划，但只累计 `observed_plans`，不执行任何销毁调用，也不做 phase 迁移或 prune（`expire(plan_only=True)`）；
 - `enforce`：默认值，完整执行回收。
 
 未接线时默认不会被构造；接入 spec 时应显式传入模式。
 
 **有界与泄漏保护**：`request_max_age_seconds`（默认 `None`，关闭）会在 `on_schedule_end` 释放超过该时长的活跃请求：先 flush 其缓冲 key，再 `finish`，计数进入 `stale_requests`。`blocked` 记录不计入注册表上限判断，避免长期阻塞拖慢快速路径；非重试失败时会重算最小 deadline。
+
+**指标语义**：`stats()['blocked_records']` 是当前阻塞记录数，`blocked_total` 是累计进入阻塞的次数；`rotate` 只清前者。`forget()` 会同步递减阻塞/过期计数并重算 deadline。
 
 该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
@@ -235,6 +237,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 21. 有界性：blocked 记录不计入上限判断，且永久失败后最小 deadline 重算。
 22. 多批 flush：16k key 拆成 1000 批（每批 16）必须在 2 秒内完成；key 缓冲达到 `key_buffer_limit` 时提前 flush，非法上限拒绝。
 23. claim 轻量化：`BlockClaim` 不再保存别名（上游 `evict_blocks` 已删除全部别名），frozen+slots 降低单条内存。
+24. 指标与清理：`blocked_records` 为实时值、`blocked_total` 为累计值；`forget()` 同步计数并重算 deadline；observe 使用 `plan_only` 不迁移 phase / 不 prune；isolated lookup 不缓冲 key；缺失 native 时抛 `AttributeError`。
 
 需要在 GPU 上另行验收（本次不做）：
 

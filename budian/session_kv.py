@@ -100,7 +100,7 @@ class SessionKVRegistry:
         self._expired = 0
         self._blocked = 0
         self._counters = {'gpu_evictions': 0, 'cpu_evictions': 0,
-                          'failed_evictions': 0, 'blocked_records': 0, 'dropped_claims': 0}
+                          'failed_evictions': 0, 'blocked_total': 0, 'dropped_claims': 0}
 
     @property
     def generation(self):
@@ -274,16 +274,18 @@ class SessionKVRegistry:
         record.fail_count = 0
         return record
 
-    def expire(self, now=None, pressure=False):
+    def expire(self, now=None, pressure=False, plan_only=False):
         """Return plans for sessions that are due, oldest first.
 
         ``pressure`` also releases sessions that are not idle-due yet. Busy
         sessions and records already in the expired phase never produce a plan.
+        ``plan_only`` performs no bookkeeping or pruning, so an observe-mode
+        caller cannot change any record's phase.
         """
         now = self._now(now)
         # An expired session is unreachable; keeping its record would grow the
         # registry without bound and skew the overflow calculation.
-        if self._expired:
+        if self._expired and not plan_only:
             for digest in [name for name, record in self._records.items()
                            if record.phase == 'expired' and not record.busy]:
                 del self._records[digest]
@@ -313,6 +315,8 @@ class SessionKVRegistry:
                 if not ids:
                     # Nothing cached on GPU: moving to the CPU phase is
                     # bookkeeping, not an eviction, and must not be reported.
+                    if plan_only:
+                        continue
                     record.phase = 'cpu'
                     record.gpu_deadline = now
                     continue
@@ -321,6 +325,8 @@ class SessionKVRegistry:
                                         reason='pressure' if pressure else 'idle'))
             else:
                 if not record.offload_keys:
+                    if plan_only:
+                        continue
                     record.phase = 'expired'
                     self._expired += 1
                     continue
@@ -342,7 +348,8 @@ class SessionKVRegistry:
                 due.append(EvictionPlan(digest=record.digest, layer=record.phase,
                                         generation=self._generation,
                                         reason='overflow', **payload))
-        self._recompute_deadline()
+        if not plan_only:
+            self._recompute_deadline()
         return due
 
     def complete(self, plan, success, now=None, retryable=True):
@@ -369,7 +376,7 @@ class SessionKVRegistry:
             self._counters['failed_evictions'] += 1
             if not retryable:
                 if not record.blocked:
-                    self._counters['blocked_records'] += 1
+                    self._counters['blocked_total'] += 1
                     self._blocked += 1
                 record.blocked = True
                 self._recompute_deadline()
@@ -397,8 +404,12 @@ class SessionKVRegistry:
     def forget(self, digest):
         """Drop a record after its generation became unreachable."""
         record = self._records.pop(digest, None)
-        if record is not None and record.phase == 'expired':
-            self._expired = max(0, self._expired - 1)
+        if record is not None:
+            if record.phase == 'expired':
+                self._expired = max(0, self._expired - 1)
+            if record.blocked:
+                self._blocked = max(0, self._blocked - 1)
+            self._recompute_deadline()
         return record
 
     def rotate(self, generation):
@@ -418,4 +429,4 @@ class SessionKVRegistry:
             phases[record.phase] += 1
             active += record.busy
         return {'records': len(self._records), 'busy_records': active,
-                'phases': phases, **dict(self._counters)}
+                'phases': phases, 'blocked_records': self._blocked, **dict(self._counters)}

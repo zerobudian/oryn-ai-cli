@@ -332,6 +332,33 @@ class ManagerTests(unittest.TestCase):
         self.assertLess(elapsed, 2.0, f'multi-flush bookkeeping took {elapsed:.2f}s')
         self.assertEqual(len(self.registry.get(self.tracker.digest('s1')).offload_keys), 16000)
 
+    def test_observe_mode_does_not_mutate_phase_or_prune(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode='observe')
+        manager.on_new_request(context())
+        digest = self.tracker.digest('s1')
+        self.tracker.finish('r1', now=0)
+        self.clock.set(600)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.registry.get(digest).phase, 'gpu')
+        self.assertEqual(manager.stats()['observed_plans'], 0)
+        self.clock.set(10 ** 6)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.registry.get(digest).phase, 'gpu')
+
+    def test_an_isolated_lookup_does_not_buffer_keys(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock)
+        manager.on_new_request(context(session=None))
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        manager.lookup(b'k1', context(session=None))
+        self.assertEqual(manager._pending, {})
+
+    def test_a_missing_native_raises_attribute_error(self):
+        instance = object.__new__(SessionAwareManager)
+        with self.assertRaises(AttributeError):
+            instance.does_not_exist
+        with self.assertRaises(AttributeError):
+            instance._private
+
     def test_invalid_mode_is_rejected(self):
         for mode in ('', 'on', None, True):
             with self.subTest(mode=mode), self.assertRaises(ValueError):

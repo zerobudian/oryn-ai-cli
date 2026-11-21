@@ -79,7 +79,11 @@ class SessionAwareManager:
         # (reset_cache, get_stats, config_info, take_events, shutdown, ...).
         if name.startswith('_'):
             raise AttributeError(name)
-        return getattr(self.__dict__['_native'], name)
+        try:
+            native = self.__dict__['_native']
+        except KeyError:
+            raise AttributeError(name) from None
+        return getattr(native, name)
 
     @staticmethod
     def session(req_context):
@@ -130,6 +134,8 @@ class SessionAwareManager:
             return result
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None and getattr(result, 'name', None) in self._hit_names:
+            if self._tracker.digest_for(req_id) is None:
+                return result
             self._tracker.note_activity(req_id, self._clock())
             self._buffer(req_id, (key,))
         return result
@@ -208,7 +214,8 @@ class SessionAwareManager:
                 self._counters['stale_requests'] += 1
         self._flush_all()
         if self._mode == 'observe':
-            self._counters['observed_plans'] += len(self._tracker.registry.expire(self._clock()))
+            self._counters['observed_plans'] += len(
+                self._tracker.registry.expire(self._clock(), plan_only=True))
             return result
         # The native scheduler calls this while holding ``manager.lock``, which
         # is the safe point the executor expects for destructive work.
