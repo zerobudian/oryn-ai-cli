@@ -1,0 +1,234 @@
+# 逐会话 KV 生命周期：设计与实施边界（2026-11-21）
+
+> 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
+>
+> 前置阅读：`docs/zdr-memory-kv.md`、`docs/blackwell-host-kv.md`、固定上游 `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。
+
+## 1. 当前实现与缺口
+
+现有代码（`budian/gateway.py`、`budian/host_kv.py`）提供：
+
+| 机制 | 现状 |
+|---|---|
+| 会话命名空间 | `cache_salt = HMAC(启动私钥, X-Budian-Session)`；无头请求用随机值隔离 |
+| GPU 回收 | 全局代次 `CacheCycles`，默认 600 秒，到点 `reset_prefix_cache` |
+| CPU 池 | 原生 `CPUOffloadingSpec`（shm，LRU），默认关闭 |
+| 整代回收 | 1800 秒或压力触发 `reset_prefix_cache?reset_external=true`，成功后轮换盐 |
+| 安全边界 | 有在途请求时不 reset；reset 失败不推进代次 |
+
+**缺口**：以上都是**全局整代**语义。无法表达：
+
+- 某会话 GPU 空闲 600 秒后，只失效**该会话**的 GPU prefix hash，而 CPU 副本继续可命中；
+- 该会话 CPU 副本再空闲 1800 秒后，只释放**该会话**的 chunk；
+- 一次命中只重置**该会话**的计时，而不是所有人；
+- 回收必须避开活跃引用、`prepare_load` 保护窗与写 pending。
+
+把全局 `CacheCycles` 改名不算完成。
+
+## 2. 目标语义（本次要实现的部分）
+
+对每个会话键 `S`（服务端不透明值，不落盘）：
+
+```
+T0  请求命中/写入 S 的 prefix → GPU 阶段计时重置
+T0+600s（GPU 空闲）→ 计划移除 S 的 GPU prefix hash；CPU 副本保留
+   └ 命中 CPU 副本并回载 GPU → 回到 GPU 阶段，计时重置
+T0+1800s（CPU 空闲）→ 计划释放 S 的 CPU chunk
+压力事件 → 在安全点优先回收最旧的安全会话（可早于 TTL）
+```
+
+计时基准是**实际命中/完成**，不是收到 HTTP 请求的时间。
+
+不正确但容易被误认成完成的实现：记录网关请求时间、只轮换 salt、只删除 policy 字典、只 `del` 哈希表条目。
+
+## 3. 术语与不变量
+
+- **会话键**：`session_digest = HMAC(启动私钥, 原始头)`。原始会话字符串不写盘、不进日志、不进指标标签。
+- **块归属声明（claim）**：`(block_id, generation, key_hash_alias)`。一个物理块可能对应多个 partial/full hash，必须按别名分组处理。
+- **代次（generation）**：每次连接器/盐重建递增；跨代次的 claim 一律视为失效，不做回收动作。
+- **活跃引用**：调度器 `ref_cnt > 0`、`prepare_load` 到 `complete_load` 之间的 pin、写 pending 三者任一成立即活跃。
+
+不变量：
+
+1. **不删活跃块**：计划阶段只产出候选，执行阶段必须在同一锁域内复核活跃性。
+2. **不跨代次回收**：`claim.generation != current_generation` 时丢弃 claim，不调用上游。
+3. **不重复释放**：释放是幂等的；同一块第二次释放只能是 no-op。
+4. **失败不推进**：任何上游错误都必须保持"仍到期"，并让准入继续按现有逻辑阻塞或降级。
+5. **不猜测布局**：只处理 connector 实际报告过的块；不对 attention/SWA/Mamba/MTP 的布局做假设。
+6. **ZDR**：注册表只保存摘要、块 ID、计时与计数；不保存 token、文本、内容哈希或图片特征。
+
+## 4. 上游接口映射（固定 commit）
+
+| 用途 | 上游符号 | 约束 |
+|---|---|---|
+| 取得真实块池 | `KVConnectorBase_V1.bind_kv_cache_manager` → `bind_gpu_block_pool` | 从 scheduler 侧接入，网关不直接碰 allocator |
+| 移除 prefix hash | `BlockPool.evict_blocks(set[int])` | 只在确认无活跃引用后调用；本身不减少 `ref_cnt` |
+| 读 hash 别名 | `block_pool.cached_block_hashes_by_block` | 一个块可有多个 hash，必须成组失效 |
+| 原生引用与空闲队列 | `BlockPool.touch` / `free_blocks` | 不重复递减；不把 TTL 到期当作"归还 VRAM" |
+| 每请求上下文 | `ReqContext.req_id` / `kv_transfer_params` / `set_state` | `req_id` 是请求 ID，**不是**会话；会话映射由网关注入 |
+| 加载保护窗 | `OffloadingManager.prepare_load` → `complete_load` | 期间块必须视为活跃 |
+| 写 pending | `prepare_store` / `complete_store` | pending 状态不可回收 |
+| 调度串行安全点 | `_build_connector_meta` → `on_schedule_end` | sweep 必须落在 scheduler 序列内，不能任意后台线程逐块删 |
+| 请求结束 | `request_finished_all_groups` | 以 engine 结束为准，不以 HTTP 断开为准 |
+| CPU 策略 | `cpu/manager.CPUOffloadingManager`、`cpu/policies/lru.LRUCachePolicy` | chunk 计数、evictable、free-list、generation、event 必须同步维护 |
+| 引擎侧定时入口 | `EngineCoreProc._handle_client_request` UTILITY、`core_client.call_utility_async` | 只允许固定的私有方法名；不开启 `VLLM_SERVER_DEV_MODE`，不暴露任意 RPC |
+
+## 5. 状态机
+
+```
+           命中/写入
+  ┌────────────────────────────┐
+  ▼                            │
+ACTIVE ──请求结束──► GPU_IDLE ──600s──► CPU_ONLY ──1800s──► EXPIRED
+  │                    │                  │
+  │ 压力               │ 压力             │ 压力
+  └────────► EVICTING ◄┴──────────────────┘
+                │ 成功
+                ▼
+             EXPIRED（或回落到 CPU_ONLY，取决于回收层级）
+```
+
+规则：
+
+- `ACTIVE` 不计 TTL；`active_refs > 0` 时任何层级都不得回收。
+- `GPU_IDLE` 只出 GPU 层回收计划。
+- `CPU_ONLY` 出 CPU 层回收计划。
+- `EVICTING` 是串行化的中间态，同一会话同时只有一个回收任务。
+- 回载成功（CPU→GPU）后回到 `ACTIVE` 并重置 GPU 计时。
+- 任何一步失败 → 回到原状态，记录 `failed_*` 计数，不改变计时起点。
+
+## 6. 数据结构（拟新增 `budian/session_kv.py`）
+
+```python
+@dataclass
+class BlockClaim:
+    block_id: int
+    generation: int
+    aliases: tuple[str, ...]   # 上游 hash 别名，内部使用，不落盘
+
+@dataclass
+class SessionRecord:
+    digest: str                # HMAC，不可逆
+    generation: int
+    claims: dict[int, BlockClaim]   # GPU 块
+    offload_keys: tuple            # CPU chunk key，与 block_id 是两套命名空间
+    active_refs: int
+    pins: int                  # prepare_load 保护窗
+    phase: Literal['gpu', 'cpu', 'expired']
+    last_hit: float            # monotonic
+    gpu_deadline: float
+    cpu_deadline: float
+    fail_count: int
+```
+
+GPU 块 ID 与 CPU offload key 必须分开保存：GPU 回收后块 ID 失效，但 CPU chunk 仍在，CPU 阶段要按自己的 key 释放。`EvictionPlan` 因此同时携带 `block_ids` 与 `keys`，执行层只使用对应层级的那一组。
+
+注册表接口（纯逻辑，可注入时钟，CPU 可测）：
+
+```python
+class SessionKVRegistry:
+    def begin(self, digest, now) -> SessionRecord
+    def hit(self, digest, claims, now) -> None
+    def finish(self, digest, now) -> None
+    def expire(self, now, pressure=False) -> list[EvictionPlan]
+    def complete(self, plan, success, now) -> None
+    def rotate(self, generation) -> None
+```
+
+约束：
+
+- 注册表本身**不执行**任何上游操作；`EvictionPlan` 交给调度安全点执行。
+- 有界：最多 N 个会话（默认与 `max_num_seqs` 同阶），超限按最旧回收。
+- 不持有明文会话键。
+
+## 6.1 已实现的执行层（P0.2）
+
+`budian/session_kv_runtime.py` 提供两个可注入依赖的类，不 import vLLM：
+
+- `SessionRequestTracker`：`req_id → HMAC 会话摘要` 映射；无会话/空会话请求直接隔离；会话原值不保存；重复活跃 req_id 拒绝；`pin/unpin` 表达 `prepare_load` 保护窗。
+- `SessionEvictionExecutor`：从注册表取计划，在调用前**再次复核**活跃块；持可选锁执行；失败调用 `complete(plan, False)` 并保留到期状态；`max_batch` 限制单次批量。
+
+执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
+
+## 7. Sweep 执行顺序（实现时）
+
+1. 准入/调度安全点取得锁。
+2. 复核 `generation` 与活跃引用。
+3. GPU 层：`evict_blocks(candidate_ids)`。
+4. CPU 层：通过 `CPUOffloadingManager` 的协调方法移除，维护 policy/free-list/计数。
+5. 失败：不推进 deadline，`fail_count += 1`，连续失败升级为阻塞准入。
+6. 成功：更新 phase 与计数，释放锁。
+
+禁止：在任意后台线程直接逐块删除、直接改 CUDA allocator、以全局 reset 冒充逐会话回收。
+
+## 8. 多引擎与多 DP
+
+- 会话状态可能分布在多个 engine core；sweep 必须覆盖拥有该会话状态的全部引擎。
+- 只扫默认 core 不能宣称全服务到期。
+- DP 场景下 `kv_transfer_params` 需要携带引擎可识别的会话摘要；客户端同名字段必须被覆盖或校验。
+
+## 9. 可观测性
+
+新增计数器（无内容、无会话标识）：
+
+```
+oryn_session_kv_records
+oryn_session_kv_gpu_evictions_total
+oryn_session_kv_cpu_evictions_total
+oryn_session_kv_failed_evictions_total
+oryn_session_kv_active_refs
+oryn_session_kv_sweep_seconds
+```
+
+指标标签只允许层级与结果，不允许会话值。
+
+## 10. 测试计划
+
+CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
+
+1. 600s 边界：599 不回收，600 只出 GPU 计划。
+2. 1800s 边界：CPU 计划只在 GPU 阶段完成后产生。
+3. 命中重置：一次成功命中后，两个 deadline 都重新开始。
+4. 活跃保护：`active_refs > 0` 与 `prepare_load` 保护窗内不出计划。
+5. 代次失效：旧 generation 的 claim 不产生任何上游调用。
+6. 幂等：重复 `complete` 不重复计数。
+7. 失败保持：上游失败后仍到期，失败计数递增，准入不放开。
+8. 并发同会话：两个请求同时命中，计时与引用计数正确。
+9. 块复用：block_id 被重新分配后，旧 claim 不误删新块。
+10. 压力：压力事件可早于 TTL，顺序为最旧安全会话优先。
+11. 注册表上限：超过 N 个会话时有界回收。
+12. ZDR：注册表/指标/日志中不出现会话原值或内容哈希。
+13. 与原生 manager 的 CPU 方法联测：用真实 `CPUOffloadingManager`/`BlockPool` 的 CPU 路径，mock 必须显式标记。
+14. 配置关闭：`cpu_kv_cache_gib=0` 或 `--no-kv-retention` 时行为与当前基线一致。
+
+需要在 GPU 上另行验收（本次不做）：
+
+- D2H→H2D 数值等价；
+- 混合状态（SWA/MTP/量化）覆盖；
+- 显存余量、热命中收益、长时稳定性；
+- 真实 systemd 重启恢复。
+
+## 11. 分阶段实施
+
+| 阶段 | 内容 | 完成证据 | 当前状态 |
+|---|---|---|---|
+| P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
+| P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | 未开始 |
+| P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
+
+## 12. 明确不做的事
+
+- 不恢复 OpenJEV；
+- 不改 RoPE、不宣称 264K 质量通过；
+- 不新增 FP4 KV；
+- 不用全局 reset 改名冒充逐会话；
+- 不在没有 GPU 证据时声称物理迁移已验收；
+- 不把客户端 `req_id` 当会话。
+
+## 13. 待决问题（需要证据，不能猜）
+
+1. `BlockPool.evict_blocks` 对 `cached_block_hashes_by_block` 多别名块的实际语义，需要在固定 commit 上跑 CPU 用例确认。
+2. CPU 层安全移除的入口：`CPUOffloadingManager` 是否暴露可按 chunk 组移除且维护计数的公共方法。
+3. 多 engine 场景下会话状态的归属查询接口。
+4. MTP/SWA 混合分组下 partial tail 的块归属是否完整。
