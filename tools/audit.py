@@ -84,6 +84,24 @@ def source_contract(root):
     results.append({'symbol': 'experimental AWQ MoE channel allocation exact original file hash',
                     'matched': hashlib.sha256(awq).hexdigest() == json.loads(
                         (Path(__file__).resolve().parents[1] / 'budian/patches/awq-moe-channel.json').read_text())['original_sha256']})
+    manager = (root / 'vllm/v1/kv_offload/cpu/manager.py').read_text()
+    policy = (root / 'vllm/v1/kv_offload/cpu/policies/lru.py').read_text()
+    offload_scheduler = (root / 'vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py').read_text()
+    results.append({'symbol': 'per-session KV: block ids invalidate every alias without freeing active blocks',
+                    'matched': all(x in pool for x in (
+                        'cached_block_hashes_by_block: dict[int, set[BlockHashWithGroupId]] = {}',
+                        'def evict_blocks(self, block_ids: set[int]) -> None:',
+                        'def _remove_cached_block_hashes'))})
+    results.append({'symbol': 'per-session KV: CPU tier exposes no public per-key removal',
+                    'matched': all(x in manager for x in (
+                        'def reset_cache(self) -> None:', 'def _free_chunk(',
+                        'self._num_evictable_cache_chunks', 'self._policy.evict('))
+                    and all(x in policy for x in (
+                        'def remove(self, key: OffloadKey) -> None:', 'def evict('))})
+    results.append({'symbol': 'per-session KV: manager callbacks run at scheduler safe points',
+                    'matched': all(x in offload_scheduler for x in (
+                        'self.manager.on_schedule_end(', 'self.manager.prepare_load(',
+                        'self.manager.complete_load(', 'self.manager.on_request_finished('))})
     return results
 
 
