@@ -386,3 +386,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 性能补丁（PR #29）：`offload_keys` 内部改为有序 dict，计划时物化 tuple；`BlockClaim` 去掉未使用的 aliases 并启用 slots；`note_activity` 不再更新 deadline 缓存；key 缓冲上限 `key_buffer_limit`（默认 32768）。16k key / 1000 批 flush 从约 1000 ms 降到 7.7 ms。
 
+清理补丁（PR #30）：`blocked_records` 改为实时值并新增 `blocked_total`；`forget()` 同步阻塞/过期计数；observe 使用 `plan_only` 不迁移 phase；isolated lookup 不缓冲；`__getattr__` 缺失 native 时抛 `AttributeError`。
+

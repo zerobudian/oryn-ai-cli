@@ -217,6 +217,31 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertEqual(registry._blocked, 0)
         self.assertEqual(registry.stats()['records'], 0)
 
+    def test_stats_report_live_and_total_blocked_records(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        self.registry.finish('a', now=0)
+        plan, = self.registry.expire(600)
+        self.registry.complete(plan, False, now=600, retryable=False)
+        self.assertEqual(self.registry.stats()['blocked_records'], 1)
+        self.assertEqual(self.registry.stats()['blocked_total'], 1)
+        self.registry.rotate(1)
+        self.assertEqual(self.registry.stats()['blocked_records'], 0)
+        self.assertEqual(self.registry.stats()['blocked_total'], 1)
+
+    def test_forget_releases_blocked_and_expired_bookkeeping(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        self.registry.finish('a', now=0)
+        plan, = self.registry.expire(600)
+        self.registry.complete(plan, False, now=600, retryable=False)
+        self.assertEqual(self.registry._blocked, 1)
+        self.registry.forget('a')
+        self.assertEqual(self.registry._blocked, 0)
+        self.assertEqual(self.registry.stats()['blocked_records'], 0)
+        self.assertEqual(self.registry.stats()['blocked_total'], 1)
+        self.assertIsNone(self.registry.get('a'))
+
     def test_expired_records_are_pruned_on_the_next_sweep(self):
         self.registry.begin('a', now=0)
         self.registry.hit('a', [claim(1)], now=0)
@@ -246,7 +271,8 @@ class SessionKVRegistryTests(unittest.TestCase):
         payload = repr(self.registry.stats())
         self.assertNotIn('deadline', payload)
         self.assertEqual(set(self.registry.stats()) - {'records', 'busy_records', 'phases'},
-                         {'gpu_evictions', 'cpu_evictions', 'failed_evictions', 'blocked_records', 'dropped_claims'})
+                         {'gpu_evictions', 'cpu_evictions', 'failed_evictions',
+                          'blocked_records', 'blocked_total', 'dropped_claims'})
 
     def test_invalid_configuration_and_inputs_are_rejected(self):
         for kwargs in ({'gpu_seconds': 0}, {'gpu_seconds': True}, {'host_seconds': 100, 'gpu_seconds': 600},
