@@ -193,8 +193,11 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertEqual(self.registry.get('a').phase, 'expired')
         self.assertEqual(self.registry.stats()['cpu_evictions'], 0)
 
-    def test_offload_keys_must_be_non_empty_scalars(self):
-        for keys in (('',), (True,), (None,), (['nested'],)):
+    def test_offload_keys_accept_connector_bytes_and_reject_empty_values(self):
+        self.registry.begin('a', now=0)
+        record = self.registry.hit('a', now=0, keys=(b'\x00\x01', 'k', 3))
+        self.assertEqual(record.offload_keys, (b'\x00\x01', 'k', 3))
+        for keys in (('',), (b'',), (True,), (None,), (['nested'],)):
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 self.registry.hit('a', now=0, keys=keys)
 

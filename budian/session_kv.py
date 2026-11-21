@@ -115,8 +115,10 @@ class SessionKVRegistry:
     def _keys(keys):
         result = tuple(keys)
         for key in result:
-            if isinstance(key, bool) or not isinstance(key, (str, int)) or key == '':
-                raise ValueError('offload keys must be non-empty strings or integers')
+            if isinstance(key, bool) or not isinstance(key, (str, bytes, int)):
+                raise ValueError('offload keys must be non-empty strings, bytes or integers')
+            if key == '' or key == b'':
+                raise ValueError('offload keys must be non-empty strings, bytes or integers')
         return result
 
     def get(self, digest):

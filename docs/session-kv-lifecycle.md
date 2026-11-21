@@ -111,7 +111,7 @@ class SessionRecord:
     digest: str                # HMAC，不可逆
     generation: int
     claims: dict[int, BlockClaim]   # GPU 块
-    offload_keys: tuple            # CPU chunk key，与 block_id 是两套命名空间
+    offload_keys: tuple            # CPU chunk key；固定上游 OffloadKey = NewType(bytes)
     active_refs: int
     pins: int                  # prepare_load 保护窗
     phase: Literal['gpu', 'cpu', 'expired']
@@ -150,6 +150,10 @@ class SessionKVRegistry:
 - `SessionEvictionExecutor`：从注册表取计划，在调用前**再次复核**活跃块；持可选锁执行；失败调用 `complete(plan, False)` 并保留到期状态；`max_batch` 限制单次批量。
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
+
+`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。**网关必须在请求进入引擎前覆盖或删除客户端自带的同名字段**，否则客户端可以伪造会话命名空间。
+
+该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
 失败语义：
 
@@ -223,7 +227,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 |---|---|---|---|
 | P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
 | P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
-| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **接口调研完成**（见第 13 节）；适配器未实现 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **组合层已实现**（`session_kv_manager.py`，fake 测试）；spec 注册与 GPU 块归属未做 |
 | P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
 
 ## 12. 明确不做的事
@@ -241,5 +245,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 1. **已答：多别名块的安全失效。** `block_pool.py:182` 的 `cached_block_hashes_by_block` 是 `dict[int, set[BlockHashWithGroupId]]`；`evict_blocks`（811 行）经 `_maybe_evict_cached_block` → `_remove_cached_block_hashes` 删除该块的全部别名，`ref_cnt > 0` 时只去哈希、不释放块。因此按块 ID 调用是安全的，不需要在执行层自行分组别名。
 2. **已答：CPU 层没有公开的单 key 移除接口。** `CPUOffloadingManager` 只暴露整池 `reset_cache()`（`cpu/manager.py:446`）；`LRUCachePolicy.evict(n, protected)`（`cpu/policies/lru.py:115`）按 LRU 在“非保护”集合里选 n 个，不能指定目标 key。真正的逐 key 移除需要子类在 `manager.lock` 内校验 `chunk.ref_cnt == 0`，然后调用 `policy.remove(key)`、`_free_chunk(chunk)`、递减 `_num_evictable_cache_chunks`、同步 `counts` 并发出事件。这会耦合私有成员，必须绑定精确文件哈希并在不匹配时拒绝启用。这是 P0.3 的具体工作项。
+
+   同一轮确认：`OffloadKey = NewType("OffloadKey", bytes)`（`vllm/v1/kv_offload/base.py:27`），CPU key 是 **bytes**，不是字符串。策略层已按 bytes/str/int 校验。
 3. **未答：多 engine 场景下会话状态的归属查询接口。** 需要真实 DP 引擎观察，当前无法从源码单独确定。
 4. **部分已答：partial tail/分组。** 固定上游的 offloading scheduler 已负责 `_build_partial_tail_store_jobs`、`_build_aligned_boundary_store_jobs` 与分组作业；适配器应直接消费其作业 key，不应重新推导布局。仍需真实 SWA/MTP 引擎测试确认覆盖。

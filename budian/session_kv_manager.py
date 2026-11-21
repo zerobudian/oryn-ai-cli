@@ -1,0 +1,133 @@
+"""Session bookkeeping around a native vLLM OffloadingManager.
+
+This is a pure delegation layer: every call is forwarded unchanged and the
+native return value is preserved. It imports no vLLM symbol, so the CPU audit
+can exercise every branch with a fake manager. Wiring it into an out-of-tree
+OffloadingSpec still requires a vLLM environment and is not done here.
+
+Session identity comes from ``req_context.kv_transfer_params[SESSION_KEY]``.
+The tracker hashes it immediately; the raw value is never stored. The gateway
+must overwrite or strip this key on client requests before the value reaches
+the engine.
+"""
+from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
+
+SESSION_KEY = '_oryn_session'
+MAX_SESSION_LENGTH = 256
+
+_REQUIRED = ('on_new_request', 'lookup', 'touch', 'prepare_load', 'complete_load',
+             'prepare_store', 'complete_store', 'on_request_finished', 'on_schedule_end')
+
+
+class SessionAwareManager:
+    """Compose session tracking with a native OffloadingManager."""
+
+    def __init__(self, native, tracker, executor, clock, hit_names=('HIT',)):
+        if not isinstance(tracker, SessionRequestTracker):
+            raise ValueError('tracker must be a SessionRequestTracker')
+        if not isinstance(executor, SessionEvictionExecutor):
+            raise ValueError('executor must be a SessionEvictionExecutor')
+        if not callable(clock):
+            raise ValueError('clock must be callable')
+        for name in _REQUIRED:
+            if not callable(getattr(native, name, None)):
+                raise ValueError(f'native manager is missing {name}()')
+        if not isinstance(hit_names, tuple) or not hit_names:
+            raise ValueError('hit_names must be a non-empty tuple')
+        self._native = native
+        self._tracker = tracker
+        self._executor = executor
+        self._clock = clock
+        self._hit_names = hit_names
+
+    @property
+    def lock(self):
+        return self._native.lock
+
+    def __getattr__(self, name):
+        # Transparently preserve the rest of the OffloadingManager surface
+        # (reset_cache, get_stats, config_info, take_events, shutdown, ...).
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return getattr(self.__dict__['_native'], name)
+
+    @staticmethod
+    def session(req_context):
+        params = getattr(req_context, 'kv_transfer_params', None)
+        if not isinstance(params, dict):
+            return None
+        value = params.get(SESSION_KEY)
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > MAX_SESSION_LENGTH:
+            raise ValueError('invalid session value')
+        return value
+
+    def on_new_request(self, req_context):
+        req_id = getattr(req_context, 'req_id', None)
+        if not isinstance(req_id, str) or not req_id:
+            raise ValueError('req_context must carry a request id')
+        self._tracker.start(req_id, self.session(req_context), self._clock())
+        return self._native.on_new_request(req_context)
+
+    def lookup(self, key, req_context):
+        result = self._native.lookup(key, req_context)
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None and getattr(result, 'name', None) in self._hit_names:
+            self._tracker.touch(req_id, keys=(key,), now=self._clock())
+        return result
+
+    def touch(self, keys, req_context):
+        keys = tuple(keys)
+        result = self._native.touch(keys, req_context)
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None:
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
+        return result
+
+    def prepare_load(self, keys, req_context):
+        keys = tuple(keys)
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None:
+            self._tracker.pin(req_id)
+        try:
+            return self._native.prepare_load(keys, req_context)
+        except BaseException:
+            if req_id is not None:
+                self._tracker.unpin(req_id)
+            raise
+
+    def complete_load(self, keys, req_context):
+        keys = tuple(keys)
+        result = self._native.complete_load(keys, req_context)
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None:
+            self._tracker.unpin(req_id)
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
+        return result
+
+    def prepare_store(self, keys, req_context):
+        return self._native.prepare_store(tuple(keys), req_context)
+
+    def complete_store(self, keys, req_context):
+        keys = tuple(keys)
+        result = self._native.complete_store(keys, req_context)
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None:
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
+        return result
+
+    def on_request_finished(self, req_context):
+        try:
+            return self._native.on_request_finished(req_context)
+        finally:
+            req_id = getattr(req_context, 'req_id', None)
+            if req_id is not None:
+                self._tracker.finish(req_id, self._clock())
+
+    def on_schedule_end(self, context):
+        result = self._native.on_schedule_end(context)
+        # The native scheduler calls this while holding ``manager.lock``, which
+        # is the safe point the executor expects for destructive work.
+        self._executor.sweep(self._clock())
+        return result
