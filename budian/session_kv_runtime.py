@@ -44,6 +44,10 @@ class SessionRequestTracker:
             raise ValueError('session must be a string')
         return hmac.new(bytes(self._secret), session.encode('utf-8'), hashlib.sha256).hexdigest()
 
+    @property
+    def registry(self):
+        return self._registry
+
     @staticmethod
     def _req_id(req_id):
         if not isinstance(req_id, str) or not req_id or len(req_id) > 256:

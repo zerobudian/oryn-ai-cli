@@ -241,6 +241,43 @@ class ManagerTests(unittest.TestCase):
         self.assertIsNone(self.tracker.digest_for('r1'))
         self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1',))
 
+    def test_off_mode_is_pure_delegation(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode='off')
+        ctx = context()
+        manager.on_new_request(ctx)
+        manager.lookup(b'k1', ctx)
+        manager.complete_store((b'k1',), ctx)
+        manager.on_request_finished(ctx)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.tracker.stats()['active_requests'], 0)
+        self.assertEqual(self.registry.stats()['records'], 0)
+        self.assertEqual([name for name, _ in self.native.calls],
+                         ['on_new_request', 'lookup', 'complete_store',
+                          'on_request_finished', 'on_schedule_end'])
+
+    def test_observe_mode_counts_plans_without_executing_them(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode='observe')
+        manager.on_new_request(context())
+        digest = self.tracker.digest('s1')
+        self.tracker.touch('r1', claims=[BlockClaim(7, 0)], keys=(b'k1',), now=0)
+        self.tracker.finish('r1', now=0)
+        self.clock.set(600)
+        manager.on_schedule_end('meta')
+        self.assertEqual(self.gpu_calls, [])
+        self.assertEqual(manager.stats()['observed_plans'], 1)
+        self.assertEqual(self.registry.get(digest).phase, 'gpu')
+        manager.on_schedule_end('meta')
+        self.assertEqual(manager.stats()['observed_plans'], 2)
+
+    def test_enforce_is_the_default_mode(self):
+        self.assertEqual(self.manager.mode, 'enforce')
+        self.assertEqual(self.manager.stats()['mode'], 'enforce')
+
+    def test_invalid_mode_is_rejected(self):
+        for mode in ('', 'on', None, True):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode=mode)
+
     def test_invalid_sessions_are_rejected_without_storing_them(self):
         for value in (5, ['x'], 'x' * 257):
             with self.subTest(value=value), self.assertRaises(ValueError):
