@@ -24,6 +24,11 @@ def fixture(root):
 
 
 class CoreTests(unittest.TestCase):
+    def test_removed_openjev_configuration_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'OpenJEV has been removed'):
+            Config(safety_backend='openjev_06').validate()
+        self.assertEqual(Config().validate().safety_backend, 'disabled')
+
     def test_system_prompt_configuration_is_explicit_bounded_and_valid_unicode(self):
         Config().validate()
         Config(system_prompt='future prompt').validate()
