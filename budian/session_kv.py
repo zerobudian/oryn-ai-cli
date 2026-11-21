@@ -97,6 +97,7 @@ class SessionKVRegistry:
         self._records = {}
         self._next_deadline = float('inf')
         self._expired = 0
+        self._blocked = 0
         self._counters = {'gpu_evictions': 0, 'cpu_evictions': 0,
                           'failed_evictions': 0, 'blocked_records': 0, 'dropped_claims': 0}
 
@@ -284,7 +285,7 @@ class SessionKVRegistry:
                 del self._records[digest]
                 self._expired -= 1
             self._expired = max(0, self._expired)
-        if not pressure and now < self._next_deadline and len(self._records) <= self._limit:
+        if not pressure and now < self._next_deadline and len(self._records) - self._blocked <= self._limit:
             return []
         due = []
         for record in self._records.values():
@@ -324,7 +325,7 @@ class SessionKVRegistry:
                                         keys=record.offload_keys,
                                         reason='pressure' if pressure else 'idle'))
         due.sort(key=lambda plan: (self._records[plan.digest].last_hit, plan.digest))
-        overflow = len(self._records) - self._limit
+        overflow = len(self._records) - self._blocked - self._limit
         if overflow > 0:
             planned = {plan.digest for plan in due}
             extra = sorted((r for r in self._records.values()
@@ -365,7 +366,9 @@ class SessionKVRegistry:
             if not retryable:
                 if not record.blocked:
                     self._counters['blocked_records'] += 1
+                    self._blocked += 1
                 record.blocked = True
+                self._recompute_deadline()
             return
         if plan.layer == 'gpu' and record.phase != 'gpu':
             return
@@ -401,6 +404,7 @@ class SessionKVRegistry:
         self._generation = generation
         self._records.clear()
         self._expired = 0
+        self._blocked = 0
         self._next_deadline = float('inf')
 
     def stats(self):

@@ -165,6 +165,8 @@ class SessionKVRegistry:
 
 未接线时默认不会被构造；接入 spec 时应显式传入模式。
 
+**有界与泄漏保护**：`request_max_age_seconds`（默认 `None`，关闭）会在 `on_schedule_end` 释放超过该时长的活跃请求：先 flush 其缓冲 key，再 `finish`，计数进入 `stale_requests`。`blocked` 记录不计入注册表上限判断，避免长期阻塞拖慢快速路径；非重试失败时会重算最小 deadline。
+
 该包装层没有 import vLLM，也没有注册为 out-of-tree spec；真实接线仍需 vLLM 环境。
 
 失败语义：
@@ -229,6 +231,8 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 17. 网关边界：客户端直接或经 `extra_body` 提交 `kv_transfer_params` 必须返回 400，且不产生上游请求。
 18. 假引擎端到端：按真实回调顺序 `on_new_request → lookup → prepare_load → complete_load → on_schedule_end → on_request_finished` 驱动，覆盖 600/1800 边界、活跃阻止、命中重置、并发同会话、瞬时重试、永久阻塞与 rotate 恢复。
 19. 模式开关：`off` 零簿记、`observe` 只计数不执行、`enforce` 完整执行；非法模式拒绝。
+20. 超龄请求：配置 `request_max_age_seconds` 后，超时请求先 flush 再 finish；默认关闭；非法年龄拒绝。
+21. 有界性：blocked 记录不计入上限判断，且永久失败后最小 deadline 重算。
 
 需要在 GPU 上另行验收（本次不做）：
 

@@ -382,3 +382,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 开关补丁（PR #27）：`SessionAwareManager(mode='off'|'observe'|'enforce')`，默认 `enforce`；`observe` 只计数计划不执行，`off` 纯委托、零簿记。
 
+有界性补丁（PR #28）：`request_max_age_seconds` 可选释放超龄请求（先 flush 再 finish）；blocked 记录不计入注册表上限；永久失败后重算最小 deadline。
+
