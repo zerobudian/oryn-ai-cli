@@ -68,6 +68,27 @@ class HostKVTests(unittest.TestCase):
         memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         with self.assertRaises(ValueError): plan(Config(retention='kv', cpu_kv_cache_gib=60), memory)
 
+    def test_session_kv_mode_selects_the_out_of_tree_spec(self):
+        memory = {'shm_filesystem': 'tmpfs', 'total_bytes': 100 * GIB, 'available_bytes': 90 * GIB, 'shm_free_bytes': 80 * GIB}
+        config = Config(retention='kv', cpu_kv_cache_gib=8, session_kv_mode='observe').validate()
+        extra = plan(config, memory)['engine_options']['kv_transfer_config']['kv_connector_extra_config']
+        self.assertEqual(extra['spec_name'], 'SessionKVOffloadingSpec')
+        self.assertEqual(extra['spec_module_path'], 'budian.session_kv_spec')
+        self.assertEqual(extra['session_kv_mode'], 'observe')
+        self.assertEqual(extra['gpu_cycle_seconds'], 600)
+        self.assertEqual(extra['host_cycle_seconds'], 1800)
+        native = plan(Config(retention='kv', cpu_kv_cache_gib=8), memory)
+        native_extra = native['engine_options']['kv_transfer_config']['kv_connector_extra_config']
+        self.assertEqual(native_extra['spec_name'], 'CPUOffloadingSpec')
+        self.assertNotIn('session_kv_mode', native_extra)
+
+    def test_session_kv_configuration_requires_a_pool_and_retention(self):
+        for kwargs in ({'session_kv_mode': 'observe'},
+                       {'session_kv_mode': 'on'},
+                       {'session_kv_mode': 'observe', 'cpu_kv_cache_gib': 8, 'kv_retention_enabled': False}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Config(**kwargs).validate()
+
     def test_gpu_startup_cap_and_actual_connector_argv(self):
         config = Config(retention='kv', cpu_kv_cache_gib=8, gpu_memory_utilization=.99)
         devices = [gpu(0,'12.0',32768)]

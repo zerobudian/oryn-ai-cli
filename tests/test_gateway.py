@@ -11,6 +11,7 @@ import httpx
 
 from budian.config import Config
 from budian.gateway import create_app, cache_pressure
+from budian.session_kv import SESSION_KEY
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -37,6 +38,26 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def post(self, **extra):
         return await self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "private fixture"}], **extra})
+
+    async def test_server_injects_the_session_param_only_when_enabled(self):
+        self.config.cpu_kv_cache_gib = 8
+        self.config.session_kv_mode = 'observe'
+        response = await self.client.post('/v1/chat/completions',
+                                          json={'messages': [{'role': 'user', 'content': 'x'}]},
+                                          headers={'X-Budian-Session': 'sess-1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.seen[-1].content)['kv_transfer_params'], {SESSION_KEY: 'sess-1'})
+        response = await self.client.post('/v1/chat/completions',
+                                          json={'messages': [{'role': 'user', 'content': 'x'}]})
+        self.assertEqual(response.status_code, 200)
+        generated = json.loads(self.seen[-1].content)['kv_transfer_params'][SESSION_KEY]
+        self.assertEqual(len(generated), 64)
+        self.config.session_kv_mode = 'off'
+        response = await self.client.post('/v1/chat/completions',
+                                          json={'messages': [{'role': 'user', 'content': 'x'}]},
+                                          headers={'X-Budian-Session': 'sess-1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('kv_transfer_params', json.loads(self.seen[-1].content))
 
     async def test_client_supplied_engine_fields_are_rejected_before_the_engine(self):
         for extra in ({'kv_transfer_params': {'_oryn_session': 'forged'}},

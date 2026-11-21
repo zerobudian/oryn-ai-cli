@@ -102,6 +102,14 @@ def source_contract(root):
                     'matched': all(x in offload_scheduler for x in (
                         'self.manager.on_schedule_end(', 'self.manager.prepare_load(',
                         'self.manager.complete_load(', 'self.manager.on_request_finished('))})
+    cpu_spec = (root / 'vllm/v1/kv_offload/cpu/spec.py').read_text()
+    spec_factory = (root / 'vllm/v1/kv_offload/factory.py').read_text()
+    results.append({'symbol': 'per-session KV: out-of-tree spec extends CPUOffloadingSpec',
+                    'matched': 'class CPUOffloadingSpec(OffloadingSpec):' in cpu_spec
+                    and 'def get_manager(' in cpu_spec})
+    results.append({'symbol': 'per-session KV: offloading spec can be loaded from a module path',
+                    'matched': 'spec_module_path = extra_config.get("spec_module_path")' in spec_factory
+                    and 'getattr(spec_module, spec_name)' in spec_factory})
     return results
 
 
