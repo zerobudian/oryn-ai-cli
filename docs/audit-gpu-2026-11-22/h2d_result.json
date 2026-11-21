@@ -1,0 +1,6 @@
+{
+  "before": {"cpu_to_gpu_bytes": 0, "gpu_to_cpu_bytes": 2179465216},
+  "after_12_unique_prompts": {"cpu_to_gpu_bytes": 0, "gpu_to_cpu_bytes": 6712459264},
+  "replay_prompt_0": {"status": 200, "seconds": 0.86, "cpu_to_gpu_bytes": 322043904, "gpu_to_cpu_bytes": 6712459264},
+  "note": "12 distinct ~5K-token sessions filled GPU prefix cache; replay of the first session hit the CPU tier and loaded 322MB back to GPU. Spec was in observe mode; native connector performed transfers."
+}
