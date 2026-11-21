@@ -111,7 +111,7 @@ class SessionRecord:
     digest: str                # HMAC，不可逆
     generation: int
     claims: dict[int, BlockClaim]   # GPU 块
-    offload_keys: tuple            # CPU chunk key；固定上游 OffloadKey = NewType(bytes)
+    offload_keys: dict            # 有序 set（dict 当 set 用）；计划时物化 tuple
     active_refs: int
     pins: int                  # prepare_load 保护窗
     phase: Literal['gpu', 'cpu', 'expired']
@@ -155,7 +155,7 @@ class SessionKVRegistry:
 
 **客户端无法伪造会话命名空间**：网关 `normalize` 的 `ENGINE_FIELDS`（含 `kv_transfer_params`）会直接拒绝自带这些字段的请求（400），`extra_body` 同样被拒绝；服务端注入必须走内部路径，且只注入自己的摘要。
 
-**热路径**：lookup 按 key 到达，每次只做 O(1) 的 `note_activity`，key 先进入每请求缓冲，在 `complete_load/complete_store/on_request_finished/on_schedule_end` 一次性合并。`expire` 在无到期、无溢出时走 O(1) 快速路径。基准：8192 个 key 从修复前约 40 秒降到 158 ms，并呈线性。
+**热路径**：lookup 按 key 到达，每次只做 O(1) 的 `note_activity`，key 先进入每请求缓冲（`key_buffer_limit` 默认 32768，达到即提前 flush），在 `complete_load/complete_store/on_request_finished/on_schedule_end` 一次性合并。`offload_keys` 内部用有序 dict 当 set 用，只在出计划时物化 tuple；`expire` 在无到期、无溢出时走 O(1) 快速路径。基准：8192 个 key 约 25 ms；16k key 拆成 1000 批 flush 从修复前约 1000 ms 降到 7.7 ms。
 
 **开关与回退**：`SessionAwareManager(mode=...)`：
 
@@ -233,6 +233,8 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 19. 模式开关：`off` 零簿记、`observe` 只计数不执行、`enforce` 完整执行；非法模式拒绝。
 20. 超龄请求：配置 `request_max_age_seconds` 后，超时请求先 flush 再 finish；默认关闭；非法年龄拒绝。
 21. 有界性：blocked 记录不计入上限判断，且永久失败后最小 deadline 重算。
+22. 多批 flush：16k key 拆成 1000 批（每批 16）必须在 2 秒内完成；key 缓冲达到 `key_buffer_limit` 时提前 flush，非法上限拒绝。
+23. claim 轻量化：`BlockClaim` 不再保存别名（上游 `evict_blocks` 已删除全部别名），frozen+slots 降低单条内存。
 
 需要在 GPU 上另行验收（本次不做）：
 

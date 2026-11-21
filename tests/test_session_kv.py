@@ -14,8 +14,8 @@ class Clock:
         self.now = value
 
 
-def claim(block_id, generation=0, aliases=()):
-    return BlockClaim(block_id=block_id, generation=generation, aliases=aliases)
+def claim(block_id, generation=0):
+    return BlockClaim(block_id=block_id, generation=generation)
 
 
 class SessionKVRegistryTests(unittest.TestCase):
@@ -196,7 +196,7 @@ class SessionKVRegistryTests(unittest.TestCase):
     def test_offload_keys_accept_connector_bytes_and_reject_empty_values(self):
         self.registry.begin('a', now=0)
         record = self.registry.hit('a', now=0, keys=(b'\x00\x01', 'k', 3))
-        self.assertEqual(record.offload_keys, (b'\x00\x01', 'k', 3))
+        self.assertEqual(tuple(record.offload_keys), (b'\x00\x01', 'k', 3))
         for keys in (('',), (b'',), (True,), (None,), (['nested'],)):
             with self.subTest(keys=keys), self.assertRaises(ValueError):
                 self.registry.hit('a', now=0, keys=keys)
@@ -240,11 +240,10 @@ class SessionKVRegistryTests(unittest.TestCase):
 
     def test_stats_never_expose_claims_or_deadlines(self):
         self.registry.begin('a', now=0)
-        self.registry.hit('a', [claim(1, aliases=('secret-alias',))], now=0)
+        self.registry.hit('a', [claim(1)], now=0)
         self.registry.finish('a', now=0)
         self.registry.expire(600)
         payload = repr(self.registry.stats())
-        self.assertNotIn('secret-alias', payload)
         self.assertNotIn('deadline', payload)
         self.assertEqual(set(self.registry.stats()) - {'records', 'busy_records', 'phases'},
                          {'gpu_evictions', 'cpu_evictions', 'failed_evictions', 'blocked_records', 'dropped_claims'})
@@ -264,8 +263,6 @@ class SessionKVRegistryTests(unittest.TestCase):
             claim(-1)
         with self.assertRaises(ValueError):
             claim(1, generation=-1)
-        with self.assertRaises(ValueError):
-            claim(1, aliases=('',))
         with self.assertRaises(ValueError):
             self.registry.complete('not-a-plan', True)
         with self.assertRaises(ValueError):
@@ -290,7 +287,7 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.registry.finish('a', now=0)
         record = self.registry.note_activity('a', now=100)
         self.assertEqual(list(record.claims), [1])
-        self.assertEqual(record.offload_keys, (b'k1',))
+        self.assertEqual(tuple(record.offload_keys), (b'k1',))
         self.assertEqual(record.gpu_deadline, 700)
         self.assertEqual(record.cpu_deadline, 1900)
         self.assertEqual(record.fail_count, 0)
@@ -301,7 +298,7 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.registry.hit('a', [claim(2)], now=0, keys=(b'k2', b'k1'))
         record = self.registry.get('a')
         self.assertEqual(sorted(record.claims), [1, 2])
-        self.assertEqual(record.offload_keys, (b'k1', b'k2'))
+        self.assertEqual(tuple(record.offload_keys), (b'k1', b'k2'))
 
     def test_note_activity_ignores_an_unknown_session(self):
         self.assertIsNone(self.registry.note_activity('missing', now=0))
@@ -312,7 +309,7 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.registry.finish('a', now=0)
         record = self.registry.touch('a', [claim(2)], now=500, keys=('k2', 'k1'))
         self.assertEqual(sorted(record.claims), [1, 2])
-        self.assertEqual(record.offload_keys, ('k1', 'k2'))
+        self.assertEqual(tuple(record.offload_keys), ('k1', 'k2'))
         self.assertEqual(record.gpu_deadline, 1100)
         self.assertEqual(record.cpu_deadline, 2300)
 

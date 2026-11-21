@@ -26,7 +26,7 @@ class SessionAwareManager:
     """Compose session tracking with a native OffloadingManager."""
 
     def __init__(self, native, tracker, executor, clock, hit_names=('HIT',), mode='enforce',
-                 request_max_age_seconds=None):
+                 request_max_age_seconds=None, key_buffer_limit=32768):
         if not isinstance(tracker, SessionRequestTracker):
             raise ValueError('tracker must be a SessionRequestTracker')
         if not isinstance(executor, SessionEvictionExecutor):
@@ -41,6 +41,8 @@ class SessionAwareManager:
                     or not math.isfinite(request_max_age_seconds)
                     or request_max_age_seconds <= 0):
                 raise ValueError('request_max_age_seconds must be a positive finite number or None')
+        if isinstance(key_buffer_limit, bool) or not isinstance(key_buffer_limit, int) or key_buffer_limit <= 0:
+            raise ValueError('key_buffer_limit must be a positive integer')
         for name in _REQUIRED:
             if not callable(getattr(native, name, None)):
                 raise ValueError(f'native manager is missing {name}()')
@@ -53,6 +55,7 @@ class SessionAwareManager:
         self._hit_names = hit_names
         self._mode = mode
         self._max_age = request_max_age_seconds
+        self._buffer_limit = key_buffer_limit
         self._pending = {}
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0, 'stale_requests': 0}
 
@@ -107,6 +110,8 @@ class SessionAwareManager:
         for key in keys:
             buffer.setdefault(key, None)
         self._counters['buffered_keys'] += len(buffer) - before
+        if len(buffer) >= self._buffer_limit:
+            self._flush(req_id)
 
     def _flush(self, req_id, now=None):
         keys = self._pending.pop(req_id, None)

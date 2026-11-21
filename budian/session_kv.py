@@ -19,28 +19,29 @@ SESSION_KEY = '_oryn_session'
 
 
 def _finite(name, value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if type(value) not in (int, float):
         raise ValueError(f'{name} must be a finite number')
-    if math.isnan(value) or math.isinf(value):
+    value = float(value)
+    if not math.isfinite(value):
         raise ValueError(f'{name} must be a finite number')
-    return float(value)
+    return value
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BlockClaim:
-    """A physical block reported by the connector, with its cache aliases."""
+    """A physical block reported by the connector.
+
+    The pinned ``BlockPool.evict_blocks`` removes every alias of a block id,
+    so no per-alias bookkeeping is needed here.
+    """
     block_id: int
     generation: int
-    aliases: tuple = ()
 
     def __post_init__(self):
-        if isinstance(self.block_id, bool) or not isinstance(self.block_id, int) or self.block_id < 0:
+        if type(self.block_id) is not int or self.block_id < 0:
             raise ValueError('block_id must be a non-negative integer')
-        if isinstance(self.generation, bool) or not isinstance(self.generation, int) or self.generation < 0:
+        if type(self.generation) is not int or self.generation < 0:
             raise ValueError('generation must be a non-negative integer')
-        for alias in self.aliases:
-            if not isinstance(alias, str) or not alias:
-                raise ValueError('aliases must be non-empty strings')
 
 
 @dataclass
@@ -48,7 +49,7 @@ class SessionRecord:
     digest: str
     generation: int
     claims: dict = field(default_factory=dict)
-    offload_keys: tuple = ()
+    offload_keys: dict = field(default_factory=dict)
     active_refs: int = 0
     pins: int = 0
     phase: str = 'gpu'
@@ -157,6 +158,7 @@ class SessionKVRegistry:
             # A new request restarts the session; old claims are gone.
             record.phase = 'gpu'
             record.claims = {}
+            record.offload_keys = {}
             record.last_hit = now
             record.gpu_deadline = now + self._gpu_seconds
             record.cpu_deadline = now + self._host_seconds
@@ -198,8 +200,8 @@ class SessionKVRegistry:
                 self._counters['dropped_claims'] += 1
                 continue
             record.claims[claim.block_id] = claim
-        if keys:
-            record.offload_keys = tuple(dict.fromkeys((*record.offload_keys, *keys)))
+        for key in keys:
+            record.offload_keys.setdefault(key, None)
 
     def hit(self, digest, claims=(), now=None, keys=()):
         """Record a prefix hit or a successful CPU load.
@@ -220,6 +222,7 @@ class SessionKVRegistry:
         if record.phase == 'expired':
             record.phase = 'gpu'
             record.claims = {}
+            record.offload_keys = {}
             self._expired = max(0, self._expired - 1)
         self._merge(record, claims, keys)
         record.generation = self._generation
@@ -257,7 +260,9 @@ class SessionKVRegistry:
         """Mark real activity in O(1) without merging ownership.
 
         Connector lookups arrive per key; calling this once per key must not
-        copy the claim map or rebuild the key tuple.
+        copy the claim map or rebuild the key tuple. The cached earliest
+        deadline is a lower bound, so moving this record's deadlines forward
+        needs no update here; a later sweep recomputes it.
         """
         record = self._records.get(digest)
         if record is None:
@@ -267,7 +272,6 @@ class SessionKVRegistry:
         record.gpu_deadline = now + self._gpu_seconds
         record.cpu_deadline = now + self._host_seconds
         record.fail_count = 0
-        self._advance(record)
         return record
 
     def expire(self, now=None, pressure=False):
@@ -322,7 +326,7 @@ class SessionKVRegistry:
                     continue
                 due.append(EvictionPlan(digest=record.digest, layer='cpu',
                                         generation=self._generation,
-                                        keys=record.offload_keys,
+                                        keys=tuple(record.offload_keys),
                                         reason='pressure' if pressure else 'idle'))
         due.sort(key=lambda plan: (self._records[plan.digest].last_hit, plan.digest))
         overflow = len(self._records) - self._blocked - self._limit
@@ -334,7 +338,7 @@ class SessionKVRegistry:
             for record in extra[:overflow]:
                 payload = ({'block_ids': tuple(sorted(claim.block_id for claim in record.claims.values()
                                                       if claim.generation == self._generation))}
-                           if record.phase == 'gpu' else {'keys': record.offload_keys})
+                           if record.phase == 'gpu' else {'keys': tuple(record.offload_keys)})
                 due.append(EvictionPlan(digest=record.digest, layer=record.phase,
                                         generation=self._generation,
                                         reason='overflow', **payload))
@@ -384,7 +388,7 @@ class SessionKVRegistry:
         else:
             record.phase = 'expired'
             record.claims = {}
-            record.offload_keys = ()
+            record.offload_keys = {}
             record.cpu_deadline = now
             self._expired += 1
             self._counters['cpu_evictions'] += 1
