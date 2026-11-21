@@ -219,6 +219,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 15. 随机序列不变量：begin/finish/hit/touch/pin/unpin/expire/complete/rotate 的 20 组种子、每组 400 步，断言不产生活跃/阻塞/过期计划、计划与归属一致、代次一致；同种子可重放。
 16. 热路径回归：8192 个 key 的逐 key lookup + 一次 flush 必须在 5 秒内完成（修复前约 40 秒），并断言整步只触发一次合并。
 17. 网关边界：客户端直接或经 `extra_body` 提交 `kv_transfer_params` 必须返回 400，且不产生上游请求。
+18. 假引擎端到端：按真实回调顺序 `on_new_request → lookup → prepare_load → complete_load → on_schedule_end → on_request_finished` 驱动，覆盖 600/1800 边界、活跃阻止、命中重置、并发同会话、瞬时重试、永久阻塞与 rotate 恢复。
 
 需要在 GPU 上另行验收（本次不做）：
 

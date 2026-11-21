@@ -378,3 +378,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 热路径补丁（PR #25）：lookup 改为 O(1) `note_activity` + 每请求 key 缓冲、每步一次合并；`expire` 增加最小 deadline 快速路径；`hit` 改为合并而非替换；基准 8192 key 从约 40 秒降到 158 ms。另确认网关 `ENGINE_FIELDS` 已拒绝客户端提交 `kv_transfer_params`，无需新增剥离代码。
 
+端到端合同补丁（PR #26）：`tests/test_session_kv_engine.py` 用假引擎按真实回调顺序驱动，覆盖 600/1800 边界、活跃阻止、命中重置、并发同会话、瞬时失败重试、永久失败阻塞与 rotate 恢复。仍为纯 CPU、无 vLLM 依赖。
+
