@@ -95,9 +95,22 @@ def plan(config, memory=None):
     return {'enabled': True, 'cpu_bytes': budget,
             'storage_medium': 'ram_backed_shm' if memory.get('shm_filesystem') in ('tmpfs', 'ramfs') else 'shm_unverified',
             'engine_options': {'kv_transfer_config': {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
-                'kv_connector_extra_config': {'spec_name': 'CPUOffloadingSpec', 'cpu_bytes_to_use': budget, 'eviction_policy': 'lru', 'offload_prompt_only': False}}},
+                'kv_connector_extra_config': _connector_config(config, budget)}},
             'gpu_cycle_seconds': config.gpu_kv_cycle_seconds, 'host_cycle_seconds': config.host_kv_cycle_seconds,
             'semantics': 'native block offload/load and LRU, bounded pool with global generation cleanup'}
+
+
+def _connector_config(config, budget):
+    extra = {'cpu_bytes_to_use': budget, 'eviction_policy': 'lru', 'offload_prompt_only': False}
+    if config.session_kv_mode == 'off':
+        extra['spec_name'] = 'CPUOffloadingSpec'
+        return extra
+    extra.update({'spec_name': 'SessionKVOffloadingSpec',
+                  'spec_module_path': 'budian.session_kv_spec',
+                  'session_kv_mode': config.session_kv_mode,
+                  'gpu_cycle_seconds': config.gpu_kv_cycle_seconds,
+                  'host_cycle_seconds': config.host_kv_cycle_seconds})
+    return extra
 
 
 def gpu_utilization(config, devices):

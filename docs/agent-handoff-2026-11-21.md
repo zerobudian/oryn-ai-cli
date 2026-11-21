@@ -388,3 +388,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 清理补丁（PR #30）：`blocked_records` 改为实时值并新增 `blocked_total`；`forget()` 同步阻塞/过期计数；observe 使用 `plan_only` 不迁移 phase；isolated lookup 不缓冲；`__getattr__` 缺失 native 时抛 `AttributeError`。
 
+接入补丁（PR #31）：新增 `session_kv_mode`（off/observe/enforce）与 `budian/session_kv_spec.py`（失败回退原生）；`host_kv.plan` 按模式选择 spec；网关在 normalize 后注入 `_oryn_session`；工厂 `build_session_manager` 负责参数校验与 enforce 前置条件。尚无 GPU block 桥接与 CPU 逐 key 回收，enforce 会在工厂处回退。
+

@@ -27,6 +27,7 @@ from .request_budget import backend_token_count, estimated_prompt, prompt_budget
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
 from .backends import selected, memory_kv_enabled
 from .constitutional_prompt import render_system_prompt
+from .session_kv import SESSION_KEY
 from . import anthropic_messages as anthropic
 
 
@@ -770,6 +771,13 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
         try:
             if caching:
                 body["cache_salt"] = hmac.new(salt_secret, session.encode(), hashlib.sha256).hexdigest()
+                if config.session_kv_mode != 'off':
+                    # Injected after normalize, which rejects client ENGINE_FIELDS.
+                    params = body.get("kv_transfer_params")
+                    if not isinstance(params, dict):
+                        params = {}
+                    params[SESSION_KEY] = session
+                    body["kv_transfer_params"] = params
             for message in body.get("messages", []):
                 if isinstance(message.get("content"), list):
                     for part in message["content"]:

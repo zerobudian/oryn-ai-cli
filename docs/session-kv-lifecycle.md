@@ -178,6 +178,14 @@ class SessionKVRegistry:
 - `SessionRequestTracker.start` 对同一 req_id + 同一会话幂等（引擎重试不会打断 connector）；同一 req_id 绑定不同会话是编程错误，直接报错。
 - connector 必须在所有终止路径调用 `finish`（`finally`），否则 `active_refs` 泄漏、该会话永不回收。
 
+## 6.2 接入方式（已编码，未在真实 engine 验证）
+
+- 配置 `session_kv_mode = off | observe | enforce`，默认 `off`；非 `off` 要求启用 CPU 池与 KV retention。
+- `host_kv.plan` 在非 `off` 时把 spec 切到 `SessionKVOffloadingSpec`（`budian.session_kv_spec`），并把模式、GPU/CPU 周期写入 `kv_connector_extra_config`。
+- spec 构建失败或参数非法时记录异常并返回原生 `CPUOffloadingManager`，服务继续以普通 CPU offload 运行。
+- 网关在 `normalize` 之后注入 `kv_transfer_params['_oryn_session'] = 会话原值`（`normalize` 已拒绝客户端提交的 ENGINE_FIELDS）。
+- `enforce` 需要绑定 GPU block evictor 与 CPU 逐 key 回收；当前未提供，工厂会拒绝构建并回退原生。
+
 ## 7. Sweep 执行顺序（实现时）
 
 1. 准入/调度安全点取得锁。
@@ -238,6 +246,9 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 22. 多批 flush：16k key 拆成 1000 批（每批 16）必须在 2 秒内完成；key 缓冲达到 `key_buffer_limit` 时提前 flush，非法上限拒绝。
 23. claim 轻量化：`BlockClaim` 不再保存别名（上游 `evict_blocks` 已删除全部别名），frozen+slots 降低单条内存。
 24. 指标与清理：`blocked_records` 为实时值、`blocked_total` 为累计值；`forget()` 同步计数并重算 deadline；observe 使用 `plan_only` 不迁移 phase / 不 prune；isolated lookup 不缓冲 key；缺失 native 时抛 `AttributeError`。
+25. 接入 wiring：`session_kv_mode=observe` 时 `host_kv.plan` 选择 `SessionKVOffloadingSpec` 并写入模式与周期；默认 `off` 保持原生 spec；非法模式、缺 CPU 池或缺 retention 均拒绝。
+26. 工厂：observe 无需 evictor；enforce 缺任一 evictor 拒绝；周期/缓冲/超龄参数透传；非法参数拒绝。
+27. 网关注入：启用时转发体携带 `kv_transfer_params['_oryn_session']`，无会话头时注入 64 位随机值；关闭时不注入；客户端自带 ENGINE_FIELDS 仍返回 400。
 
 需要在 GPU 上另行验收（本次不做）：
 
@@ -252,7 +263,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 |---|---|---|---|
 | P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
 | P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
-| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **组合层已实现**（`session_kv_manager.py`，fake 测试）；spec 注册与 GPU 块归属未做 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **spec 注册、配置开关、网关注入已编码**；GPU block 桥接与 CPU 逐 key 回收未完成 |
 | P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
 
 ## 12. 明确不做的事

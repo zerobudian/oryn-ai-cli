@@ -101,6 +101,7 @@ class Config:
     host_ram_reserve_gib: float | None = None
     gpu_kv_cycle_seconds: int = 600
     host_kv_cycle_seconds: int = 1800
+    session_kv_mode: str = "off"
     evidence_path: str = "evidence.json"
     state_dir: str = ".budian"
     safety_url: str | None = None
@@ -153,6 +154,13 @@ class Config:
             raise ValueError('kv_retention_enabled must be boolean')
         if self.cpu_kv_cache_gib != 0 and not self.kv_retention_enabled:
             raise ValueError('CPU KV offload requires enabled KV retention')
+        if self.session_kv_mode not in {'off', 'observe', 'enforce'}:
+            raise ValueError('session_kv_mode must be off, observe or enforce')
+        if self.session_kv_mode != 'off':
+            if self.cpu_kv_cache_gib == 0:
+                raise ValueError('session KV requires an enabled CPU KV pool')
+            if not self.kv_retention_enabled:
+                raise ValueError('session KV requires KV retention')
         if self.retention in ('zdr', 'kv') and self.safety_backend != 'disabled':
             raise ValueError('ZDR mode cannot enable the safety module')
         if self.admission_max_concurrency is not None and (type(self.admission_max_concurrency) is not int or
