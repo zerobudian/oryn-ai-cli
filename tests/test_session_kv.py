@@ -265,6 +265,34 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertEqual(registry.get('a').cpu_deadline, 1800)
 
 
+    def test_touch_merges_ownership_and_restarts_both_clocks(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0, keys=('k1',))
+        self.registry.finish('a', now=0)
+        record = self.registry.touch('a', [claim(2)], now=500, keys=('k2', 'k1'))
+        self.assertEqual(sorted(record.claims), [1, 2])
+        self.assertEqual(record.offload_keys, ('k1', 'k2'))
+        self.assertEqual(record.gpu_deadline, 1100)
+        self.assertEqual(record.cpu_deadline, 2300)
+
+    def test_touch_drops_an_old_generation_claim_and_keeps_existing_ones(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        record = self.registry.touch('a', [claim(9, generation=5)], now=1)
+        self.assertEqual(sorted(record.claims), [1])
+        self.assertEqual(self.registry.stats()['dropped_claims'], 1)
+
+    def test_touch_ignores_an_unknown_session(self):
+        self.assertIsNone(self.registry.touch('missing', [claim(1)], now=0))
+
+    def test_touch_validation_matches_hit(self):
+        self.registry.begin('a', now=0)
+        with self.assertRaises(ValueError):
+            self.registry.touch('a', now=float('inf'))
+        with self.assertRaises(ValueError):
+            self.registry.touch('a', keys=('',), now=0)
+
+
 class EvictionPlanTests(unittest.TestCase):
     def test_plans_are_immutable_values(self):
         plan = EvictionPlan(digest='a', layer='gpu', generation=1, block_ids=(2, 3))

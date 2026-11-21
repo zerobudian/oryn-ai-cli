@@ -128,7 +128,8 @@ GPU 块 ID 与 CPU offload key 必须分开保存：GPU 回收后块 ID 失效�
 ```python
 class SessionKVRegistry:
     def begin(self, digest, now) -> SessionRecord
-    def hit(self, digest, claims, now) -> None
+    def hit(self, digest, claims, now, keys=()) -> None      # 全量替换（请求完成）
+    def touch(self, digest, claims, now, keys=()) -> None    # 增量合并（按 key 的 lookup/load）
     def finish(self, digest, now) -> None
     def expire(self, now, pressure=False) -> list[EvictionPlan]
     def complete(self, plan, success, now) -> None
@@ -214,7 +215,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 |---|---|---|---|
 | P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
 | P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
-| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | 未开始 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **接口调研完成**（见第 13 节）；适配器未实现 |
 | P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
 
 ## 12. 明确不做的事
@@ -228,7 +229,9 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 ## 13. 待决问题（需要证据，不能猜）
 
-1. `BlockPool.evict_blocks` 对 `cached_block_hashes_by_block` 多别名块的实际语义，需要在固定 commit 上跑 CPU 用例确认。
-2. CPU 层安全移除的入口：`CPUOffloadingManager` 是否暴露可按 chunk 组移除且维护计数的公共方法。
-3. 多 engine 场景下会话状态的归属查询接口。
-4. MTP/SWA 混合分组下 partial tail 的块归属是否完整。
+以下结论来自固定 commit `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77` 的源码阅读，不是运行结果。
+
+1. **已答：多别名块的安全失效。** `block_pool.py:182` 的 `cached_block_hashes_by_block` 是 `dict[int, set[BlockHashWithGroupId]]`；`evict_blocks`（811 行）经 `_maybe_evict_cached_block` → `_remove_cached_block_hashes` 删除该块的全部别名，`ref_cnt > 0` 时只去哈希、不释放块。因此按块 ID 调用是安全的，不需要在执行层自行分组别名。
+2. **已答：CPU 层没有公开的单 key 移除接口。** `CPUOffloadingManager` 只暴露整池 `reset_cache()`（`cpu/manager.py:446`）；`LRUCachePolicy.evict(n, protected)`（`cpu/policies/lru.py:115`）按 LRU 在“非保护”集合里选 n 个，不能指定目标 key。真正的逐 key 移除需要子类在 `manager.lock` 内校验 `chunk.ref_cnt == 0`，然后调用 `policy.remove(key)`、`_free_chunk(chunk)`、递减 `_num_evictable_cache_chunks`、同步 `counts` 并发出事件。这会耦合私有成员，必须绑定精确文件哈希并在不匹配时拒绝启用。这是 P0.3 的具体工作项。
+3. **未答：多 engine 场景下会话状态的归属查询接口。** 需要真实 DP 引擎观察，当前无法从源码单独确定。
+4. **部分已答：partial tail/分组。** 固定上游的 offloading scheduler 已负责 `_build_partial_tail_store_jobs`、`_build_aligned_boundary_store_jobs` 与分组作业；适配器应直接消费其作业 key，不应重新推导布局。仍需真实 SWA/MTP 引擎测试确认覆盖。
