@@ -78,7 +78,7 @@ oryn stop
 | 在有限显存里选择精度 | 提供 MXFP4／MXFP8／BF16 显式混合精度路径，KV Cache 精度单独配置；是否适合由实际模块、kernel 和质量验证决定 |
 | 面向消费级与低成本云 GPU | 推荐 RTX 4090 使用 INT4，RTX 5090／RTX PRO 6000 Blackwell 使用 FP4；Ada 当前走上游兼容路径，实际可用性及性能需验证 |
 | 决定请求如何留存 | 默认 ZDR，另有仅 KV 和日志＋KV 模式；按周期及资源压力管理缓存 |
-| 在本地做前置判断 | 可选 OpenJev／decider 进程内决策，不调用分类 API；未完成或超时默认放行 |
+| 在本地做前置判断 | 可选 decider 进程内决策，不调用分类 API；未完成或超时默认放行，默认关闭 |
 | 看清改动是否有效 | 提供代码审查、性能与质量采集工具，把已实现、估算和实际测量分开记录 |
 
 这些是软件提供的能力和入口。真实主模型、128K 长上下文、视觉、MTP 与 GPU 提速仍需对应权重及环境验证；未测量的收益不会写成已实现的性能指标。
@@ -110,7 +110,7 @@ HF 和 MC 的仓库命名、版本可能不同，MC 地址必须单独填写，�
 
 长期方向遵循 [不点 AI 宪法与项目精神总纲](docs/constitution.md)：理解人的真实目标，用证据修正判断，把能做的事完成。
 
-工程上参考 [vLLM](https://github.com/vllm-project/vllm)、[NVIDIA 架构文档](docs/rtx-architecture-optimization.md)、[OpenJev](https://github.com/IamBusy/OpenJev-Vision) 和 [decider](https://github.com/Mapika/decider)。我们保留来源、许可证与修改说明，依据实际模型决定采用方式。完整上游源码及精确版本见 [upstream/](upstream/README.md)。
+工程上参考 [vLLM](https://github.com/vllm-project/vllm)、[NVIDIA 架构文档](docs/rtx-architecture-optimization.md) 和 [decider](https://github.com/Mapika/decider)。我们保留来源、许可证与修改说明，依据实际模型决定采用方式。完整上游源码及精确版本见 [upstream/](upstream/README.md)。
 
 本仓库负责推理架构、权重转换与混合精度、CLI/API、缓存、本地决策和验证工具。总纲中的训练与 Agent 精神是共同参考；SFT 数据生产、LoRA 训练执行和 Agent 工作流不属于本仓库的实现范围。
 
@@ -145,7 +145,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 
-OpenJev-0.6B / decider-0.8b 是可关闭的本地进程内决策模块，不调用分类 HTTP API。及时结果按判定执行；未完成/超时默认放行，丢弃迟到结果，限制后台执行槽位。模型故障单独报错；主推理超时仍返回 504。CPU 实测、已知误判和时延见 [决策报告](docs/gpu-and-local-decision.md)。
+OpenJEV 集成已移除；原有配置若选择了 `openjev_06` 会明确报配置错误，不会静默启用其他模型。decider-0.8b 仍是默认关闭、可选的本地进程内决策模块，不调用分类 HTTP API；超时默认放行。其分类范围、偏差与误判尚未在目标场景验收。历史 CPU 实测及局限见 [决策报告](docs/gpu-and-local-decision.md)。
 
 Ada、Blackwell SM100/SM120 和 portable 配置族分别保留；调度值是可调候选，不宣称未经实测的收益。FP8 KV 与权重 MXFP8 独立配置，显式 BF16 KV 使用 bfloat16。视觉/MTP 可配置启用，仍需实际权重支持。
 

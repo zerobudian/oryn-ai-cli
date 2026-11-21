@@ -119,6 +119,8 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if self.safety_backend == 'openjev_06':
+            raise ValueError('OpenJEV has been removed; set safety_backend to disabled in the configuration file')
         if type(self.system_prompt_enabled) is not bool or not isinstance(self.system_prompt, str):
             raise ValueError('system prompt settings require a boolean switch and text')
         try:
@@ -274,7 +276,7 @@ class Config:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value or not value.replace("_", "").isalnum()):
                 raise ValueError(f"invalid {name}")
-        if self.safety_backend not in {"disabled", "openjev_06", "decider_08"}:
+        if self.safety_backend not in {"disabled", "decider_08"}:
             raise ValueError("invalid local safety_backend")
         if self.safety_device != "cpu" and not (isinstance(self.safety_device, str) and self.safety_device.startswith("cuda:") and self.safety_device[5:].isdigit()):
             raise ValueError("safety_device must be cpu or cuda:<logical index>")

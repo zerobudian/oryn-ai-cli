@@ -11,7 +11,7 @@
 | vLLM | 插件/控制层所依赖的独立推理框架；完整上游源码归档保留全部平台实现 | licenses/vLLM-Apache-2.0.txt |
 | MLX / MLX-LM | Apple 可选推理依赖，MIT；不随本项目 wheel 捆绑运行时或权重 | budian/licenses/MLX-LM-MIT.txt 及各包原始许可 |
 | MLX-VLM | Apple 可选视觉推理依赖，MIT；不捆绑运行时、权重 | budian/licenses/MLX-VLM-MIT.txt |
-| IamBusy/OpenJev-Vision | budian/openjev06.py 改编了其提示/读出与 uncached scalar-head 路径；修改点写在 NOTICE 与第三方声明中 | licenses/OpenJev-Apache-2.0.txt |
+| IamBusy/OpenJev-Vision | 历史版本曾改编其提示/读出与 uncached scalar-head 路径；集成已移除，原始归档和许可仍保留 | licenses/OpenJev-Apache-2.0.txt |
 | Mapika/decider | 可选本地决策 SDK，不是远程分类 API | licenses/decider-Apache-2.0.txt |
 
 精确来源 commit 与原始 LICENSE 字节 SHA256 见 licenses/SOURCES.json。完整上游 tar 仍保留其所有内嵌第三方文件和声明；这里只复制顶层授权供检索，并不意味着其他嵌套组件统一变成 Apache-2.0。当前固定 vLLM 快照未找到单独命名的 NOTICE 文件；没有伪造该文件或删除其源码内版权头。

@@ -118,6 +118,7 @@ def main():
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
     with zipfile.ZipFile(wheel) as archive:
+        check('removed OpenJEV adapter absent from wheel', 'budian/openjev06.py' not in archive.namelist())
         check('wheel contains exact current code', all(archive.read('budian/'+p.name) == p.read_bytes() for p in sources))
         check('wheel original Apache license preserved', any(n.endswith('/licenses/LICENSE') and archive.read(n) == (project/'LICENSE').read_bytes() for n in archive.namelist()))
         check('wheel upstream local decision license preserved', archive.read('budian/licenses/OpenJev-Apache-2.0.txt') == (project/'budian/licenses/OpenJev-Apache-2.0.txt').read_bytes())
@@ -125,6 +126,7 @@ def main():
         check('wheel MLX-VLM MIT license preserved', archive.read('budian/licenses/MLX-VLM-MIT.txt') == (project/'budian/licenses/MLX-VLM-MIT.txt').read_bytes())
         check('wheel CPU patch recipe matches source', archive.read('budian/patches/av-cpu-costs.json') == (project/'budian/patches/av-cpu-costs.json').read_bytes())
     with tarfile.open(sdist) as archive:
+        check('removed OpenJEV adapter absent from sdist', f'oryn_ai_cli-{version}/budian/openjev06.py' not in archive.getnames())
         check('sdist contains exact current code', all(archive.extractfile(f'oryn_ai_cli-{version}/budian/'+p.name).read() == p.read_bytes() for p in sources))
         check('sdist includes exact current delivery and validation tools', all(archive.extractfile(f'oryn_ai_cli-{version}/tools/'+p.name).read() == p.read_bytes() for p in (project/'tools').glob('*.py')))
     result = subprocess.run([sys.executable,'-m','pip','check'],capture_output=True,text=True,timeout=30)

@@ -204,7 +204,7 @@ def main():
     server.add_argument("--api-compatibility", choices=["compatible", "strict"])
     server.add_argument("--verification-mode", choices=["standard", "verified"])
     server.add_argument("--performance-profile", choices=["auto", "portable", "ada", "blackwell_sm100", "blackwell_sm120"])
-    server.add_argument("--safety-backend", choices=["disabled", "openjev_06", "decider_08"])
+    server.add_argument("--safety-backend", choices=["disabled", "decider_08"])
     server.add_argument("--enable-mtp", dest="mtp_enabled", action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--mtp-draft-tokens", type=int)
     server.add_argument("--enable-adaptive-verification", dest="mtp_adaptive_verification", action=argparse.BooleanOptionalAction, default=None)
