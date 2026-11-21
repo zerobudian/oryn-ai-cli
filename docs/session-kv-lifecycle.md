@@ -111,7 +111,7 @@ class SessionRecord:
     digest: str                # HMAC，不可逆
     generation: int
     claims: dict[int, BlockClaim]   # GPU 块
-    offload_keys: tuple            # CPU chunk key，与 block_id 是两套命名空间
+    offload_keys: tuple            # CPU chunk key；固定上游 OffloadKey = NewType(bytes)
     active_refs: int
     pins: int                  # prepare_load 保护窗
     phase: Literal['gpu', 'cpu', 'expired']
@@ -245,5 +245,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 1. **已答：多别名块的安全失效。** `block_pool.py:182` 的 `cached_block_hashes_by_block` 是 `dict[int, set[BlockHashWithGroupId]]`；`evict_blocks`（811 行）经 `_maybe_evict_cached_block` → `_remove_cached_block_hashes` 删除该块的全部别名，`ref_cnt > 0` 时只去哈希、不释放块。因此按块 ID 调用是安全的，不需要在执行层自行分组别名。
 2. **已答：CPU 层没有公开的单 key 移除接口。** `CPUOffloadingManager` 只暴露整池 `reset_cache()`（`cpu/manager.py:446`）；`LRUCachePolicy.evict(n, protected)`（`cpu/policies/lru.py:115`）按 LRU 在“非保护”集合里选 n 个，不能指定目标 key。真正的逐 key 移除需要子类在 `manager.lock` 内校验 `chunk.ref_cnt == 0`，然后调用 `policy.remove(key)`、`_free_chunk(chunk)`、递减 `_num_evictable_cache_chunks`、同步 `counts` 并发出事件。这会耦合私有成员，必须绑定精确文件哈希并在不匹配时拒绝启用。这是 P0.3 的具体工作项。
+
+   同一轮确认：`OffloadKey = NewType("OffloadKey", bytes)`（`vllm/v1/kv_offload/base.py:27`），CPU key 是 **bytes**，不是字符串。策略层已按 bytes/str/int 校验。
 3. **未答：多 engine 场景下会话状态的归属查询接口。** 需要真实 DP 引擎观察，当前无法从源码单独确定。
 4. **部分已答：partial tail/分组。** 固定上游的 offloading scheduler 已负责 `_build_partial_tail_store_jobs`、`_build_aligned_boundary_store_jobs` 与分组作业；适配器应直接消费其作业 key，不应重新推导布局。仍需真实 SWA/MTP 引擎测试确认覆盖。

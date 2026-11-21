@@ -71,13 +71,15 @@ class SessionAwareManager:
         return result
 
     def touch(self, keys, req_context):
+        keys = tuple(keys)
         result = self._native.touch(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
-            self._tracker.touch(req_id, keys=tuple(keys), now=self._clock())
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
         return result
 
     def prepare_load(self, keys, req_context):
+        keys = tuple(keys)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
             self._tracker.pin(req_id)
@@ -89,21 +91,23 @@ class SessionAwareManager:
             raise
 
     def complete_load(self, keys, req_context):
+        keys = tuple(keys)
         result = self._native.complete_load(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
             self._tracker.unpin(req_id)
-            self._tracker.touch(req_id, keys=tuple(keys), now=self._clock())
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
         return result
 
     def prepare_store(self, keys, req_context):
-        return self._native.prepare_store(keys, req_context)
+        return self._native.prepare_store(tuple(keys), req_context)
 
     def complete_store(self, keys, req_context):
+        keys = tuple(keys)
         result = self._native.complete_store(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
-            self._tracker.touch(req_id, keys=tuple(keys), now=self._clock())
+            self._tracker.touch(req_id, keys=keys, now=self._clock())
         return result
 
     def on_request_finished(self, req_context):

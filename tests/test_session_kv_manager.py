@@ -163,6 +163,29 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.gpu_calls, [{4}])
         self.assertEqual(self.registry.get('other').phase, 'gpu')
 
+    def test_real_offload_keys_are_bytes(self):
+        self.manager.on_new_request(context())
+        self.native.lookup_result = SimpleNamespace(name='HIT')
+        key = b'\x00\x01\x02\x03'
+        self.manager.lookup(key, context())
+        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
+        self.manager.complete_load((key,), context())
+        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (key,))
+
+    def test_generator_inputs_are_materialized_once_before_delegation(self):
+        self.manager.on_new_request(context())
+        self.manager.touch((key for key in (b'k1', b'k2')), context())
+        name, args = self.native.calls[-1]
+        self.assertEqual(name, 'touch')
+        self.assertEqual(tuple(args[0]), (b'k1', b'k2'))
+        self.assertEqual(self.registry.get(self.tracker.digest('s1')).offload_keys, (b'k1', b'k2'))
+
+    def test_a_context_without_a_request_id_only_delegates(self):
+        ctx = SimpleNamespace(kv_transfer_params={SESSION_KEY: 's1'})
+        self.manager.touch((b'k1',), ctx)
+        self.manager.complete_store((b'k1',), ctx)
+        self.assertEqual([name for name, _ in self.native.calls], ['touch', 'complete_store'])
+
     def test_invalid_sessions_are_rejected_without_storing_them(self):
         for value in (5, ['x'], 'x' * 257):
             with self.subTest(value=value), self.assertRaises(ValueError):
