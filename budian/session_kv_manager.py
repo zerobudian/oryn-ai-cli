@@ -10,9 +10,9 @@ The tracker hashes it immediately; the raw value is never stored. The gateway
 must overwrite or strip this key on client requests before the value reaches
 the engine.
 """
+from .session_kv import SESSION_KEY
 from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
 
-SESSION_KEY = '_oryn_session'
 MAX_SESSION_LENGTH = 256
 
 _REQUIRED = ('on_new_request', 'lookup', 'touch', 'prepare_load', 'complete_load',
@@ -39,6 +39,8 @@ class SessionAwareManager:
         self._executor = executor
         self._clock = clock
         self._hit_names = hit_names
+        self._pending = {}
+        self._counters = {'buffered_keys': 0, 'flushes': 0}
 
     @property
     def lock(self):
@@ -70,11 +72,32 @@ class SessionAwareManager:
         self._tracker.start(req_id, self.session(req_context), self._clock())
         return self._native.on_new_request(req_context)
 
+    def _buffer(self, req_id, keys):
+        if req_id is None or not keys:
+            return
+        buffer = self._pending.setdefault(req_id, {})
+        before = len(buffer)
+        for key in keys:
+            buffer.setdefault(key, None)
+        self._counters['buffered_keys'] += len(buffer) - before
+
+    def _flush(self, req_id, now=None):
+        keys = self._pending.pop(req_id, None)
+        if not keys:
+            return
+        self._tracker.touch(req_id, keys=tuple(keys), now=self._clock() if now is None else now)
+        self._counters['flushes'] += 1
+
+    def _flush_all(self, now=None):
+        for req_id in list(self._pending):
+            self._flush(req_id, now)
+
     def lookup(self, key, req_context):
         result = self._native.lookup(key, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None and getattr(result, 'name', None) in self._hit_names:
-            self._tracker.touch(req_id, keys=(key,), now=self._clock())
+            self._tracker.note_activity(req_id, self._clock())
+            self._buffer(req_id, (key,))
         return result
 
     def touch(self, keys, req_context):
@@ -82,7 +105,8 @@ class SessionAwareManager:
         result = self._native.touch(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
-            self._tracker.touch(req_id, keys=keys, now=self._clock())
+            self._buffer(req_id, keys)
+            self._tracker.note_activity(req_id, self._clock())
         return result
 
     def prepare_load(self, keys, req_context):
@@ -103,7 +127,8 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
             self._tracker.unpin(req_id)
-            self._tracker.touch(req_id, keys=keys, now=self._clock())
+            self._buffer(req_id, keys)
+            self._flush(req_id)
         return result
 
     def prepare_store(self, keys, req_context):
@@ -114,7 +139,8 @@ class SessionAwareManager:
         result = self._native.complete_store(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
         if req_id is not None:
-            self._tracker.touch(req_id, keys=keys, now=self._clock())
+            self._buffer(req_id, keys)
+            self._flush(req_id)
         return result
 
     def on_request_finished(self, req_context):
@@ -123,11 +149,13 @@ class SessionAwareManager:
         finally:
             req_id = getattr(req_context, 'req_id', None)
             if req_id is not None:
+                self._flush(req_id)
                 self._tracker.finish(req_id, self._clock())
 
     def on_schedule_end(self, context):
         result = self._native.on_schedule_end(context)
         # The native scheduler calls this while holding ``manager.lock``, which
         # is the safe point the executor expects for destructive work.
+        self._flush_all()
         self._executor.sweep(self._clock())
         return result
