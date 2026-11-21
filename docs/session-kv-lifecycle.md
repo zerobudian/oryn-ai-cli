@@ -151,6 +151,13 @@ class SessionKVRegistry:
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
 
+失败语义：
+
+- 可重试失败：`complete(plan, False)` 保持到期，`fail_count` 递增，下轮继续尝试。
+- 不可重试失败（默认 `MemoryError`，可配置）：`complete(..., retryable=False)` 把记录标为 `blocked`，`expire` 不再产出计划，计数进入 `blocked_records`。恢复需要 `rotate(generation)` 走整代重建，而不是无限重试。
+- `SessionRequestTracker.start` 对同一 req_id + 同一会话幂等（引擎重试不会打断 connector）；同一 req_id 绑定不同会话是编程错误，直接报错。
+- connector 必须在所有终止路径调用 `finish`（`finally`），否则 `active_refs` 泄漏、该会话永不回收。
+
 ## 7. Sweep 执行顺序（实现时）
 
 1. 准入/调度安全点取得锁。
@@ -201,6 +208,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 12. ZDR：注册表/指标/日志中不出现会话原值或内容哈希。
 13. 与原生 manager 的 CPU 方法联测：用真实 `CPUOffloadingManager`/`BlockPool` 的 CPU 路径，mock 必须显式标记。
 14. 配置关闭：`cpu_kv_cache_gib=0` 或 `--no-kv-retention` 时行为与当前基线一致。
+15. 随机序列不变量：begin/finish/hit/touch/pin/unpin/expire/complete/rotate 的 20 组种子、每组 400 步，断言不产生活跃/阻塞/过期计划、计划与归属一致、代次一致；同种子可重放。
 
 需要在 GPU 上另行验收（本次不做）：
 

@@ -51,11 +51,24 @@ class SessionRequestTracker:
         return req_id
 
     def start(self, req_id, session=None, now=None):
-        """Register a request. Returns its digest, or None when isolated."""
+        """Register a request. Returns its digest, or None when isolated.
+
+        Repeating ``start`` for the same active request and the same session is
+        idempotent, so an engine retry cannot break the connector. Binding the
+        same request id to a different session is a programming error.
+        """
         req_id = self._req_id(req_id)
+        isolated = session is None or not session.strip()
         if req_id in self._requests:
-            raise ValueError('request id is already active')
-        if session is None or not session.strip():
+            if isolated:
+                if self._requests[req_id] is not None:
+                    raise ValueError('request id is already active for a session')
+                return None
+            digest = self.digest(session)
+            if self._requests[req_id] != digest:
+                raise ValueError('request id is already active for another session')
+            return digest
+        if isolated:
             self._requests[req_id] = None
             self._counters['isolated'] += 1
             return None
@@ -114,7 +127,8 @@ class SessionEvictionExecutor:
     plan that touches an active block is skipped and stays due.
     """
 
-    def __init__(self, registry, evict_gpu, drop_cpu, clock, is_active=None, lock=None, max_batch=64):
+    def __init__(self, registry, evict_gpu, drop_cpu, clock, is_active=None, lock=None, max_batch=64,
+                 permanent_exceptions=(MemoryError,)):
         if not isinstance(registry, SessionKVRegistry):
             raise ValueError('registry must be a SessionKVRegistry')
         for name, value in (('evict_gpu', evict_gpu), ('drop_cpu', drop_cpu), ('clock', clock)):
@@ -126,6 +140,11 @@ class SessionEvictionExecutor:
             raise ValueError('lock must be a context manager')
         if isinstance(max_batch, bool) or not isinstance(max_batch, int) or max_batch <= 0:
             raise ValueError('max_batch must be a positive integer')
+        if not isinstance(permanent_exceptions, tuple) or not permanent_exceptions:
+            raise ValueError('permanent_exceptions must be a non-empty tuple')
+        for cls in permanent_exceptions:
+            if not isinstance(cls, type) or not issubclass(cls, BaseException):
+                raise ValueError('permanent_exceptions must contain exception classes')
         self._registry = registry
         self._evict_gpu = evict_gpu
         self._drop_cpu = drop_cpu
@@ -133,7 +152,8 @@ class SessionEvictionExecutor:
         self._is_active = is_active
         self._lock = lock
         self._max_batch = max_batch
-        self._counters = {'gpu': 0, 'cpu': 0, 'skipped': 0, 'failed': 0, 'batches': 0}
+        self._permanent = permanent_exceptions
+        self._counters = {'gpu': 0, 'cpu': 0, 'skipped': 0, 'failed': 0, 'permanent': 0, 'batches': 0}
 
     def _active(self, block_ids):
         return self._is_active is not None and any(self._is_active(block_id) for block_id in block_ids)
@@ -152,7 +172,7 @@ class SessionEvictionExecutor:
     def sweep(self, now=None, pressure=False):
         """Execute up to ``max_batch`` plans. Returns counters for this pass."""
         plans = self._registry.expire(now, pressure)
-        result = {'planned': len(plans), 'executed': 0, 'skipped': 0, 'failed': 0}
+        result = {'planned': len(plans), 'executed': 0, 'skipped': 0, 'failed': 0, 'permanent': 0}
         for plan in plans[:self._max_batch]:
             if now is None:
                 now = self._clock()
@@ -162,10 +182,15 @@ class SessionEvictionExecutor:
                 else:
                     with self._lock:
                         outcome = self._run(plan, now)
-            except Exception:
-                self._registry.complete(plan, False, now)
-                self._counters['failed'] += 1
-                result['failed'] += 1
+            except Exception as exc:
+                retryable = not isinstance(exc, self._permanent)
+                self._registry.complete(plan, False, now, retryable=retryable)
+                if retryable:
+                    self._counters['failed'] += 1
+                    result['failed'] += 1
+                else:
+                    self._counters['permanent'] += 1
+                    result['permanent'] += 1
                 continue
             if outcome == 'skipped':
                 self._counters['skipped'] += 1
