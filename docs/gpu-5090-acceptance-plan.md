@@ -40,10 +40,12 @@ bash /root/autodl-tmp/gpu5090_model.sh      # ModelScope 加速下载 27B INT4
 ## 2. 基线
 
 ```bash
-oryn serve --model /root/autodl-tmp/models/qwen38-27b-awq-int4 \
+oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
   --config /root/autodl-tmp/oryn/examples/gpu-5090.json \
   --mode standard --max-num-seqs 32 --no-system-prompt
 ```
+
+模型：`primitive-ai/Qwen3.8-27B-mixed-NVFP4-FP8`（compressed-tensors 0.13.1；self-attn 与前 8 层 linear_attn 为 FP8 W8A8，其余 linear_attn/MLP 为 NVFP4 W4A4；MTP、vision、norm、embedding 不量化）。权重约 22.2GB，32GB 下约剩 7GB 给 KV/激活，64K c1 已接近上限。
 
 配置要点：`max_model_len=69632`（64K 输入 + 2K 输出，留 tokenizer 余量）、`retention=kv`、`session_kv_mode=observe`、`cpu_kv_cache_gib=8`、`vision_enabled=true`、MTP 固定深度 1。配置见 `examples/gpu-5090.json`。
 
