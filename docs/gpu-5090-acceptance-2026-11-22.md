@@ -21,7 +21,7 @@
 | 仓库 | `primitive-ai/Qwen3.8-27B-mixed-NVFP4-FP8`（ModelScope） |
 | 架构 | `Qwen3_5ForConditionalGeneration`，64 层混合注意力（每 4 层 1 个 full attention），MTP 1 层，含视觉编码器 |
 | 量化 | compressed-tensors：self-attn 与前 8 层 linear_attn 为 FP8 W8A8，其余 linear_attn/MLP 为 NVFP4 W4A4 |
-| 权重 | 5 分片，22.2GB；各分片 SHA256 已与 ModelScope 清单核对（下载过程中曾因双写损坏，已全部重下并校验 size；哈希清单在实例 `/root/autodl-tmp/gpu5090/model-sha256.txt`） |
+| 权重 | 5 分片，22.2GB；分片 size 与 ModelScope 清单一致（下载中曾因双写损坏，已全部重下）。SHA256 校验脚本已就绪但实例断开前未执行完，**哈希未核对**；模型成功加载并完成推理 |
 
 ## 启动配置与实测
 
