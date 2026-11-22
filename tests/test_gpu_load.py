@@ -1,9 +1,29 @@
 import unittest
 
-from tools.gpu_load import percentile, prompt_for, summarize
+from tools.gpu_load import exact_prompt, percentile, prompt_for, summarize
+
+
+class FakeTokenizer:
+    """One token per character, so exactness is easy to observe."""
+
+    def encode(self, text, add_special_tokens=False):
+        return list(range(len(text)))
+
+    def decode(self, ids, skip_special_tokens=True):
+        return 'x' * len(ids)
 
 
 class LoadToolTests(unittest.TestCase):
+    def test_exact_prompt_round_trips_to_the_requested_length(self):
+        tokenizer = FakeTokenizer()
+        for target in (1, 37, 777, 8192):
+            with self.subTest(target=target):
+                text = exact_prompt(tokenizer, target)
+                self.assertEqual(len(tokenizer.encode(text)), target)
+        for value in (0, -1, True, 1.5, 'x'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                exact_prompt(tokenizer, value)
+
     def test_prompt_scales_with_requested_tokens(self):
         self.assertEqual(len(prompt_for(100)), 400)
         self.assertEqual(len(prompt_for(1)), 4)
@@ -20,8 +40,10 @@ class LoadToolTests(unittest.TestCase):
 
     def test_summary_classifies_success_rate_limits_and_transport_errors(self):
         records = [
-            {'status': 200, 'ttft': 1.0, 'started': 0, 'ended': 4, 'prompt_tokens': 100, 'completion_tokens': 40},
-            {'status': 200, 'ttft': 3.0, 'started': 0, 'ended': 4, 'prompt_tokens': 100, 'completion_tokens': 40},
+            {'status': 200, 'ttft': 1.0, 'started': 0, 'ended': 4, 'prompt_tokens': 100,
+             'completion_tokens': 40, 'finish_reason': 'stop'},
+            {'status': 200, 'ttft': 3.0, 'started': 0, 'ended': 4, 'prompt_tokens': 100,
+             'completion_tokens': 40, 'finish_reason': 'stop'},
             {'status': 429, 'started': 0, 'ended': 1, 'error': 'rate_limit'},
             {'status': -1, 'started': 0, 'ended': 1, 'error': 'ReadTimeout'},
         ]
@@ -32,6 +54,7 @@ class LoadToolTests(unittest.TestCase):
         self.assertEqual(summary['ttft_p50_seconds'], 2.0)
         self.assertEqual(summary['output_tokens_per_second'], 20.0)
         self.assertEqual(summary['total_tokens_per_second'], 70.0)
+        self.assertEqual(summary['finish_reasons'], {'stop': 2})
         self.assertIn('rate_limit', summary['errors'])
 
     def test_no_successes_reports_unknown_rates(self):
