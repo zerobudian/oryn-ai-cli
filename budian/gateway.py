@@ -312,6 +312,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                             async with lock:
                                 admission.observe(values, clock(), resources_blocked)
                                 performance.native_throughput.observe(text, time.monotonic())
+                                performance.mtp_acceptance.observe(text, time.monotonic())
                                 # Repeated high samples must not continually wipe hot prefixes.
                                 high = caching and cache_pressure(text, config.cache_pressure_threshold)
                                 if high and config.adaptive_admission:
@@ -323,10 +324,12 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                                 notify()
                         else:
                             performance.native_throughput.unavailable()
+                            performance.mtp_acceptance.unavailable()
                             async with lock:
                                 admission.invalidate_mtp()
                 except (httpx.HTTPError, ValueError, UnicodeError):
                     performance.native_throughput.unavailable()
+                    performance.mtp_acceptance.unavailable()
                     async with lock:
                         admission.invalidate_mtp()
                     # Native vLLM eviction remains authoritative when metrics are unavailable.

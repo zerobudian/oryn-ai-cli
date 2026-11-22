@@ -8,11 +8,67 @@ from unittest.mock import patch
 
 import httpx
 
-from budian.performance import NativeThroughput, PerformanceStats, engine_token_counters, usage_counts, append_snapshot
+from budian.performance import MTPAcceptance, NativeThroughput, PerformanceStats, engine_token_counters, spec_decode_counters, usage_counts, append_snapshot
 from budian.config import Config
 from budian.gateway import create_app
 from budian.request_budget import StreamTiming
 from budian.metric_labels import engine_index
+
+
+class SpecDecodeTests(unittest.TestCase):
+    def spec_sample(self, engine, draft, accepted):
+        return (f'vllm:spec_decode_num_draft_tokens_total{{engine="{engine}",model_name="oryn"}} {draft}\n'
+                f'vllm:spec_decode_num_accepted_tokens_total{{engine="{engine}",model_name="oryn"}} {accepted}\n')
+
+    def test_parser_matches_the_recorded_gpu_run_and_rejects_ambiguity(self):
+        # Values captured from the real Ada 32GB run: 783 drafts, 581 accepted.
+        counters = spec_decode_counters(self.spec_sample(0, 783, 581))
+        self.assertEqual(counters, (783.0, 581.0, 0))
+        self.assertEqual(spec_decode_counters('nothing here'), None)
+        # accepted > draft is a tracker-level invalid counter, not a parse error
+        self.assertEqual(spec_decode_counters(self.spec_sample(0, 10, 11)), (10.0, 11.0, 0))
+        self.assertEqual(spec_decode_counters(self.spec_sample(0, 1, 1) + self.spec_sample(1, 2, 2)), None)
+        self.assertEqual(spec_decode_counters(self.spec_sample(0, 1, 1) +
+                        'vllm:spec_decode_num_draft_tokens_total{engine="1"} 2\n'), None)
+
+    def test_accepted_above_draft_is_reported_as_invalid_counters(self):
+        tracker = MTPAcceptance()
+        tracker.observe(self.spec_sample(0, 10, 11), 0)
+        self.assertEqual(tracker.snapshot(0)['status'], 'invalid_counters')
+        self.assertIsNone(tracker.snapshot(0)['cumulative'])
+
+    def test_windows_and_cumulative_acceptance_follow_the_counters(self):
+        tracker = MTPAcceptance()
+        tracker.observe(self.spec_sample(0, 100, 50), 0)
+        self.assertEqual(tracker.snapshot(0)['status'], 'baseline')
+        tracker.observe(self.spec_sample(0, 200, 150), 10)
+        current = tracker.snapshot(10)['current']
+        self.assertEqual(current['draft_tokens'], 100)
+        self.assertEqual(current['accepted_tokens'], 100)
+        self.assertEqual(current['acceptance_ratio'], 1.0)
+        cumulative = tracker.snapshot(10)['cumulative']
+        self.assertEqual(cumulative['draft_tokens'], 200)
+        self.assertEqual(cumulative['acceptance_ratio'], 0.75)
+
+    def test_missing_counters_invalid_deltas_and_staleness_are_reported(self):
+        tracker = MTPAcceptance(stale_after=5)
+        tracker.observe('no metrics', 0)
+        self.assertEqual(tracker.snapshot(0)['status'], 'missing_or_ambiguous_counters')
+        tracker.observe(self.spec_sample(0, 100, 100), 0)
+        tracker.observe(self.spec_sample(0, 50, 20), 10)  # counter reset
+        self.assertEqual(tracker.snapshot(10)['status'], 'counter_reset')
+        tracker.observe(self.spec_sample(0, 100, 100), 20)
+        tracker.observe(self.spec_sample(0, 100, 100), 30)  # no drafts in window
+        self.assertEqual(tracker.snapshot(30)['status'], 'no_drafts_in_window')
+        tracker.observe(self.spec_sample(0, 200, 180), 40)
+        self.assertEqual(tracker.snapshot(50)['status'], 'stale')
+
+    def test_performance_snapshot_exposes_the_acceptance_section(self):
+        stats = PerformanceStats(0)
+        section = stats.snapshot(1)['mtp_acceptance']
+        self.assertEqual(section['status'], 'awaiting_counters')
+        self.assertIsNone(section['cumulative'])
+        self.assertIn('speculative decoding', section['scope'])
 
 
 class PerformanceTests(unittest.TestCase):

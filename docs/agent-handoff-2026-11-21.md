@@ -394,3 +394,5 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 修复补丁（PR #33）：hybrid/GDN 模型在自动 MTP 计划中强制固定深度（关闭 adaptive verification）；supervisor 保留有界、脱敏的 backend 错误尾部并写入 `backend-error.log`。
 
+运维缺口补丁（PR #34）：解析 `vllm:spec_decode_*` 草稿/接受计数进入性能快照（按真机 783/581 验证）；CPU KV 预算把 cgroup `inactive_file`/`total_inactive_file` 计为可回收；preflight 报告 flashinfer+ninja 缺失；显式 MTP 覆盖对 hybrid 同样强制 fixed；错误尾部覆盖 OOM/段错误并暴露日志路径；observe 模式限频记录计划计数。
+

@@ -1,9 +1,11 @@
 import fcntl
 import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -131,6 +133,9 @@ def preflight(config):
         problems.append("vLLM not installed")
     if not hardware["packages"].get("torch") or not (hardware.get("cuda_runtime") or {}).get("available"):
         problems.append("CUDA-enabled PyTorch runtime unavailable or unverified")
+    if importlib.util.find_spec('flashinfer') is not None and shutil.which('ninja') is None:
+        problems.append("flashinfer sampling JIT needs ninja; add the vLLM environment bin directory to PATH "
+                        "or set VLLM_USE_FLASHINFER_SAMPLER=0")
     if len(visible) < config.tensor_parallel_size:
         problems.append("tensor parallel size exceeds detected GPU count")
     if report["adapter_config"] is not None or report["unmerged_adapter_tensors"]:

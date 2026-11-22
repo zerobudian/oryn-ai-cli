@@ -47,6 +47,50 @@ class HostKVTests(unittest.TestCase):
             self.assertEqual(memory['total_bytes'],40*GIB)
             self.assertEqual(memory['available_bytes'],5*GIB)
 
+    def test_reclaimable_page_cache_counts_as_available_memory(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        # Mirrors the real GPU instance: 66 GiB cgroup limit, 35 GiB current
+        # dominated by page cache, ~40 GiB reclaimable inactive_file.
+        for legacy, stat_name in ((False, 'inactive_file'), (True, 'total_inactive_file')):
+            with self.subTest(legacy=legacy):
+                files = {'/proc/meminfo': 'MemTotal: 104857600 kB\nMemAvailable: 94371840 kB\n',
+                         '/sys/fs/cgroup/memory/memory.stat': f'anon 1000\n{stat_name} {40 * GIB}\n'}
+                if legacy:
+                    files.update({'/sys/fs/cgroup/memory/memory.limit_in_bytes': str(66 * GIB),
+                                  '/sys/fs/cgroup/memory/memory.usage_in_bytes': str(35 * GIB)})
+                else:
+                    files.update({'/sys/fs/cgroup/memory.max': str(66 * GIB),
+                                  '/sys/fs/cgroup/memory.current': str(35 * GIB),
+                                  '/sys/fs/cgroup/memory.stat': f'anon 1000\n{stat_name} {40 * GIB}\n'})
+                with patch.object(Path, 'exists', lambda p: str(p) in files), \
+                     patch.object(Path, 'read_text', lambda p: files[str(p)]), \
+                     patch('budian.host_kv.shutil.disk_usage', return_value=SimpleNamespace(free=80 * GIB)):
+                    memory = memory_snapshot()
+                self.assertEqual(memory['total_bytes'], 66 * GIB)
+                self.assertEqual(memory['available_bytes'], 71 * GIB)
+                # The 16 GiB pool the old accounting rejected now fits.
+                memory['shm_filesystem'] = 'tmpfs'
+                config = Config(retention='kv', cpu_kv_cache_gib=16)
+                self.assertTrue(plan(config, memory)['enabled'])
+
+    def test_missing_or_corrupt_stat_falls_back_to_no_reclaimable(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        files = {'/proc/meminfo': 'MemTotal: 104857600 kB\nMemAvailable: 94371840 kB\n',
+                 '/sys/fs/cgroup/memory.max': str(40 * GIB),
+                 '/sys/fs/cgroup/memory.current': str(35 * GIB),
+                 '/sys/fs/cgroup/memory.stat': 'anon not-a-number\n'}
+        with patch.object(Path, 'exists', lambda p: str(p) in files), \
+             patch.object(Path, 'read_text', lambda p: files[str(p)]), \
+             patch('budian.host_kv.shutil.disk_usage', return_value=SimpleNamespace(free=80 * GIB)):
+            memory = memory_snapshot()
+        self.assertEqual(memory['available_bytes'], 5 * GIB)
+        # A large pool still fails closed without reclaimable accounting.
+        memory['shm_filesystem'] = 'tmpfs'
+        with self.assertRaises(ValueError):
+            plan(Config(retention='kv', cpu_kv_cache_gib=16), memory)
+
     def test_native_pool_is_bounded_by_ram_cgroup_and_shm(self):
         config = Config(retention='kv', cpu_kv_cache_gib=None)
         memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}

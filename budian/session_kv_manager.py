@@ -10,10 +10,13 @@ The tracker hashes it immediately; the raw value is never stored. The gateway
 must overwrite or strip this key on client requests before the value reaches
 the engine.
 """
+import logging
 import math
 
 from .session_kv import SESSION_KEY
 from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
+
+logger = logging.getLogger(__name__)
 
 MAX_SESSION_LENGTH = 256
 MODES = ('off', 'observe', 'enforce')
@@ -57,7 +60,9 @@ class SessionAwareManager:
         self._max_age = request_max_age_seconds
         self._buffer_limit = key_buffer_limit
         self._pending = {}
-        self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0, 'stale_requests': 0}
+        self._last_observe_log = None
+        self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
+                          'stale_requests': 0, 'observe_logs': 0}
 
     @property
     def mode(self):
@@ -214,8 +219,14 @@ class SessionAwareManager:
                 self._counters['stale_requests'] += 1
         self._flush_all()
         if self._mode == 'observe':
-            self._counters['observed_plans'] += len(
-                self._tracker.registry.expire(self._clock(), plan_only=True))
+            plans = self._tracker.registry.expire(self._clock(), plan_only=True)
+            self._counters['observed_plans'] += len(plans)
+            # Rate-limited proof that observe mode is actually tracking; the
+            # counts themselves never carry session values or content.
+            if plans and (self._last_observe_log is None or self._clock() - self._last_observe_log >= 60):
+                logger.info('session KV observe: %d due plans, %d total', len(plans), self._counters['observed_plans'])
+                self._last_observe_log = self._clock()
+                self._counters['observe_logs'] += 1
             return result
         # The native scheduler calls this while holding ``manager.lock``, which
         # is the safe point the executor expects for destructive work.

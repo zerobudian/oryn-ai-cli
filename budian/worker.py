@@ -62,11 +62,13 @@ def record_backend_error(state_dir, context, tail):
     text = tail.text()
     if not text:
         return
+    target = Path(state_dir) / 'backend-error.log'
     try:
-        write_metadata(Path(state_dir) / 'backend-error.log', {'lines': tail.lines()})
+        write_metadata(target, {'lines': tail.lines()})
     except OSError:
-        pass
+        return
     context['backend_error'] = tail.last()
+    context['backend_error_log'] = str(target)
 
 
 class DashboardProcess:
@@ -239,6 +241,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
     if config.safety_backend != "disabled":
         env.update(BUDIAN_CONFIG_PATH=str(Path(path).resolve()), HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     backend = None
+    error_tail = ErrorTail()
     state = Path(config.state_dir) / "health.json"
     context = {'target_tokens': config.max_model_len, 'effective_tokens': None,
                'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed'}
@@ -301,11 +304,10 @@ async def _run(config, path, stop_event=None, dashboard=None):
     loop.add_signal_handler(signal.SIGHUP, terminate)
     async def launch(launch_config, deadline):
         nonlocal backend
-        tail = ErrorTail()
         backend = subprocess.Popen(command(launch_config, {}, execution, host=host, config_path=path), env=env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.PIPE, start_new_session=True)
-        reader = threading.Thread(target=drain, args=(backend.stderr, tail), daemon=True)
+        reader = threading.Thread(target=drain, args=(backend.stderr, error_tail), daemon=True)
         reader.start()
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             url = f'http://127.0.0.1:{config.backend_port}'
@@ -318,7 +320,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                     health(last_phase)
                 if backend.poll() is not None:
                     reader.join(timeout=0.5)
-                    record_backend_error(config.state_dir, context, tail)
+                    record_backend_error(config.state_dir, context, error_tail)
                     health("backend_failed")
                     if engine == 'vllm':
                         raise BackendExited("inference backend exited during loading", backend.returncode)
@@ -331,7 +333,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                     pass
                 await asyncio.sleep(1)
             else:
-                record_backend_error(config.state_dir, context, tail)
+                record_backend_error(config.state_dir, context, error_tail)
                 health("load_timeout")
                 raise ValueError("inference backend load timed out")
             if not config.auto_fit_context:
@@ -427,6 +429,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                 if engine == 'vllm' and backend.poll() is not None:
                     raise BackendExited("inference backend exited while serving", backend.returncode)
                 if backend_unhealthy and backend.poll() is None:
+                    record_backend_error(config.state_dir, context, error_tail)
                     raise BackendUnhealthy()
                 raise ValueError("inference backend exited while serving")
             if not stopping:

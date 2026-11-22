@@ -6,7 +6,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 
 > **Blackwell 主力适配：推荐 RTX 5090 或 RTX PRO 6000 Blackwell。**
 >
-> Ada 专项方向转为 INT4，Blackwell 专项方向为 FP4；保留其他显卡源码。当前版本保留旧 FP8 兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4／INT4 权重，后续不再投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收，真实 GPU 搬运尚未验收；见 [方案与边界](docs/blackwell-host-kv.md)。
+> Ada 专项方向转为 INT4，Blackwell 专项方向为 FP4；保留其他显卡源码。当前版本保留旧 FP8 兼容路径，BF16 仍用于敏感层和 KV。新目标模型采用 FP4／INT4 权重，后续不再投入 FP8 权重优化。CPU KV 已接入原生卸载接口、固定容量池与全局 GPU 10 分钟／CPU 30 分钟分层周期回收；Ada 32GB 上已完成首次真实搬运烟测（GPU→CPU 6.71GB、CPU→GPU 322MB），逐 token 数值等价与长稳验收仍待完成；见 [方案与边界](docs/blackwell-host-kv.md)和[首次 GPU 验收](docs/gpu-acceptance-2026-11-22.md)。
 >
 > **模型状态：对应模型尚未完成训练，HF／MC 仓库 URL 和 Repo ID 尚未确定，配置预留为空。** 不提供临时模型地址；填写真实地址后即可接入。MC 指魔搭社区（ModelScope）。
 
@@ -159,7 +159,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 ## 缓存、决策和硬件
 
-默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 显式写请求日志，两者均可写不含请求内容的性能汇总。可用 `--no-kv-retention` 关闭 KV 保留。当前 GPU-only 全局周期默认 600 秒，CPU 池仍使用全局代次；按会话命中重置的 10＋30 分钟策略尚未完成。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
+默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 显式写请求日志，两者均可写不含请求内容的性能汇总。可用 `--no-kv-retention` 关闭 KV 保留。当前 GPU-only 全局周期默认 600 秒，CPU 池仍使用全局代次；逐会话命中重置的 10＋30 分钟策略层、执行层与 out-of-tree spec 已完成，`session_kv_mode=observe` 可在真实 vLLM 中加载，`enforce` 因缺少 GPU 块归属与 CPU 逐 key 回收而默认拒绝构建。压力监测读取 vLLM KV pool gauge；默认自适应模式收缩准入并优先让原生 LRU 回收，不因单纯高占用反复全清热缓存。reset 要求 HTTP 成功且 success=true，随后轮换会话盐。视觉 UUID 由服务端隔离，禁用 processor 内容缓存；ZDR 空闲时清理 multimodal/encoder 缓存，失败阻止下一次请求。
 
 这不是完整会话 decode 快照；在途长请求可推迟 TTL 清理，不能声称物理显存擦除或操作系统零留痕。OS swap、外接代理/APM 和既有历史日志需由部署环境管理。
 

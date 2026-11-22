@@ -41,6 +41,35 @@ def engine_token_counters(text):
     return found['prompt_tokens_total'][1], found['generation_tokens_total'][1], index
 
 
+def spec_decode_counters(text):
+    """Accept exactly one valid draft/accept counter series for one engine."""
+    names = {'spec_decode_num_draft_tokens_total', 'spec_decode_num_accepted_tokens_total'}
+    found = {}
+    for line in text.splitlines():
+        match = re.match(r'^vllm:(spec_decode_num_draft_tokens_total|spec_decode_num_accepted_tokens_total)'
+                         r'(\{[^}\n]*\})?\s+(\S+)(?:\s|$)', line)
+        if not match:
+            continue
+        name = match[1]
+        if name in found:
+            return None
+        try:
+            value = float(match[3])
+        except ValueError:
+            return None
+        if not math.isfinite(value) or not 0 <= value <= 2**53:
+            return None
+        found[name] = (match[2] or '', value)
+    if set(found) != names:
+        return None
+    if found['spec_decode_num_draft_tokens_total'][0] != found['spec_decode_num_accepted_tokens_total'][0]:
+        return None
+    index = engine_index(found['spec_decode_num_draft_tokens_total'][0])
+    if index is None:
+        return None
+    return found['spec_decode_num_draft_tokens_total'][1], found['spec_decode_num_accepted_tokens_total'][1], index
+
+
 class NativeThroughput:
     """Peak observed window means from upstream counters; no per-request data."""
     def __init__(self, maximum_gap=30, stale_after=15):
@@ -98,6 +127,80 @@ class NativeThroughput:
                 'scope': 'single upstream engine; observed counter deltas per sampling window; upstream prompt total includes cached input and may be credited at prefill completion; not instantaneous or GPU-kernel throughput'}
 
 
+class MTPAcceptance:
+    """Speculative draft/acceptance counters; window ratio plus cumulative totals."""
+    def __init__(self, maximum_gap=30, stale_after=15):
+        self.maximum_gap, self.stale_after = maximum_gap, stale_after
+        self.previous = None
+        self.totals = None
+        self.latest = None
+        self.peak = None
+        self.samples = 0
+        self.reason = 'awaiting_counters'
+
+    def observe(self, text, now):
+        counters = spec_decode_counters(text)
+        if counters is None:
+            self.previous, self.latest, self.totals = None, None, None
+            self.reason = 'missing_or_ambiguous_counters'
+            return
+        if counters[1] > counters[0]:
+            self.previous, self.latest, self.totals = None, None, None
+            self.reason = 'invalid_counters'
+            return
+        previous, self.previous = self.previous, (now, counters)
+        self.totals = {'draft_tokens': counters[0], 'accepted_tokens': counters[1]}
+        if previous is None or previous[1][2] != counters[2]:
+            self.latest = None
+            self.reason = 'baseline'
+            return
+        elapsed = now - previous[0]
+        if not math.isfinite(elapsed) or elapsed <= 0 or elapsed > self.maximum_gap:
+            self.latest = None
+            self.reason = 'invalid_or_stale_interval'
+            return
+        if any(current < old for current, old in zip(counters[:2], previous[1][:2], strict=True)):
+            self.latest = None
+            self.reason = 'counter_reset'
+            return
+        draft = counters[0] - previous[1][0]
+        accepted = counters[1] - previous[1][1]
+        if draft <= 0:
+            self.latest = None
+            self.reason = 'no_drafts_in_window'
+            return
+        ratio = accepted / draft
+        if not math.isfinite(ratio) or not 0 <= ratio <= 1:
+            self.latest = None
+            self.reason = 'invalid_rate'
+            return
+        self.latest = {'acceptance_ratio': ratio, 'draft_tokens': draft,
+                       'accepted_tokens': accepted, 'window_seconds': elapsed, 'sampled_at': now}
+        if self.peak is None or ratio > self.peak['acceptance_ratio']:
+            self.peak = dict(self.latest)
+        self.samples += 1
+        self.reason = 'sampled'
+
+    def unavailable(self):
+        self.previous, self.latest, self.totals = None, None, None
+        self.reason = 'metrics_unavailable'
+
+    def snapshot(self, now):
+        current = self.latest
+        stale = current is not None and now - current['sampled_at'] > self.stale_after
+        def public(value):
+            return {key: val for key, val in value.items() if key != 'sampled_at'} if value else None
+        cumulative = None
+        if self.totals is not None:
+            drafts = self.totals['draft_tokens']
+            cumulative = {**self.totals,
+                          'acceptance_ratio': self.totals['accepted_tokens'] / drafts if drafts else None}
+        return {'current': None if stale else public(current), 'peak': public(self.peak),
+                'cumulative': cumulative, 'windows': self.samples,
+                'status': 'stale' if stale else self.reason,
+                'scope': 'single upstream engine; spec-decode draft/accept counter deltas per sampling window; a ratio requires speculative decoding to be enabled and drafting to occur'}
+
+
 def usage_counts(value):
     if not isinstance(value, dict):
         return None
@@ -118,6 +221,7 @@ class PerformanceStats:
         self.ttft_count = 0
         self.fastest_ttft = None
         self.native_throughput = NativeThroughput()
+        self.mtp_acceptance = MTPAcceptance()
 
     def record(self, outcome, duration, ttft=None, usage=None):
         self.counts[outcome] += 1
@@ -150,6 +254,7 @@ class PerformanceStats:
                 'quantile_window_limit': self.ttfts.maxlen, 'ttft_sample_count': self.ttft_count,
                 'usage_sample_count': self.counts['completed'] - self.counts['completed_without_usage'],
                 'native_engine_throughput': self.native_throughput.snapshot(now),
+                'mtp_acceptance': self.mtp_acceptance.snapshot(now),
                 'scope': 'current gateway instance; successful requests with backend usage only; TTFT observed on streaming content; rates include queue/transport and idle time, not GPU kernel timings'}
 
 
