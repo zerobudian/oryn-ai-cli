@@ -8,6 +8,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import httpx
@@ -24,6 +25,7 @@ from .host_kv import plan as host_kv_plan
 from .model import native_loading
 from .cuda_compat import plan as cuda_plan
 from .backends import selected
+from .error_tail import ErrorTail, drain
 from .upstream_patches import policy as patch_policy
 
 
@@ -53,6 +55,18 @@ class BackendUnhealthy(BackendExited):
 
     def __init__(self):
         super().__init__('inference backend failed consecutive health checks', None)
+
+
+def record_backend_error(state_dir, context, tail):
+    """Persist a bounded, filtered backend error tail for `oryn status`."""
+    text = tail.text()
+    if not text:
+        return
+    try:
+        write_metadata(Path(state_dir) / 'backend-error.log', {'lines': tail.lines()})
+    except OSError:
+        pass
+    context['backend_error'] = tail.last()
 
 
 class DashboardProcess:
@@ -287,9 +301,12 @@ async def _run(config, path, stop_event=None, dashboard=None):
     loop.add_signal_handler(signal.SIGHUP, terminate)
     async def launch(launch_config, deadline):
         nonlocal backend
+        tail = ErrorTail()
         backend = subprocess.Popen(command(launch_config, {}, execution, host=host, config_path=path), env=env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+                                   stderr=subprocess.PIPE, start_new_session=True)
+        reader = threading.Thread(target=drain, args=(backend.stderr, tail), daemon=True)
+        reader.start()
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": f"Bearer {backend_key}"}) as client:
             url = f'http://127.0.0.1:{config.backend_port}'
             while time.monotonic() < deadline:
@@ -300,6 +317,8 @@ async def _run(config, path, stop_event=None, dashboard=None):
                     dashboard.check()
                     health(last_phase)
                 if backend.poll() is not None:
+                    reader.join(timeout=0.5)
+                    record_backend_error(config.state_dir, context, tail)
                     health("backend_failed")
                     if engine == 'vllm':
                         raise BackendExited("inference backend exited during loading", backend.returncode)
@@ -312,6 +331,7 @@ async def _run(config, path, stop_event=None, dashboard=None):
                     pass
                 await asyncio.sleep(1)
             else:
+                record_backend_error(config.state_dir, context, tail)
                 health("load_timeout")
                 raise ValueError("inference backend load timed out")
             if not config.auto_fit_context:

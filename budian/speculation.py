@@ -49,8 +49,14 @@ def selection(config, environ=None):
         return {'enabled': False, 'reason': 'inspected_native_framework_support_unavailable'}
     if not installed_family_support(family):
         return {'enabled': False, 'reason': 'inspected_model_mtp_loader_unavailable'}
+    # Hybrid models such as Qwen3.5 mix linear (GDN) and full attention. The
+    # GDN backend rejects on-device adaptive-verification trimming, so the auto
+    # plan keeps fixed-depth MTP for them.
+    layer_types = text.get('layer_types')
+    hybrid = isinstance(layer_types, list) and 'linear_attention' in layer_types
     return {'enabled': True, 'reason': 'declared_native_mtp_and_weight_groups',
-            'layers': layers, 'evidence': 'structural_only_not_quality_or_speedup'}
+            'layers': layers, 'hybrid_attention': hybrid,
+            'evidence': 'structural_only_not_quality_or_speedup'}
 
 
 def enabled(config):
@@ -70,6 +76,9 @@ def plan(config, environ=None):
     if config.mtp_enabled is None:
         result['selection'] = chosen
     if not config.mtp_adaptive_verification:
+        return result
+    if chosen.get('hybrid_attention'):
+        result['adaptive_disabled'] = 'hybrid_attention_backend'
         return result
     env = os.environ if environ is None else environ
     if env.get("VLLM_USE_V2_MODEL_RUNNER", "1") != "1":

@@ -65,6 +65,8 @@
 
 ## 发现的问题
 
+> 其中 1、2 已在 PR #33 修复：hybrid 模型自动改为固定深度 MTP；backend stderr 保留有界脱敏尾部。3 是部署环境要求，4 仍待修。
+
 1. **MTP 自适应验证与 Qwen3.5 GDN 不兼容**（阻塞启动）
    `ValueError: Adaptive verification trims verification requests on device, which the GDNAttentionBackend attention backend does not support.`
    自动 MTP 计划默认开启 `enable_adaptive_verification=true`，导致 backend 退出。临时规避：`mtp_adaptive_verification=false`。建议自动计划识别 GDN/hybrid attention 并关闭自适应。
