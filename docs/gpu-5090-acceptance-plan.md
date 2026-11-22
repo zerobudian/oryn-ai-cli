@@ -45,7 +45,7 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-awq-int4 \
   --mode standard --max-num-seqs 32 --no-system-prompt
 ```
 
-配置要点：`max_model_len=67584`（64K 输入 + 2K 输出）、`retention=kv`、`session_kv_mode=observe`、`cpu_kv_cache_gib=8`、`vision_enabled=true`、MTP 固定深度 1。
+配置要点：`max_model_len=69632`（64K 输入 + 2K 输出，留 tokenizer 余量）、`retention=kv`、`session_kv_mode=observe`、`cpu_kv_cache_gib=8`、`vision_enabled=true`、MTP 固定深度 1。配置见 `examples/gpu-5090.json`。
 
 验证：`phase=ready`、`/v1/models`、VLM 单图请求、spec 加载日志。
 
