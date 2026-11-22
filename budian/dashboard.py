@@ -66,6 +66,10 @@ def supervisor_state(config):
             reason = context.get('reason')
             if isinstance(reason, str) and reason in REASONS:
                 result['context']['reason'] = reason
+            for field in ('backend_error', 'backend_error_log'):
+                value = context.get(field)
+                if isinstance(value, str) and 0 < len(value) <= 512:
+                    result['context'][field] = value
         return result
     except (OSError, ValueError, TypeError, OverflowError):
         return {'phase': 'unknown', 'running': False}
