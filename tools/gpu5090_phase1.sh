@@ -10,6 +10,7 @@ export ORYN_BACKEND=http://127.0.0.1:8000
 OUT=/root/autodl-tmp/gpu5090
 TOKENIZER=${ORYN_TOKENIZER:-/root/autodl-tmp/models/qwen38-27b-nvfp4-fp8}
 LONG=${ORYN_LONG_TOKENS:-60416}
+SERVE_LOG=/root/autodl-tmp/serve.log
 mkdir -p "$OUT"
 log() { echo "### $(date +%H:%M:%S) $*"; }
 
@@ -43,6 +44,7 @@ if [ "${ORYN_RESTART_AFTER_VLM:-1}" = 1 ]; then
   for pid in $(ps -eo pid,args | awk '/oryn serve/ && !/awk/ {print $1}'); do kill "$pid" 2>/dev/null; done
   sleep 2
   nohup bash /root/autodl-tmp/gpu5090_serve.sh > /root/autodl-tmp/serve-throughput.log 2>&1 &
+  SERVE_LOG=/root/autodl-tmp/serve-throughput.log
   wait_ready || { log "restart failed"; exit 1; }
   curl -sf -H "Authorization: Bearer $BUDIAN_API_KEY" http://127.0.0.1:6006/v1/oryn/status > "$OUT/status-throughput-ready.json"
   curl -sf http://127.0.0.1:8000/metrics > "$OUT/metrics-before-throughput.txt"
@@ -60,6 +62,7 @@ run_load() {
   nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader >> "$OUT/gpu-samples.csv"
 }
 
+curl -sf http://127.0.0.1:8000/metrics > "$OUT/metrics-matrix-before.txt"
 run_load 8k-c1 8192 512 1 300
 run_load 8k-c8 8192 512 8 600
 run_load 8k-c18 8192 512 18 600
@@ -67,4 +70,8 @@ run_load long-c1 "$LONG" 2048 1 900
 run_load long-c18 "$LONG" 2048 18 90
 
 curl -sf http://127.0.0.1:8000/metrics > "$OUT/metrics-after.txt"
+python tools/gpu_session_kv_check.py --before "$OUT/metrics-matrix-before.txt" \
+  --after "$OUT/metrics-after.txt" --serve-log "$SERVE_LOG" \
+  --output "$OUT/session-kv-check.json" >/dev/null 2>&1 || true
+log "session-kv check rc=$?"
 log "standard phase done"

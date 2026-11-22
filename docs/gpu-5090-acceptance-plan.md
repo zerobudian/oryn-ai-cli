@@ -134,6 +134,9 @@ bash /root/autodl-tmp/gpu5090_phase3_ultra.sh    # Ultra + MTP 计划值
 
 - 引擎日志包含 `Loading out-of-tree offloading spec 'SessionKVOffloadingSpec'`
 - 请求后出现 `session KV observe: N due plans`（60 秒限频）
+- 阶段结束自动运行 `tools/gpu_session_kv_check.py`：比较 `/metrics` 前后快照，
+  要求 `store_bytes` 增长、无 `allocation_failure`，并核对 serve 日志中的 spec 加载行；
+  结果写入 `session-kv-check.json`，只有 spec 加载而没有搬运会明确判为不通过
 - `vllm:kv_offload_store_bytes_total` > 0；压力后 `CPU_to_GPU` > 0
 
 ## 7. 证据与收尾
