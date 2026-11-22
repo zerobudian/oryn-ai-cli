@@ -36,12 +36,18 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             config = Config(state_dir=directory)
             (root / 'health.json').write_text(json.dumps({'phase': 'recovering', 'reason': 'backend_exited',
                 'restart_attempt': 2, 'restart_limit': 3, 'retry_delay_seconds': 2,
-                'context': {'target_tokens': 270336, 'effective_tokens': 96000, 'messages': 'private'},
+                'context': {'target_tokens': 270336, 'effective_tokens': 96000, 'messages': 'private',
+                            'backend_error': 'ValueError: adapter failed',
+                            'backend_error_log': str(root / 'backend-error.log'),
+                            'oversized_error': 'x' * 600},
                 'api_key': 'private-key', 'request': 'private-request'}))
             result = supervisor_state(config)
             self.assertEqual(result['phase'], 'recovering')
             self.assertEqual(result['restart_attempt'], 2)
             self.assertEqual(result['context']['effective_tokens'], 96000)
+            self.assertEqual(result['context']['backend_error'], 'ValueError: adapter failed')
+            self.assertTrue(result['context']['backend_error_log'].endswith('backend-error.log'))
+            self.assertNotIn('oversized_error', result['context'])
             self.assertNotIn('private', json.dumps(result))
             (root / 'service.json').unlink()
             self.assertEqual(supervisor_state(config)['phase'], 'exited')
