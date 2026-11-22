@@ -66,6 +66,23 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-awq-int4 \
 
 指标：TTFT P50/P99、输出吞吐、总吞吐、429 数、取消数、显存峰值、`vllm:kv_cache_usage_perc`、`vllm:num_requests_waiting`。
 
+压测命令（`tools/gpu_load.py`）：
+
+```bash
+export BUDIAN_API_KEY=<key>
+for c in 1 2 8 32; do
+  .venv/bin/python tools/gpu_load.py --input-tokens 65536 --output-tokens 2048 \
+    --concurrency "$c" --output /root/autodl-tmp/gpu5090/64k-c$c.json
+done
+# 8K 对照曲线
+for c in 1 8 32; do
+  .venv/bin/python tools/gpu_load.py --input-tokens 8192 --output-tokens 512 \
+    --concurrency "$c" --output /root/autodl-tmp/gpu5090/8k-c$c.json
+done
+```
+
+工具输出：成功/429/传输错误分类、TTFT P50/P99、输出与总 tok/s；失败不会被吞掉。
+
 ## 4. MTP
 
 | 组 | 配置 | 记录 |
