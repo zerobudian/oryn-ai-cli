@@ -55,7 +55,7 @@ def summarize(records):
     }
 
 
-async def one(client, body, headers, started_wall):
+async def one(client, body, headers, started_wall, timeout=None):
     started = time.perf_counter()
     ttft = None
     usage = None
@@ -66,6 +66,9 @@ async def one(client, body, headers, started_wall):
                 return {'status': response.status_code, 'started': started - started_wall,
                         'ended': time.perf_counter() - started_wall, 'error': text}
             async for line in response.aiter_lines():
+                if timeout is not None and time.perf_counter() - started > timeout:
+                    return {'status': -2, 'started': started - started_wall,
+                            'ended': time.perf_counter() - started_wall, 'error': 'client_timeout'}
                 if not line.startswith('data: '):
                     continue
                 payload = line[6:].strip()
@@ -105,7 +108,11 @@ async def run(args):
                         'max_tokens': args.output_tokens, 'temperature': 0, 'seed': 0,
                         'stream': True, 'stream_options': {'include_usage': True}}
                 headers = {'Authorization': f'Bearer {key}', 'X-Budian-Session': session}
-                return await one(client, body, headers, started_wall)
+                try:
+                    call = one(client, body, headers, started_wall, args.timeout)
+                    return await (asyncio.wait_for(call, args.timeout) if args.timeout else call)
+                except asyncio.TimeoutError:
+                    return {'status': -2, 'started': 0, 'ended': args.timeout, 'error': 'client_timeout'}
         started_wall = time.perf_counter()
         tasks = [worker(index) for index in range(args.requests)]
         for coro in asyncio.as_completed(tasks):
@@ -126,6 +133,7 @@ def main(argv=None):
     parser.add_argument('--requests', type=int, default=None, help='defaults to concurrency')
     parser.add_argument('--session', default=None, help='shared session; omit for unique sessions')
     parser.add_argument('--run-id', default=str(int(time.time())))
+    parser.add_argument('--timeout', type=float, default=None, help='per-request client timeout in seconds')
     parser.add_argument('--output', default=None)
     args = parser.parse_args(argv)
     if args.requests is None:
