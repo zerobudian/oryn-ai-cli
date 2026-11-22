@@ -65,7 +65,7 @@
 
 ## 发现的问题
 
-> 其中 1、2 已在 PR #33 修复：hybrid 模型自动改为固定深度 MTP；backend stderr 保留有界脱敏尾部。3 是部署环境要求，4 仍待修。
+> 1、2 已在 PR #33 修复；3 的工具链检查与 4 已在 PR #34 修复（preflight 现在会报告 ninja 缺失，page cache 计入可回收内存）。3 的另一半（venv/bin 不在 PATH）仍属部署环境要求。
 
 1. **MTP 自适应验证与 Qwen3.5 GDN 不兼容**（阻塞启动）
    `ValueError: Adaptive verification trims verification requests on device, which the GDNAttentionBackend attention backend does not support.`
