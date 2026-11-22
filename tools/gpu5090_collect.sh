@@ -3,7 +3,7 @@
 set -uo pipefail
 cd /root/autodl-tmp/oryn
 export PATH=/root/autodl-tmp/oryn/.venv/bin:$PATH
-export BUDIAN_API_KEY=$(cat .budian/api-key)
+export BUDIAN_API_KEY=$(cat .budian/api-key 2>/dev/null || echo fixture-key)
 OUT=/root/autodl-tmp/gpu5090
 mkdir -p "$OUT"
 nvidia-smi --query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,driver_version,compute_cap --format=csv,noheader > "$OUT/nvidia-smi.txt"

@@ -4,10 +4,12 @@
   "session_kv_mode": "observe",
   "gpu_kv_cycle_seconds": 60,
   "host_kv_cycle_seconds": 120,
-  "max_model_len": 69632,
+  "max_model_len": 64000,
   "max_num_seqs": 32,
   "vision_enabled": true,
   "mtp_adaptive_verification": false,
   "port": 6006,
-  "backend_port": 8000
+  "backend_port": 8000,
+  "attention_backend": "TRITON_ATTN",
+  "gpu_memory_utilization": 0.95
 }

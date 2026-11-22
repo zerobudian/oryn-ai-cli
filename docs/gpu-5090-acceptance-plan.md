@@ -60,11 +60,11 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
 | 1 | ✅ | ✅ | TTFT P50/P99、总耗时、输出 tok/s、总 tok/s、显存峰值 |
 | 2 | ✅ | ✅ | 同上 |
 | 8 | 预计容量受限 | 预计容量受限 | 成功/429/中断、是否排队、KV 使用率 |
-| 32 | 预计容量受限 | 预计容量受限 | 同上；记录真实上限，不宣称通过 |
+| 18 | 预计容量受限 | 预计容量受限 | 同上；**本项目容量上限**，c32 及以上已取消 |
 
-容量估算：混合注意力约 64KB/token（BF16 KV），64K 单请求约 4GB；c8 ≈ 32GB、c32 ≈ 128GB。**c8/c32 预期撞 32GB 容量上限**，测试目标是记录行为而非通过。
+容量估算：混合注意力约 64KB/token（BF16 KV），64K 单请求约 4GB；c8 ≈ 32GB、c18 ≈ 72GB。**c8/c18 预期撞 32GB 容量上限**，测试目标是记录行为而非通过。
 
-补充曲线（用于调度/Ultra 对比，避免只看到容量失败）：输入 8192 / 输出 512，c1/c8/c32。
+补充曲线（用于调度/Ultra 对比，避免只看到容量失败）：输入 8192 / 输出 512，c1/c8/c18。
 
 指标：TTFT P50/P99、输出吞吐、总吞吐、429 数、取消数、显存峰值、`vllm:kv_cache_usage_perc`、`vllm:num_requests_waiting`。
 
@@ -72,12 +72,12 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
 
 ```bash
 export BUDIAN_API_KEY=<key>
-for c in 1 2 8 32; do
+for c in 1 2 8 18; do
   .venv/bin/python tools/gpu_load.py --input-tokens 65536 --output-tokens 2048 \
     --concurrency "$c" --output /root/autodl-tmp/gpu5090/64k-c$c.json
 done
 # 8K 对照曲线
-for c in 1 8 32; do
+for c in 1 8 18; do
   .venv/bin/python tools/gpu_load.py --input-tokens 8192 --output-tokens 512 \
     --concurrency "$c" --output /root/autodl-tmp/gpu5090/8k-c$c.json
 done
@@ -96,10 +96,10 @@ done
 
 ## 5. Ultra vs Standard
 
-同一 8K 负载（c1/c8/c32）分别跑 Standard 与 Ultra：
+同一 8K 负载（c1/c8/c18）分别跑 Standard 与 Ultra：
 - 实际在途请求数 vs `max_num_seqs`
 - 429/排队、TTFT、吞吐、恢复步长
-- 64K c32 下 Ultra 的准入行为（预期拒绝/排队）
+- 64K c18 下 Ultra 的准入行为（预期拒绝/排队）
 
 ## 6. Session KV observe
 
@@ -130,7 +130,7 @@ done
 
 ## 9. 明确不承诺
 
-- 32GB 下 64K × c32 可运行
+- 32GB 下 64K × c18 可运行
 - FP4 权重路径（当前模型是 INT4；需要 FP4 检查点才能验收）
 - 264K 长上下文
 - 模型质量或长时间稳定性
