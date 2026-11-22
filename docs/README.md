@@ -28,6 +28,10 @@
 
 ## 当前审计与交付
 
+| 文档 | 内容 |
+|---|---|
+| [2026-11-22 交付说明](delivery-2026-11-22.md) | RTX 5090 首轮 NVFP4 实测、CPU 加固、明确未验收项与恢复步骤 |
+
 - [0.6.2 剩余项闭环](remaining-closure-0.6.2.md)、[审查报告](review-0.6.2.md)、[SDK 收尾和四组烟测](response-client-and-matrix.md)：软件兼容、生产/验测策略一致与云端字节验证；硬件验收仍按实际状态。
 
 - [0.6.1 疑点清单](audit-findings-0.6.1.md)、[审查报告](review-0.6.1.md)、[功能验收矩阵](feature-acceptance.md)、[交付恢复流程](delivery-verification.md)：按证据集中修复、真实 SDK 和完整源码/历史恢复。
@@ -47,4 +51,4 @@
 - [告警人工处置](audit.md)：Bandit 原始记录与处置依据。
 - 当前交付包在 `delivery/0.6.2/`，既有版本包原样保留；构建/审计工具在 `tools/`，CI 在 `.github/workflows/cpu-audit.yml`。
 
-`docs/audit-*/`、旧版本交付说明、`validation.md` 和早期报告保留当时事实，日期与版本不同，不代表当前默认配置或 GPU 验收。尚无主模型权重和 GPU 实测，不能依据任一 CPU 报告推断吞吐、128K 稳定性或量化质量通过。
+`docs/audit-*/`、旧版本交付说明、`validation.md` 和早期报告保留当时事实，日期与版本不同，不代表当前默认配置或 GPU 验收。GPU 实测已开始：RTX 5090 首轮 NVFP4 加载、8K c18 与 53.8K 容量边界见 [交付说明](delivery-2026-11-22.md)；MTP 配对、Ultra、完整 64K 和 5090 VLM 仍未验收，不能依据任一 CPU 报告推断这些结论。
