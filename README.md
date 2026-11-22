@@ -11,11 +11,9 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 | 重点模式 | **Ultra**：单请求低延迟 / 多请求吞吐；Standard 保留 |
 | 主力硬件 | Blackwell（RTX 5090 / RTX PRO 6000）；Ada 走 INT4；FP8 权重仅保留兼容 |
 | 目标组合 | **FP4 / INT4 权重 + FP8 KV**；目标模型为千问 27B MTP，权重尚未训练完成 |
-| 5090 首轮 | NVFP4 27B 可加载；8K c18 18/18（5,978 tok/s）；32GB 上下文上限 64000，详见报告 |
-| 未验收 | MTP 配对、Ultra、FP8 KV 组合、完整 64K、5090 VLM、session-KV 计数器 |
-| Apple Silicon | MLX-LM 文本、MLX-VLM 图片；小模型 CPU 烟测通过，Metal 与真实权重未验收 |
+| Apple Silicon | 实验性兼容测试（MLX-LM / MLX-VLM） |
 
-详见[阶段验收报告](docs/gpu-5090-acceptance-2026-11-22.md)、[交付说明](docs/delivery-2026-11-22.md)、[模型路线](docs/next-phase-roadmap.md)、[NVFP4 兼容](docs/nvfp4-compatibility.md)、[Apple Silicon](docs/apple-silicon.md)。
+验收边界见[阶段验收报告](docs/gpu-5090-acceptance-2026-11-22.md)与[交付说明](docs/delivery-2026-11-22.md)；方向见[模型路线](docs/next-phase-roadmap.md)、[NVFP4 兼容](docs/nvfp4-compatibility.md)、[Apple Silicon](docs/apple-silicon.md)。
 
 ## 项目精神
 
@@ -73,7 +71,7 @@ oryn stop
 
 ## 服务模式与运维
 
-- **Ultra 为重点模式**：按实际并发区分单请求低延迟与多请求吞吐，保留压力收缩和静态回退；目标组合为 FP4／INT4 权重 + FP8 KV。见 [Standard／Ultra](docs/standard-ultra.md)。
+- **Ultra 为重点模式**：按实际并发区分单请求低延迟与多请求吞吐，保留压力收缩和静态回退；目标组合为 FP4／INT4 权重 + FP8 KV。见 [Standard／Ultra](docs/standard-ultra.md)（[English](docs/standard-ultra.en.md)）。
 - 自适应准入覆盖并发、token 预约、公平排队、动态 429 与 KV 压力联动；`--no-adaptive-admission` 恢复静态准入。见[自适应服务](docs/adaptive-serving.md)。
 - 长期运行用 `oryn --config /absolute/path/oryn.json service-install --start` 安装 systemd 用户服务；监督进程会有限重启异常退出的 vLLM，中断请求不自动重放。见[无人值守服务](docs/unattended-service.md)。
 - 服务端系统提示词默认启用，按服务器时钟注入 UTC；可关闭或替换，模板支持 `{{ORYN_CURRENT_UTC}}`。见[项目宪法](docs/constitution.md)。
