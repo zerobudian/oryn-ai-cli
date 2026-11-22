@@ -2,6 +2,14 @@
 
 `oryn serve /path/to/model --mode standard` 或 `--mode ultra` 选择服务模式。模式与 Ada/Blackwell 架构策略独立，不代表切换模型、重排权重或热改 vLLM 引擎参数。
 
+## 目标组合与优先顺序
+
+Ultra 是当前重点服务模式。目标模型组合为 **FP4 或 INT4 权重 + FP8 KV**；FP8 权重只保留兼容，不属于新目标。
+
+- `kv_cache_dtype=fp8` 会作为 `--kv-cache-dtype fp8` 传给 vLLM；FP8 KV 与权重 FP8 是两件事。
+- 当前只有 NVFP4 + BF16 KV 的 5090 首轮数据；FP4/INT4 + FP8 KV 的加载、数值、容量和 Ultra 准入均未验收。
+- 复验顺序：先证明 FP8 KV 可加载且数值可接受，再比较 Ultra/Standard 的 TTFT 与吞吐；不能先宣称 Ultra 收益。
+
 | 自动值 | Standard | Ultra |
 |---|---|---|
 | GPU 启动利用率目标 | 0.85 | 0.92 |

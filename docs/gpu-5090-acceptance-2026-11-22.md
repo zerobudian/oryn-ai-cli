@@ -96,6 +96,7 @@
 - 64K 输入（被 32GB KV 上限阻断；实际 53.8K）
 - MTP ON/OFF 配对与接受率/加速比
 - Ultra 模式
+- FP4/INT4 + FP8 KV 组合（本轮 KV 全部为 BF16）
 - 5090 上的 VLM 推理（被 429 资源压力阻断）
 - session KV observe 的 D2H/H2D 指标（日志确认 spec 加载，未取到计数器）
 - c32 及以上（按用户要求取消）
