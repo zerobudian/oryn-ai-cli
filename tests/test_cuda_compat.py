@@ -85,6 +85,49 @@ class CudaPolicyTests(unittest.TestCase):
         self.assertFalse(other['applicable'])
         self.assertEqual(other['problems'], [])
 
+    def test_preflight_blocks_sm120_nvfp4_before_loading_and_honours_the_workaround(self):
+        import struct
+        from budian.runtime import preflight
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'config.json').write_text(json.dumps({
+                'model_type': 'custom_fixture', 'architectures': ['SyntheticFixture'],
+                'max_position_embeddings': 131072, 'num_hidden_layers': 2,
+                'num_key_value_heads': 2, 'num_attention_heads': 4, 'hidden_size': 16,
+                'quantization_config': {
+                    'quant_method': 'compressed-tensors', 'format': 'nvfp4-pack-quantized',
+                    'config_groups': {'group_0': {'weights': {
+                        'type': 'float', 'num_bits': 4, 'strategy': 'tensor_group',
+                        'group_size': 16, 'symmetric': True}}}}}))
+            name = 'model.layers.0.self_attn.q_proj.weight'
+            header = json.dumps({name: {'dtype': 'BF16', 'shape': [2, 2], 'data_offsets': [0, 8]}}).encode()
+            (root / 'model.safetensors').write_bytes(struct.pack('<Q', len(header)) + header + b'\0' * 8)
+            config = Config(evidence_path=str(root / 'missing.json'))
+            config.repository.path = d
+            hardware = {'gpus': [{'index': 0, 'name': 'RTX 5090', 'uuid': 'GPU-test',
+                                  'compute_capability': '12.0', 'driver': '595',
+                                  'total_mib': 32000, 'free_mib': 30000}],
+                        'packages': {'vllm': '0.32.0', 'torch': '2.13.0'},
+                        'cuda_runtime': {'build_cuda': '13.0', 'available': True},
+                        'cuda_visible_devices': None}
+            patches = [patch('budian.runtime.detect', return_value=hardware),
+                       patch('budian.runtime.toolkit', return_value={'nvcc': '/cuda/bin/nvcc', 'release': '12.8'}),
+                       patch('budian.cuda_compat._flashinfer_installed', return_value=True),
+                       patch('budian.cuda_compat._cubin_installed', return_value=False)]
+            for item in patches:
+                item.start()
+            try:
+                blocked = preflight(config)
+                self.assertTrue(any('SM120 NVFP4 with CUDA toolkit 12.8' in p for p in blocked['problems']))
+                config.attention_backend = 'TRITON_ATTN'
+                with patch.dict('os.environ', {'VLLM_DISABLED_KERNELS': 'FlashInferCutlassNvFp4LinearKernel'}):
+                    mitigated = preflight(config)
+                self.assertFalse(any('SM120 NVFP4' in p for p in mitigated['problems']))
+                self.assertTrue(mitigated['native_fp4']['mitigated'])
+            finally:
+                for item in patches:
+                    item.stop()
+
     def test_constrained_build_rejects_unsupported_or_mismatched_toolchains_before_build(self):
         from tools.vllm_build import main
         for compiler, runtime in (('13.1', '13.0'), ('13.0', '13.1'), ('13.0', '12.9')):
