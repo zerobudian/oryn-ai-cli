@@ -99,6 +99,30 @@ class SpeculationTests(unittest.TestCase):
                 config.mtp_adaptive_verification=False
                 self.assertEqual(plan(config,{})['mode'],'fixed')
 
+    def test_hybrid_attention_forces_fixed_depth_mtp(self):
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = Config(); config.repository.path = str(root)
+            model = {'model_type': 'qwen3_5_text', 'mtp_num_hidden_layers': 1,
+                     'layer_types': ['linear_attention', 'linear_attention', 'linear_attention', 'full_attention']}
+            (root / 'config.json').write_text(json.dumps(model))
+            names = ['mtp.fc.weight', 'mtp.norm.weight', 'mtp.pre_fc_norm_hidden.weight',
+                     'mtp.pre_fc_norm_embedding.weight', 'mtp.layers.0.self_attn.q_proj.weight',
+                     'mtp.layers.0.mlp.gate_proj.weight']
+            header = {name: {'dtype': 'BF16', 'shape': [1], 'data_offsets': [2 * i, 2 * i + 2]}
+                      for i, name in enumerate(names)}
+            raw = json.dumps(header).encode()
+            (root / 'model.safetensors').write_bytes(struct.pack('<Q', len(raw)) + raw + b'\0' * (2 * len(names)))
+            with patch('budian.speculation.installed_support', return_value=True), \
+                 patch('budian.speculation.installed_family_support', return_value=True):
+                result = plan(config, {})
+            self.assertEqual(result['mode'], 'fixed')
+            self.assertEqual(result['adaptive_disabled'], 'hybrid_attention_backend')
+            self.assertNotIn('enable_adaptive_verification', result['speculative_config'])
+            self.assertTrue(result['selection']['hybrid_attention'])
+            self.assertEqual(result['environment'], {})
+
     def test_locked_upstream_contains_the_audited_model_loaders(self):
         upstream = os.environ.get('ORYN_VLLM_SOURCE')
         root = Path(upstream) / 'vllm' if upstream else Path('/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm')

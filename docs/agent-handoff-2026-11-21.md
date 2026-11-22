@@ -390,3 +390,7 @@ https://drive.google.com/drive/folders/1-MK-QV2rNLauWVWImIHJ1iT6Pna-jhMb
 
 接入补丁（PR #31）：新增 `session_kv_mode`（off/observe/enforce）与 `budian/session_kv_spec.py`（失败回退原生）；`host_kv.plan` 按模式选择 spec；网关在 normalize 后注入 `_oryn_session`；工厂 `build_session_manager` 负责参数校验与 enforce 前置条件。尚无 GPU block 桥接与 CPU 逐 key 回收，enforce 会在工厂处回退。
 
+实机验收（PR #32）：Ada 32GB + Qwen3.8-27B-INT4 跑通 `oryn serve`；spec 在真实 vLLM 中加载；D2H 6.71GB、H2D 322MB；VLM 成功。报告见 `docs/gpu-acceptance-2026-11-22.md`。
+
+修复补丁（PR #33）：hybrid/GDN 模型在自动 MTP 计划中强制固定深度（关闭 adaptive verification）；supervisor 保留有界、脱敏的 backend 错误尾部并写入 `backend-error.log`。
+
