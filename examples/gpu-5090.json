@@ -1,0 +1,13 @@
+{
+  "retention": "kv",
+  "cpu_kv_cache_gib": 8,
+  "session_kv_mode": "observe",
+  "gpu_kv_cycle_seconds": 60,
+  "host_kv_cycle_seconds": 120,
+  "max_model_len": 69632,
+  "max_num_seqs": 32,
+  "vision_enabled": true,
+  "mtp_adaptive_verification": false,
+  "port": 6006,
+  "backend_port": 8000
+}

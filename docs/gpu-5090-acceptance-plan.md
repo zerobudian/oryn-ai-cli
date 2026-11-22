@@ -41,7 +41,7 @@ bash /root/autodl-tmp/gpu5090_model.sh      # ModelScope 加速下载 27B INT4
 
 ```bash
 oryn serve --model /root/autodl-tmp/models/qwen38-27b-awq-int4 \
-  --config /root/autodl-tmp/oryn-5090.json \
+  --config /root/autodl-tmp/oryn/examples/gpu-5090.json \
   --mode standard --max-num-seqs 32 --no-system-prompt
 ```
 
