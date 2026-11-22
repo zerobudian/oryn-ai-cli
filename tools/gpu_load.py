@@ -5,6 +5,7 @@ Streams chat completions, measures TTFT and token rates, and classifies
 """
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -69,6 +70,10 @@ def summarize(records):
     for row in ok:
         reason = row.get('finish_reason') or 'unknown'
         finishes[reason] = finishes.get(reason, 0) + 1
+    outputs = [{'index': row.get('index'), 'sha256': row['output_sha256'],
+                'chars': row.get('output_chars')}
+               for row in sorted(ok, key=lambda item: item.get('index', -1))
+               if row.get('output_sha256')]
     return {
         'requests': len(records), 'ok': len(ok), 'statuses': statuses,
         'ttft_p50_seconds': percentile(ttfts, .5), 'ttft_p99_seconds': percentile(ttfts, .99),
@@ -77,6 +82,8 @@ def summarize(records):
         'output_tokens_per_second': total_completion / wall if wall else None,
         'total_tokens_per_second': (total_completion + total_prompt) / wall if wall else None,
         'finish_reasons': finishes,
+        'unique_output_hashes': len({row['sha256'] for row in outputs}),
+        'outputs': outputs,
         'errors': [row.get('error') for row in records if row['status'] != 200][:5],
     }
 
@@ -86,6 +93,8 @@ async def one(client, body, headers, started_wall, timeout=None):
     ttft = None
     usage = None
     finish_reason = None
+    digest = hashlib.sha256()
+    output_chars = 0
     try:
         async with client.stream('POST', '/v1/chat/completions', json=body, headers=headers) as response:
             if response.status_code != 200:
@@ -111,13 +120,19 @@ async def one(client, body, headers, started_wall, timeout=None):
                 if choices:
                     if choices[0].get('finish_reason'):
                         finish_reason = choices[0]['finish_reason']
-                    if choices[0].get('delta', {}).get('content') and ttft is None:
-                        ttft = time.perf_counter() - started
+                    piece = choices[0].get('delta', {}).get('content')
+                    if piece:
+                        digest.update(piece.encode('utf-8'))
+                        output_chars += len(piece)
+                        if ttft is None:
+                            ttft = time.perf_counter() - started
         ended = time.perf_counter() - started_wall
         return {'status': 200, 'ttft': ttft, 'started': started - started_wall, 'ended': ended,
                 'prompt_tokens': (usage or {}).get('prompt_tokens'),
                 'completion_tokens': (usage or {}).get('completion_tokens'),
-                'finish_reason': finish_reason}
+                'finish_reason': finish_reason,
+                'output_sha256': digest.hexdigest() if output_chars else None,
+                'output_chars': output_chars}
     except Exception as exc:  # transport failures are recorded, not retried here
         return {'status': -1, 'started': started - started_wall,
                 'ended': time.perf_counter() - started_wall, 'error': type(exc).__name__}
@@ -128,9 +143,13 @@ async def run(args):
     if not key:
         raise SystemExit(f'missing {args.key_env}')
     if args.tokenizer:
-        from transformers import AutoTokenizer
-        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True, trust_remote_code=True)
-        prompt, prompt_mode = exact_prompt(tokenizer, args.input_tokens), 'exact'
+        try:
+            from transformers import AutoTokenizer
+            tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True, trust_remote_code=True)
+            prompt, prompt_mode = exact_prompt(tokenizer, args.input_tokens), 'exact'
+        except (OSError, ValueError) as exc:
+            print(f'warning: exact tokenizer prompt failed ({exc}); using character estimate', file=sys.stderr)
+            prompt, prompt_mode = prompt_for(args.input_tokens), 'chars_fallback'
     else:
         prompt, prompt_mode = prompt_for(args.input_tokens), 'chars'
     sem = asyncio.Semaphore(args.concurrency)
@@ -147,9 +166,11 @@ async def run(args):
                 headers = {'Authorization': f'Bearer {key}', 'X-Budian-Session': session}
                 try:
                     call = one(client, body, headers, started_wall, args.timeout)
-                    return await (asyncio.wait_for(call, args.timeout) if args.timeout else call)
+                    result = await (asyncio.wait_for(call, args.timeout) if args.timeout else call)
                 except asyncio.TimeoutError:
-                    return {'status': -2, 'started': 0, 'ended': args.timeout, 'error': 'client_timeout'}
+                    result = {'status': -2, 'started': 0, 'ended': args.timeout, 'error': 'client_timeout'}
+                result['index'] = index
+                return result
         started_wall = time.perf_counter()
         tasks = [worker(index) for index in range(args.requests)]
         for coro in asyncio.as_completed(tasks):
@@ -157,7 +178,7 @@ async def run(args):
     summary = summarize(results)
     summary.update({'input_tokens_target': args.input_tokens, 'output_tokens': args.output_tokens,
                     'concurrency': args.concurrency, 'session': args.session or 'unique',
-                    'prompt_mode': prompt_mode})
+                    'prompt_mode': prompt_mode, 'tokenizer': args.tokenizer})
     return summary
 
 

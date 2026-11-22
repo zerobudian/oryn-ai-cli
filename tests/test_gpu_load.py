@@ -57,6 +57,20 @@ class LoadToolTests(unittest.TestCase):
         self.assertEqual(summary['finish_reasons'], {'stop': 2})
         self.assertIn('rate_limit', summary['errors'])
 
+    def test_output_hashes_are_recorded_per_request_for_pairing(self):
+        records = [
+            {'status': 200, 'ttft': 1.0, 'started': 0, 'ended': 1, 'prompt_tokens': 10,
+             'completion_tokens': 5, 'finish_reason': 'stop', 'output_sha256': 'aa',
+             'output_chars': 5, 'index': 1},
+            {'status': 200, 'ttft': 1.0, 'started': 0, 'ended': 1, 'prompt_tokens': 10,
+             'completion_tokens': 5, 'finish_reason': 'stop', 'output_sha256': 'aa',
+             'output_chars': 5, 'index': 0},
+        ]
+        summary = summarize(records)
+        self.assertEqual(summary['unique_output_hashes'], 1)
+        self.assertEqual([row['index'] for row in summary['outputs']], [0, 1])
+        self.assertEqual(summary['outputs'][0]['sha256'], 'aa')
+
     def test_no_successes_reports_unknown_rates(self):
         summary = summarize([{'status': 429, 'started': 0, 'ended': 1, 'error': 'busy'}])
         self.assertEqual(summary['ok'], 0)

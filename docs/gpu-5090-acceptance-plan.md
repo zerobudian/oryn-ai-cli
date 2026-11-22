@@ -96,16 +96,36 @@ done
 
 ## 4. MTP
 
+> VLM 在吞吐矩阵之前跑；默认跑完重启一次（`ORYN_RESTART_AFTER_VLM=0` 可关闭），避免前缀缓存占用污染 8K c18 的准入。
+
 | 组 | 配置 | 记录 |
 |---|---|---|
 | OFF | `mtp_enabled=false` | 基线吞吐、TTFT、输出 |
 | Fixed | 自动（hybrid → fixed depth 1） | 同上 + `mtp.acceptance_ratio`、drafts/accepted |
 
-同一请求集、temperature 0、贪心输出逐条比较；只有配对测试通过才记录收益，不用接受率代替加速结论。
+**必须各自独立重启，不能把 Ultra 与 MTP OFF 合并成一轮**，否则 MTP 与调度变量混在一起。
+脚本已经按这个顺序拆开：
+
+```bash
+bash /root/autodl-tmp/gpu5090_phase1.sh          # Standard + MTP 计划值（VLM → 重启清 KV → 吞吐/长上下文）
+bash /root/autodl-tmp/gpu5090_phase2_mtp_off.sh  # Standard + --no-enable-mtp，只跑 8K c1/c8/c18
+bash /root/autodl-tmp/gpu5090_phase3_ultra.sh    # Ultra + MTP 计划值
+```
+
+每次请求都会记录 `output_sha256`；配对比较用：
+
+```bash
+.venv/bin/python tools/gpu_compare.py --on  /root/autodl-tmp/gpu5090/8k-c1.json \
+                                     --off /root/autodl-tmp/gpu5090/mtpoff-8k-c1.json \
+                                     --output /root/autodl-tmp/gpu5090/mtp-pair-c1.json
+```
+
+`identical_outputs=false` 会明确列出不一致的请求下标，不会被吞吐数字掩盖。
+只有配对完成且输出一致时，才记录吞吐差异；不用接受率代替加速结论。
 
 ## 5. Ultra vs Standard
 
-同一 8K 负载（c1/c8/c18）分别跑 Standard 与 Ultra：
+同一 8K 负载（c1/c8/c18）分别跑 Standard（`gpu5090_phase1.sh`）与 Ultra（`gpu5090_phase3_ultra.sh`）：
 - 实际在途请求数 vs `max_num_seqs`
 - 429/排队、TTFT、吞吐、恢复步长
 - 64K c18 下 Ultra 的准入行为（预期拒绝/排队）
