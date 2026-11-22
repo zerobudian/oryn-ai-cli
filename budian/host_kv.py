@@ -42,6 +42,33 @@ class CacheCycles:
             self.host_epoch = now
 
 
+def _cgroup_v2_reclaimable(stat_path):
+    """Page cache the kernel can evict; counted as available, not as used."""
+    if not stat_path.exists():
+        return 0
+    try:
+        for line in stat_path.read_text().splitlines():
+            name, _, raw = line.partition(' ')
+            if name == 'inactive_file':
+                return max(0, int(raw))
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def _cgroup_v1_reclaimable(stat_path):
+    if not stat_path.exists():
+        return 0
+    try:
+        for line in stat_path.read_text().splitlines():
+            name, _, raw = line.partition(' ')
+            if name == 'total_inactive_file':
+                return max(0, int(raw))
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 def memory_snapshot():
     values = {}
     for line in Path('/proc/meminfo').read_text().splitlines():
@@ -59,14 +86,19 @@ def memory_snapshot():
         if limit != 'max':
             current = int(Path('/sys/fs/cgroup/memory.current').read_text())
             total = min(total, int(limit))
-            available = min(available, max(0, int(limit) - current))
+            # inactive_file is reclaimable page cache; counting it as consumed
+            # rejects valid pools on hosts with large caches (observed on GPU
+            # instances whose memory.current is dominated by file cache).
+            available = min(available, max(0, int(limit) - current
+                                           + _cgroup_v2_reclaimable(Path('/sys/fs/cgroup/memory.stat'))))
     else:
         legacy = Path('/sys/fs/cgroup/memory/memory.limit_in_bytes')
         if legacy.exists():
             limit = int(legacy.read_text())
             current = int(Path('/sys/fs/cgroup/memory/memory.usage_in_bytes').read_text())
             total = min(total, limit)
-            available = min(available, max(0, limit - current))
+            available = min(available, max(0, limit - current
+                                           + _cgroup_v1_reclaimable(Path('/sys/fs/cgroup/memory/memory.stat'))))
     filesystem = None
     mounts = Path('/proc/self/mountinfo')
     if mounts.exists():

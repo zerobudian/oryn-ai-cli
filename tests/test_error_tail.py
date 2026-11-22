@@ -49,6 +49,14 @@ class ErrorTailTests(unittest.TestCase):
         self.assertEqual(tail.text(), '')
         self.assertEqual(tail.last(), '')
 
+    def test_kernel_kill_and_crash_markers_are_captured(self):
+        tail = ErrorTail()
+        self.assertTrue(tail.feed('Killed'))
+        self.assertTrue(tail.feed('Segmentation fault (core dumped)'))
+        self.assertTrue(tail.feed('Process 123 aborted'))
+        self.assertTrue(tail.feed('CUDA out of memory'))
+        self.assertEqual(len(tail.lines()), 4)
+
     def test_the_recorded_file_and_status_field_are_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             tail = ErrorTail()
@@ -58,6 +66,7 @@ class ErrorTailTests(unittest.TestCase):
             context = {}
             record_backend_error(directory, context, tail)
             self.assertEqual(context['backend_error'], 'ValueError: bad config')
+            self.assertTrue(context['backend_error_log'].endswith('backend-error.log'))
             data = json.loads((Path(directory) / 'backend-error.log').read_text())
             self.assertEqual(data['lines'], ['Error: engine failed', 'ValueError: bad config'])
 

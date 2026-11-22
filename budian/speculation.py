@@ -6,9 +6,29 @@ import os
 from pathlib import Path
 
 
+def _hybrid_attention(config):
+    """Best-effort layer-type probe for the explicit override path."""
+    try:
+        from .model import json_object
+        root = json_object(Path(config.repository.path, 'config.json').read_text())
+    except (OSError, ValueError, TypeError):
+        return False
+    sources = [root]
+    if isinstance(root.get('text_config'), dict):
+        sources.append(root['text_config'])
+    for source in sources:
+        layer_types = source.get('layer_types')
+        if isinstance(layer_types, list) and 'linear_attention' in layer_types:
+            return True
+    return False
+
+
 def selection(config, environ=None):
     if config.mtp_enabled is not None:
-        return {'enabled': config.mtp_enabled, 'reason': 'explicit_override'}
+        chosen = {'enabled': config.mtp_enabled, 'reason': 'explicit_override'}
+        if config.mtp_enabled and config.mtp_adaptive_verification and _hybrid_attention(config):
+            chosen['hybrid_attention'] = True
+        return chosen
     from .backends import selected
     if selected(config) != 'vllm':
         return {'enabled': False, 'reason': 'backend_has_no_native_mtp'}

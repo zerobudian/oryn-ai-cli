@@ -9,7 +9,8 @@ import re
 import threading
 
 MARKERS = ('error', 'traceback', 'exception', 'failed', 'runtimeerror', 'valueerror',
-           'filenotfounderror', 'importerror', 'cuda', 'out of memory', 'oom')
+           'filenotfounderror', 'importerror', 'cuda', 'out of memory', 'oom',
+           'killed', 'segmentation', 'core dumped', 'abort')
 BEARER = re.compile(r'(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+')
 SK_KEY = re.compile(r'(sk-)[A-Za-z0-9]{8,}')
 SECRET = re.compile(r'(?i)((?:api[_-]?key|token|authorization)\s*[:=]\s*)\S+')

@@ -1,6 +1,7 @@
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from budian.session_kv import BlockClaim, SessionKVRegistry
 from budian.session_kv_manager import SESSION_KEY, SessionAwareManager
@@ -363,6 +364,23 @@ class ManagerTests(unittest.TestCase):
         for mode in ('', 'on', None, True):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode=mode)
+
+    def test_observe_logs_are_rate_limited_and_content_free(self):
+        manager = SessionAwareManager(self.native, self.tracker, self.executor, self.clock, mode='observe')
+        self.tracker.start('r1', 's1', now=0)
+        self.tracker.touch('r1', claims=[BlockClaim(9, 0)], keys=(b'k1',), now=0)
+        self.tracker.finish('r1', now=0)
+        logged_total = 0
+        for now in (600, 610, 620, 660, 700, 760):
+            self.clock.set(now)
+            with patch('budian.session_kv_manager.logger.info') as info:
+                manager.on_schedule_end('meta')
+            logged_total += sum(1 for call in info.call_args_list if 'due plans' in call.args[0])
+            for call in info.call_args_list:
+                self.assertNotIn('s1', call.args)
+                self.assertNotIn(b'k1', call.args)
+        self.assertEqual(logged_total, 3)  # first sweep at 600, then 660 and 760
+        self.assertEqual(manager.stats()['observe_logs'], 3)
 
     def test_invalid_sessions_are_rejected_without_storing_them(self):
         for value in (5, ['x'], 'x' * 257):

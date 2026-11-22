@@ -123,6 +123,27 @@ class SpeculationTests(unittest.TestCase):
             self.assertTrue(result['selection']['hybrid_attention'])
             self.assertEqual(result['environment'], {})
 
+    def test_explicit_mtp_override_also_stays_fixed_for_hybrid_models(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = {'model_type': 'qwen3_5_text', 'mtp_num_hidden_layers': 1,
+                     'layer_types': ['linear_attention', 'full_attention']}
+            (root / 'config.json').write_text(json.dumps(model))
+            # An explicit override without any model metadata keeps full control.
+            config = Config(mtp_enabled=True, mtp_draft_tokens=2)
+            self.assertEqual(plan(config, {})['speculative_config'].get('enable_adaptive_verification'), True)
+            config.repository.path = str(root)
+            result = plan(config, {})
+            self.assertEqual(result['mode'], 'fixed')
+            self.assertEqual(result['adaptive_disabled'], 'hybrid_attention_backend')
+            self.assertNotIn('enable_adaptive_verification', result['speculative_config'])
+            # A non-hybrid explicit override keeps adaptive verification.
+            (root / 'config.json').write_text(json.dumps({'model_type': 'qwen3_5_text',
+                                                          'layer_types': ['full_attention']}))
+            result = plan(config, {})
+            self.assertEqual(result['mode'], 'adaptive')
+            self.assertTrue(result['speculative_config']['enable_adaptive_verification'])
+
     def test_locked_upstream_contains_the_audited_model_loaders(self):
         upstream = os.environ.get('ORYN_VLLM_SOURCE')
         root = Path(upstream) / 'vllm' if upstream else Path('/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm')
@@ -184,6 +205,35 @@ class SpeculationTests(unittest.TestCase):
             self.assertTrue(any("adaptive verification support" in p for p in report["problems"]))
             self.assertEqual(report["expected_environment"]["mtp_plan"]["mode"], "adaptive")
             self.assertIn("verification missing: mtp_adaptive_quality", report["warnings"])
+
+    def test_preflight_requires_ninja_when_flashinfer_sampling_is_installed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture(Path(temporary))
+            config = Config()
+            config.repository.path = temporary
+            hardware = {"gpus": [], "packages": {"vllm": "fixture", "torch": None}}
+            from types import SimpleNamespace
+            with patch.dict(os.environ, {}, clear=True), \
+                 patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.installed_support", return_value=True), \
+                 patch("budian.runtime.importlib.util.find_spec", return_value=SimpleNamespace()), \
+                 patch("budian.runtime.shutil.which", return_value=None):
+                report = preflight(config)
+            self.assertTrue(any("ninja" in p for p in report["problems"]))
+            with patch.dict(os.environ, {}, clear=True), \
+                 patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.installed_support", return_value=True), \
+                 patch("budian.runtime.importlib.util.find_spec", return_value=SimpleNamespace()), \
+                 patch("budian.runtime.shutil.which", return_value="/opt/venv/bin/ninja"):
+                report = preflight(config)
+            self.assertFalse(any("ninja" in p for p in report["problems"]))
+            with patch.dict(os.environ, {}, clear=True), \
+                 patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.installed_support", return_value=True), \
+                 patch("budian.runtime.importlib.util.find_spec", return_value=None), \
+                 patch("budian.runtime.shutil.which", return_value=None):
+                report = preflight(config)
+            self.assertFalse(any("ninja" in p for p in report["problems"]))
 
     def test_cli_flags_are_persisted(self):
         with tempfile.TemporaryDirectory() as temporary:
