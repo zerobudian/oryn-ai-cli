@@ -96,6 +96,8 @@ done
 
 ## 4. MTP
 
+> VLM 在吞吐矩阵之前跑；默认跑完重启一次（`ORYN_RESTART_AFTER_VLM=0` 可关闭），避免前缀缓存占用污染 8K c18 的准入。
+
 | 组 | 配置 | 记录 |
 |---|---|---|
 | OFF | `mtp_enabled=false` | 基线吞吐、TTFT、输出 |
@@ -105,7 +107,7 @@ done
 脚本已经按这个顺序拆开：
 
 ```bash
-bash /root/autodl-tmp/gpu5090_phase1.sh          # Standard + MTP 计划值（含 VLM/长上下文）
+bash /root/autodl-tmp/gpu5090_phase1.sh          # Standard + MTP 计划值（VLM → 重启清 KV → 吞吐/长上下文）
 bash /root/autodl-tmp/gpu5090_phase2_mtp_off.sh  # Standard + --no-enable-mtp，只跑 8K c1/c8/c18
 bash /root/autodl-tmp/gpu5090_phase3_ultra.sh    # Ultra + MTP 计划值
 ```

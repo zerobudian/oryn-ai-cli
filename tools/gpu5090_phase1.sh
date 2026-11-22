@@ -32,6 +32,23 @@ python /root/autodl-tmp/gpu_session_test.py > "$OUT/session-vlm.json" 2> "$OUT/s
 log "vlm rc=$?"
 curl -sf -H "Authorization: Bearer $BUDIAN_API_KEY" http://127.0.0.1:6006/v1/oryn/status > "$OUT/status-after-vlm.json"
 
+# A long-context run leaves prefix-cache blocks pinned; admission then reports
+# resource_pressure even while idle. Restart after the VLM smoke so the
+# throughput matrix starts from a clean KV pool.
+if [ "${ORYN_RESTART_AFTER_VLM:-1}" = 1 ]; then
+  log "restarting after VLM for a clean throughput baseline"
+  oryn --config examples/gpu-5090.json stop >/dev/null 2>&1 || true
+  sleep 3
+  for pid in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader); do kill "$pid" 2>/dev/null; done
+  for pid in $(ps -eo pid,args | awk '/oryn serve/ && !/awk/ {print $1}'); do kill "$pid" 2>/dev/null; done
+  sleep 2
+  nohup bash /root/autodl-tmp/gpu5090_serve.sh > /root/autodl-tmp/serve-throughput.log 2>&1 &
+  wait_ready || { log "restart failed"; exit 1; }
+  curl -sf -H "Authorization: Bearer $BUDIAN_API_KEY" http://127.0.0.1:6006/v1/oryn/status > "$OUT/status-throughput-ready.json"
+  curl -sf http://127.0.0.1:8000/metrics > "$OUT/metrics-before-throughput.txt"
+  nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader > "$OUT/gpu-throughput-ready.txt"
+fi
+
 run_load() {
   name=$1; input=$2; output=$3; concurrency=$4; timeout=${5:-600}
   log "load $name input=$input concurrency=$concurrency"
