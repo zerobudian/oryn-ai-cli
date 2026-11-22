@@ -13,6 +13,13 @@
 | 网络 | ModelScope 可达；开启 `/etc/network_turbo` 后 CDN 约 12MB/s |
 | 版本 | vLLM 0.32.0，torch 2.13.0+cu130（驱动 <580 时改用 cu128 重建） |
 
+### 启动前检查（NVFP4 + Blackwell）
+
+`oryn cuda-plan` / `preflight` 现在会识别 SM120 + NVFP4 + CUDA toolkit <12.9 + FlashInfer
+组合：这是已知的 JIT 失败路径，未缓解时启动前直接报错，不再等权重加载完才失败。
+缓解方式二选一：安装 `flashinfer-cubin`（预编译 kernel）或 CUDA toolkit ≥12.9；
+临时替代是禁用 FlashInfer NVFP4 linear kernel 并指定 `--attention-backend TRITON_ATTN`。
+
 ### 初始化（不 clone 实例）
 
 ```bash
@@ -74,11 +81,13 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
 export BUDIAN_API_KEY=<key>
 for c in 1 2 8 18; do
   .venv/bin/python tools/gpu_load.py --input-tokens 65536 --output-tokens 2048 \
+    --tokenizer /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
     --concurrency "$c" --output /root/autodl-tmp/gpu5090/64k-c$c.json
 done
 # 8K 对照曲线
 for c in 1 8 18; do
   .venv/bin/python tools/gpu_load.py --input-tokens 8192 --output-tokens 512 \
+    --tokenizer /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
     --concurrency "$c" --output /root/autodl-tmp/gpu5090/8k-c$c.json
 done
 ```
@@ -109,10 +118,12 @@ done
 
 ## 7. 证据与收尾
 
-- 每阶段 JSON：`/root/autodl-tmp/gpu5090/<phase>.json`
+- 每阶段 JSON：`/root/autodl-tmp/gpu5090/<phase>.json`（`--tokenizer` 记录精确 prompt token 数与 `finish_reason`）
 - `nvidia-smi`、`/metrics`、serve 日志、模型 config/index SHA256
 - 最终报告：`docs/gpu-5090-acceptance-<date>.md`
-- **完成或中止后立即关机**；关机前把 JSON/日志 scp 回来
+- **完成或中止后立即取回并关机**：本地执行
+  `ORYN_GPU_HOST=<host> ORYN_GPU_PORT=<port> tools/gpu5090_fetch.sh docs/audit-gpu-5090 --shutdown`
+  （先打包校验再关机；脚本不会在空归档时继续）
 
 ## 8. 时间盒
 

@@ -43,6 +43,48 @@ class CudaPolicyTests(unittest.TestCase):
         hardware['cuda_visible_devices'] = '-1'
         self.assertFalse(plan(Config(), hardware)['applicable'])
 
+    def test_nvcc_release_parsing_and_toolkit_probe(self):
+        from budian.cuda_compat import nvcc_release, toolkit
+        self.assertEqual(nvcc_release('Cuda compilation tools, release 12.8, V12.8.93'), '12.8')
+        self.assertEqual(nvcc_release('release 13.5'), '13.5')
+        self.assertIsNone(nvcc_release('no version here'))
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / 'bin' / 'nvcc'
+            binary.parent.mkdir()
+            binary.write_text('')
+            probe = SimpleNamespace(stdout='Cuda compilation tools, release 13.5, V13.5.37')
+            result = toolkit({'CUDA_HOME': d, 'PATH': ''}, run=lambda *a, **k: probe)
+            self.assertEqual(result, {'nvcc': str(binary), 'release': '13.5'})
+        self.assertIsNone(toolkit({'CUDA_HOME': '/nonexistent', 'PATH': '/nonexistent'})['release'])
+
+    def test_nvfp4_sm120_blocks_only_the_observed_jit_trap(self):
+        from budian.cuda_compat import native_fp4_readiness
+        native, hardware = {'format': 'NVFP4'}, self.hardware('13.0')
+        blocked = native_fp4_readiness(native, hardware, {'release': '12.8'}, environment={}, cubin=False, flashinfer=True)
+        self.assertEqual(len(blocked['problems']), 1)
+        self.assertIn('12.9', blocked['problems'][0])
+        self.assertIn('flashinfer-cubin', blocked['problems'][0])
+        mitigated = native_fp4_readiness(
+            native, hardware, {'release': '12.8'}, attention_backend='TRITON_ATTN',
+            environment={'VLLM_DISABLED_KERNELS': 'FlashInferCutlassNvFp4LinearKernel'}, cubin=False,
+            flashinfer=True)
+        self.assertTrue(mitigated['mitigated'])
+        self.assertEqual(mitigated['problems'], [])
+        for kit, cubin in (({'release': '12.9'}, False), ({'release': '12.8'}, True),
+                           ({'release': None}, False), ({'release': '13.5'}, False)):
+            with self.subTest(kit=kit, cubin=cubin):
+                result = native_fp4_readiness(native, hardware, kit, environment={}, cubin=cubin, flashinfer=True)
+                self.assertTrue(result['mitigated'])
+                self.assertEqual(result['problems'], [])
+        absent = native_fp4_readiness(native, hardware, {'release': '12.8'}, environment={},
+                                      cubin=False, flashinfer=False)
+        self.assertTrue(absent['mitigated'])
+        self.assertEqual(absent['problems'], [])
+        other = native_fp4_readiness(native, self.hardware('13.0', cap='8.9'),
+                                     {'release': '12.8'}, environment={}, cubin=False, flashinfer=True)
+        self.assertFalse(other['applicable'])
+        self.assertEqual(other['problems'], [])
+
     def test_constrained_build_rejects_unsupported_or_mismatched_toolchains_before_build(self):
         from tools.vllm_build import main
         for compiler, runtime in (('13.1', '13.0'), ('13.0', '13.1'), ('13.0', '12.9')):

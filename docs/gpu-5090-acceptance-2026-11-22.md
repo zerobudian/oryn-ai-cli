@@ -74,6 +74,15 @@
 
 4. **MTP 接受率指标未取到**：`/v1/oryn/status` 返回 `mtp: {"status":"no_new_drafts"}`，后端 `spec_decode_*` 指标未在本轮短请求中产生；只有「spec 已加载、固定深度 1」的结构证据。
 
+## 本轮之后已落地的防复发改动
+
+- `oryn cuda-plan` / `preflight`：SM120 + NVFP4 + toolkit <12.9 + FlashInfer 在加载前失败，
+  并给出 `flashinfer-cubin` / CUDA ≥12.9 / 禁用 kernel + TRITON_ATTN 三条处置路径
+- `oryn serve --attention-backend`：不再需要手改配置或依赖环境变量
+- `tools/gpu_load.py --tokenizer`：按真实 tokenizer 构造精确长度，并记录 `finish_reason`
+- `tools/gpu5090_model.sh`：`.part` 单写者 + size/SHA256 校验 + 原子改名
+- `tools/gpu5090_fetch.sh`：先打包校验再可选 `--shutdown`，避免断连丢证据或忘记关机
+
 ## 未验收
 
 - 64K 输入（被 32GB KV 上限阻断；实际 53.8K）

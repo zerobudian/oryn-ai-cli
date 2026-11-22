@@ -24,6 +24,27 @@ def prompt_for(tokens):
     return (UNIT * (target // len(UNIT) + 1))[:target]
 
 
+def exact_prompt(tokenizer, tokens):
+    """Build text whose re-encoded length equals `tokens` when possible."""
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:
+        raise ValueError('tokens must be a positive integer')
+    unit = tokenizer.encode(UNIT, add_special_tokens=False)
+    if not unit:
+        raise ValueError('tokenizer produced no tokens for the filler text')
+    ids = (unit * (tokens // len(unit) + 1))[:tokens]
+    text = tokenizer.decode(ids, skip_special_tokens=True)
+    for _ in range(8):
+        current = tokenizer.encode(text, add_special_tokens=False)
+        if len(current) == tokens:
+            return text
+        delta = tokens - len(current)
+        ids = current + unit[:delta] if delta > 0 else current[:tokens]
+        if not ids:
+            break
+        text = tokenizer.decode(ids, skip_special_tokens=True)
+    raise ValueError('tokenizer cannot produce an exact fill for the requested length')
+
+
 def percentile(values, fraction):
     if not values:
         return None
@@ -44,6 +65,10 @@ def summarize(records):
     total_completion = sum(row.get('completion_tokens') or 0 for row in ok)
     total_prompt = sum(row.get('prompt_tokens') or 0 for row in ok)
     wall = max((row['ended'] - row['started'] for row in ok), default=0)
+    finishes = {}
+    for row in ok:
+        reason = row.get('finish_reason') or 'unknown'
+        finishes[reason] = finishes.get(reason, 0) + 1
     return {
         'requests': len(records), 'ok': len(ok), 'statuses': statuses,
         'ttft_p50_seconds': percentile(ttfts, .5), 'ttft_p99_seconds': percentile(ttfts, .99),
@@ -51,6 +76,7 @@ def summarize(records):
         'wall_seconds': wall,
         'output_tokens_per_second': total_completion / wall if wall else None,
         'total_tokens_per_second': (total_completion + total_prompt) / wall if wall else None,
+        'finish_reasons': finishes,
         'errors': [row.get('error') for row in records if row['status'] != 200][:5],
     }
 
@@ -59,6 +85,7 @@ async def one(client, body, headers, started_wall, timeout=None):
     started = time.perf_counter()
     ttft = None
     usage = None
+    finish_reason = None
     try:
         async with client.stream('POST', '/v1/chat/completions', json=body, headers=headers) as response:
             if response.status_code != 200:
@@ -81,12 +108,16 @@ async def one(client, body, headers, started_wall, timeout=None):
                 if event.get('usage'):
                     usage = event['usage']
                 choices = event.get('choices') or []
-                if choices and choices[0].get('delta', {}).get('content') and ttft is None:
-                    ttft = time.perf_counter() - started
+                if choices:
+                    if choices[0].get('finish_reason'):
+                        finish_reason = choices[0]['finish_reason']
+                    if choices[0].get('delta', {}).get('content') and ttft is None:
+                        ttft = time.perf_counter() - started
         ended = time.perf_counter() - started_wall
         return {'status': 200, 'ttft': ttft, 'started': started - started_wall, 'ended': ended,
                 'prompt_tokens': (usage or {}).get('prompt_tokens'),
-                'completion_tokens': (usage or {}).get('completion_tokens')}
+                'completion_tokens': (usage or {}).get('completion_tokens'),
+                'finish_reason': finish_reason}
     except Exception as exc:  # transport failures are recorded, not retried here
         return {'status': -1, 'started': started - started_wall,
                 'ended': time.perf_counter() - started_wall, 'error': type(exc).__name__}
@@ -96,7 +127,12 @@ async def run(args):
     key = os.environ.get(args.key_env)
     if not key:
         raise SystemExit(f'missing {args.key_env}')
-    prompt = prompt_for(args.input_tokens)
+    if args.tokenizer:
+        from transformers import AutoTokenizer
+        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True, trust_remote_code=True)
+        prompt, prompt_mode = exact_prompt(tokenizer, args.input_tokens), 'exact'
+    else:
+        prompt, prompt_mode = prompt_for(args.input_tokens), 'chars'
     sem = asyncio.Semaphore(args.concurrency)
     results = []
     limits = httpx.Limits(max_connections=args.concurrency + 4, max_keepalive_connections=args.concurrency + 4)
@@ -104,7 +140,8 @@ async def run(args):
         async def worker(index):
             async with sem:
                 session = args.session if args.session else f'load-{args.run_id}-{index}'
-                body = {'messages': [{'role': 'user', 'content': prompt + f'\nRequest {index}. Reply briefly.'}],
+                content = prompt if prompt_mode == 'exact' else prompt + f'\nRequest {index}. Reply briefly.'
+                body = {'messages': [{'role': 'user', 'content': content}],
                         'max_tokens': args.output_tokens, 'temperature': 0, 'seed': 0,
                         'stream': True, 'stream_options': {'include_usage': True}}
                 headers = {'Authorization': f'Bearer {key}', 'X-Budian-Session': session}
@@ -119,7 +156,8 @@ async def run(args):
             results.append(await coro)
     summary = summarize(results)
     summary.update({'input_tokens_target': args.input_tokens, 'output_tokens': args.output_tokens,
-                    'concurrency': args.concurrency, 'session': args.session or 'unique'})
+                    'concurrency': args.concurrency, 'session': args.session or 'unique',
+                    'prompt_mode': prompt_mode})
     return summary
 
 
@@ -133,6 +171,7 @@ def main(argv=None):
     parser.add_argument('--requests', type=int, default=None, help='defaults to concurrency')
     parser.add_argument('--session', default=None, help='shared session; omit for unique sessions')
     parser.add_argument('--run-id', default=str(int(time.time())))
+    parser.add_argument('--tokenizer', default=None, help='local tokenizer path; builds an exact-length prompt instead of a character estimate')
     parser.add_argument('--timeout', type=float, default=None, help='per-request client timeout in seconds')
     parser.add_argument('--output', default=None)
     args = parser.parse_args(argv)

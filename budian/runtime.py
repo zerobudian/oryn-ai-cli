@@ -20,7 +20,7 @@ from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan, gpu_utilization
-from .cuda_compat import plan as cuda_plan
+from .cuda_compat import plan as cuda_plan, toolkit, native_fp4_readiness
 from .backends import selected, memory_kv_enabled
 from .upstream_patches import policy as patch_policy
 
@@ -122,6 +122,8 @@ def preflight(config):
     problems = list(execution["problems"])
     cuda = cuda_plan(config, hardware)
     problems.extend(cuda['problems'])
+    native_fp4 = native_fp4_readiness(report.get('native_loading'), hardware, toolkit(), config.attention_backend)
+    problems.extend(native_fp4['problems'])
     patched = patch_policy(config, hardware)
     problems.extend(patched['problems'])
     mtp = speculation_plan(config)
@@ -249,7 +251,7 @@ def preflight(config):
             "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
             "expected_environment": expected,
             "command": command(config, report, execution), "hardware": hardware, "execution": execution,
-            "cuda_version_policy": cuda, "service_configuration": service_configuration,
+            "cuda_version_policy": cuda, "native_fp4": native_fp4, "service_configuration": service_configuration,
             "context_plan": {'target_tokens': config.max_model_len, 'model_reported_tokens': text_limit,
                              'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed',
                              'effective_tokens': None}}

@@ -11,7 +11,7 @@ import sys
 
 from .config import CONTEXT_LIMIT, Config, load
 from .hardware import detect, recommend
-from .model import audit_adapter, inspect_model
+from .model import audit_adapter, inspect_model, native_loading
 from .repository import fetch
 from .runtime import preflight, start, status, stop, claim_service, release_service
 from .optimization import resolve, tuning_grid
@@ -19,7 +19,7 @@ from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
 from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan
-from .cuda_compat import plan as cuda_plan
+from .cuda_compat import plan as cuda_plan, native_fp4_readiness, toolkit
 from .backends import selected, plan as backend_plan
 
 
@@ -37,6 +37,7 @@ def serve(args):
                             ("gpu_memory_utilization", "gpu_memory_utilization"), ("retention", "retention"),
                             ("api_compatibility", "api_compatibility"), ("verification_mode", "verification_mode"),
                             ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend"),
+                            ("attention_backend", "attention_backend"),
                             ("backend", "inference_backend"), ("mode", "serving_mode")):
         value = getattr(args, argument)
         if value is not None:
@@ -255,6 +256,7 @@ def main():
     server.add_argument("--cudagraph-capture-sizes", nargs="+", type=int)
     server.add_argument("--enforce-eager", action=argparse.BooleanOptionalAction, default=None)
     server.add_argument("--max-num-batched-tokens", type=int)
+    server.add_argument("--attention-backend", help="vLLM attention backend name, e.g. TRITON_ATTN; recorded in the execution plan")
     server.add_argument("--enable-chunked-prefill", dest="chunked_prefill", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
     try:
@@ -363,9 +365,12 @@ def main():
             if selected(config) == 'mlx':
                 output({'backend': 'mlx', 'status': 'not_applicable', 'note': 'Metal does not use the CUDA version policy'})
                 return
-            report = cuda_plan(config, detect())
+            hardware = detect()
+            report = cuda_plan(config, hardware)
+            native = native_loading(config.repository.path)
+            report['native_fp4'] = native_fp4_readiness(native, hardware, toolkit(), config.attention_backend)
             output(report)
-            if report['problems']:
+            if report['problems'] or report['native_fp4']['problems']:
                 sys.exit(2)
         elif args.action == "inspect":
             report = inspect_model(config.repository.path, args.full_hash)
