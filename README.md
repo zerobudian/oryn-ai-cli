@@ -173,7 +173,7 @@ MTP 默认按实际模型结构、权重组和所装 vLLM 能力自动选择，�
 
 继续开发与 Agent 接手请阅读 [完整交接文档](docs/agent-handoff-2026-11-21.md)：包含最新完成状态、原计划待办、KV 源码调研、测试与恢复步骤；用户提供的 [MTP 性能报告](docs/performance/user-mtp-report-2026-11-13.md)单独标注了来源和对照限制。
 
-当前软件版本 **0.6.0**：[本轮计划](docs/adaptive-serving-plan.md)、[实现与审查](docs/review-0.6.0.md)、[自适应服务](docs/adaptive-serving.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 未测试，现有四组精度验收目标保持不变。
+当前代码版本 **0.8.0**（以 `pyproject.toml` 为准）：[本轮计划](docs/adaptive-serving-plan.md)、[实现与审查](docs/review-0.6.0.md)、[自适应服务](docs/adaptive-serving.md)、[全部项目文档](docs/README.md)、[完整配置参考](docs/configuration.md) 和 [备份恢复](docs/backup-and-restore.md)。NVFP4 已完成 RTX 5090 首轮加载、吞吐与容量实测（[阶段验收报告](docs/gpu-5090-acceptance-2026-11-22.md)、[交付说明](docs/delivery-2026-11-22.md)），但仍不在发行验收矩阵；MTP 配对、Ultra、VLM 与完整 64K 未验收，现有四组精度验收目标保持不变。
 
 Linux wheel/sdist 构建、仓库外安装验测和原生 vLLM 编译尝试见 [Linux 构建记录](docs/linux-build.md)。CI 同时检查源码与实际安装包；没有 CUDA 工具链时不会声称完成 Blackwell 二进制编译。
 
