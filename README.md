@@ -105,7 +105,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 
 ## 文档、构建与审计
 
-- [全部文档](docs/README.md)｜[交接文档](docs/agent-handoff-2026-11-21.md)｜[配置参考](docs/configuration.md)｜[版本记录](docs/changelog.md)
+- [全部文档](docs/README.md)｜[配置参考](docs/configuration.md)｜[版本记录](docs/changelog.md)
 - [5090 阶段验收](docs/gpu-5090-acceptance-2026-11-22.md)｜[交付说明](docs/delivery-2026-11-22.md)｜[首次 GPU 验收](docs/gpu-acceptance-2026-11-22.md)
 - [Linux 构建记录](docs/linux-build.md)｜[上游源码与补丁](upstream/README.md)
 

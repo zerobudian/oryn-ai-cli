@@ -22,7 +22,7 @@
 | [MTP 自适应验证](mtp-adaptive-verification.md) | 默认 AV、固定路径、V2/CUDA Graph 与证据 |
 | [API 与留存](getting-started.md#兼容-api缓存与本地决策) | OpenAI 子集、ZDR、429、决策超时放行 |
 | [本地决策真实 CPU 记录](gpu-and-local-decision.md) | OpenJev/decider 来源、已知误判与时延边界 |
-| [备份与恢复](backup-and-restore.md) | GitHub、Google Drive 完整历史、哈希校验和恢复命令 |
+| [备份与恢复](backup-and-restore.md) | GitHub、维护者备份、哈希校验和恢复命令 |
 | [许可证](licensing-and-repository.md) | Apache-2.0、自有与第三方授权、私有转公开 |
 | [项目宪法](constitution.md) | 长期宗旨和执行精神 |
 

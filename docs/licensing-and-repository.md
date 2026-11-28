@@ -1,6 +1,6 @@
 # 授权、仓库与后续公开
 
-当前项目名称为 Oryn AI CLI；已通过连接器确认用户创建的专用私有仓库为 zerobudian/oryn-ai-cli。下方“新建权限失败”保留为历史记录；无需再创建 budian-ai 仓库。名称及旧命令兼容说明见 [更名记录](oryn-name.md)。
+当前项目名称为 Oryn AI CLI，公开仓库为 `zerobudian/oryn-ai-cli`，默认分支 `main`。名称及旧命令兼容说明见 [更名记录](oryn-name.md)。
 
 用户已选择 Apache-2.0。自有代码的规范授权全文位于仓库根目录 LICENSE；NOTICE 标识项目和第三方改编来源。版权归属使用 GitHub 账号 zerobudian 与 Budian AI contributors，不把上游作品声明成自有版权。
 
@@ -22,16 +22,19 @@ PyTorch、PEFT、Transformers、FastAPI、CUDA、可选 kernel 包及其他依�
 
 licenses/Apache-2.0.zh-CN.md 是本项目整理的非官方中文参考译文。保留完整英文 LICENSE 为规范文本；中文与英文有歧义时应查阅英文原文，中文文件不增加限制、不替换原授权。
 
-## 私有仓库能否公开
+## 仓库公开状态与检查
 
-通常可以。拥有仓库管理权限的账号可在 GitHub Settings → General → Danger Zone → Change repository visibility 改为 Public。组织或企业策略可能限制操作。更改可见性不等于重新授权第三方代码，也不替代对全部提交历史的检查。
+仓库已按用户指示于 2026-11-28 切换为 Public。公开前执行了以下检查：
 
-本次仅获准建立和写入私有仓库，不执行公开切换。公开前核对仓库及全部 Git 历史中没有密钥、私有模型/LoRA、请求日志或未授权材料，保留 LICENSE、NOTICE、第三方归属和修改声明。Apache-2.0 不要求现在公开源码；已经授予的授权不会因之后改回私有而自动撤回，也不授予商标使用权。
+- 当前文件与全部 Git 历史中没有 SSH 密码、GitHub/OpenAI/AWS 令牌、私钥或真实 API key；
+- 仓库与 Python 包不包含模型权重、LoRA、请求日志或用户数据；
+- LICENSE、NOTICE、第三方归属、原始许可证与修改声明保留；
+- 原始上游归档和发布记录保留原许可，公开不改变第三方条款。
 
-本地 Git 历史使用开发代理署名记录修改；这不是将项目版权转让给代理，也不表示存在独立第三方审计。
+更改可见性不等于重新授权第三方代码，也不替代后续对提交历史的持续检查。Apache-2.0 授予的授权不会因之后改回私有而自动撤回，也不授予商标使用权。
 
-## 当前远端权限与备份
+本地 Git 历史包含开发代理的署名提交；这不是将项目版权转让给代理，也不表示存在独立第三方审计。
 
-当前连接器可操作已授权仓库，但没有新建仓库工具。2026-10-24 使用同账号已授权 GitHub CLI 尝试创建 zerobudian/budian-ai 私有仓库时，GitHub 返回 `Resource not accessible by integration (createRepository)`。因此不能宣称远端仓库已经创建。账号所有者创建空私有仓库并使连接器可访问后，可上传到该专用仓库；不会占用其他无关仓库。
+## 备份
 
-0.3.2 完整备份已保存到 [Google Drive 目录](https://drive.google.com/drive/folders/1Bgwa5quzFl7BAn9kfflIVbyGSBqsxyDI)，三段归档均已下载回读并重组验证，包含完整 Git bundle 和未修改的上游源码。0.3.3 授权文档属于后续提交，须用后续源码补充包恢复，不能误认为已在旧版 ZIP 内。备份与恢复命令见各包 RESTORE.txt。
+完整源码、Git bundle 与未修改的上游归档保存在项目维护者控制的备份中，恢复命令见各备份包 `RESTORE.txt`。备份不包含模型权重或运行凭据。

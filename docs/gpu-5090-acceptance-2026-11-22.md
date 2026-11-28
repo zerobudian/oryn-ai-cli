@@ -105,5 +105,5 @@
 ## 证据位置与实例状态
 
 - 实例路径：`/root/autodl-tmp/gpu5090/`（各场景 JSON、`functional/`、`serve-tail.log`、`backend-metrics.txt`、`model-sha256.txt`）
-- **实例在 2026-11-22 13:49 左右被远端断开（SSH 端口仍可连但立即关闭），未执行 `shutdown -h now`，也未把原始 JSON scp 回本地。**
-- 需在 AutoDL 控制台确认实例是否已关机；若仍在运行，应先取回上述目录再关机，避免继续计费。
+- **实例在 2026-11-22 13:49 左右被远端断开，未执行 `shutdown -h now`，原始 JSON 也未取回本地。**
+- 实例恢复后应先取回上述目录，再执行关机，避免丢失原始数据。

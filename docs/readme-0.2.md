@@ -12,7 +12,7 @@ budian --config budian.json init
 budian gpu
 ```
 
-按 [配置示例](examples/budian.json) 填写本地路径，或配置 `huggingface` / `modelscope` 的仓库 ID、不可变 revision、下载目录与磁盘预留量。相对路径以配置文件所在目录为基准。
+按 [配置示例](../examples/budian.json) 填写本地路径，或配置 `huggingface` / `modelscope` 的仓库 ID、不可变 revision、下载目录与磁盘预留量。相对路径以配置文件所在目录为基准。
 
 也可直接通过 CLI 修改配置，修改前校验，原子保存；不会因无效值破坏原配置：
 
@@ -40,9 +40,9 @@ ModelScope 可安装 `.[modelscope]`，要求提供预期 SHA-256 清单。使�
 
 ## 加载与服务
 
-安装经过目标 GPU 验证的 PyTorch/CUDA/vLLM 组合。完整、未经改动的 vLLM 固定 commit 源码随本次备份提供；项目没有声称 GPU 验收过某个 vLLM 发行版；上游源码调研快照见 [架构说明](docs/architecture.md)。不要将所有包直接升级到最新后视为验收通过。
+安装经过目标 GPU 验证的 PyTorch/CUDA/vLLM 组合。完整、未经改动的 vLLM 固定 commit 源码随本次备份提供；项目没有声称 GPU 验收过某个 vLLM 发行版；上游源码调研快照见 [架构说明](./architecture.md)。不要将所有包直接升级到最新后视为验收通过。
 
-`preflight` 会生成待核对的 `expected_environment` 和实际启动命令。按照 [验收流程](docs/validation.md) 在隔离环境验证，再填写 [证据格式](examples/evidence.template.json)。占位值必须来自真实结果；不得批量改成 passed。
+`preflight` 会生成待核对的 `expected_environment` 和实际启动命令。按照 [验收流程](./validation.md) 在隔离环境验证，再填写 [证据格式](../examples/evidence.template.json)。占位值必须来自真实结果；不得批量改成 passed。
 
 ```bash
 export BUDIAN_API_KEY='replace-with-a-long-random-secret'
@@ -63,7 +63,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"budian","messages":[{"role":"user","content":"你好"}],"stream":true}'
 ```
 
-图片输入仅接受 Base64 data URL 的 PNG/JPEG/WebP；默认关闭。必须先验证实际视觉权重及后端能力才能启用。MTP 默认关闭，也必须独立验收后启用。本地决策模型的安装、超时放行和硬件策略见 [0.2.0 适配说明](docs/gpu-and-local-decision.md)。
+图片输入仅接受 Base64 data URL 的 PNG/JPEG/WebP；默认关闭。必须先验证实际视觉权重及后端能力才能启用。MTP 默认关闭，也必须独立验收后启用。本地决策模型的安装、超时放行和硬件策略见 [0.2.0 适配说明](./gpu-and-local-decision.md)。
 
 ## 缓存和隐私
 
@@ -88,7 +88,7 @@ python -m budian.benchmark --cases /path/to/tokenizer-verified-cases.jsonl
 
 性能语料每行 `{"messages":[...],"input_tokens":32768}`，计数必须使用实际 tokenizer 和 chat template。默认覆盖输入 32K/64K/96K/127K 与并发 4/8/16/32/64，最后一档为总上下文 128K 留出 1024 输出 token。需要逐档设置并验证服务容量。报告记录请求失败、HTTP TTFT、近似 TPOT、实际 usage 吞吐、预热结果、采样显存峰值；不保存提示词或输出文本。
 
-当前 CPU 验证和未完成项详见 [验证报告](docs/validation.md)。要继续完成模型特定路径，需要 FP8 基础仓库及 commit、LoRA 权重/训练配置、合并约定、目标 GPU 和隔离评测语料。**真实模块精度定案、转换产物、CUDA 内核、MTP 收益、128K 质量和 4–64 并发性能仍待实际验收。已执行真实 OpenJev-0.6B CPU 数值对照、decider-0.8b CPU smoke 和真实决策权重的超时中间件测试；这些结果不替代 GPU 和领域安全验收。**
+当前 CPU 验证和未完成项详见 [验证报告](./validation.md)。要继续完成模型特定路径，需要 FP8 基础仓库及 commit、LoRA 权重/训练配置、合并约定、目标 GPU 和隔离评测语料。**真实模块精度定案、转换产物、CUDA 内核、MTP 收益、128K 质量和 4–64 并发性能仍待实际验收。已执行真实 OpenJev-0.6B CPU 数值对照、decider-0.8b CPU smoke 和真实决策权重的超时中间件测试；这些结果不替代 GPU 和领域安全验收。**
 
 ## 编译、构建与备份恢复
 

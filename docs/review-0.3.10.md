@@ -1,6 +1,6 @@
 # 全代码复审（0.3.10）
 
-基线为 `01a3c651107328ba5255c259c9d2c64a909020d8`，2026-10-30。按用户要求，先在本地提交并推送 main，再完成 [Google Drive 完整历史备份](https://drive.google.com/file/d/1X_gT8gWvnV43Mp2wY9nqM1Ew6G12UkNQ/view)。备份大小经云端读回核对，本地 bundle 完整性验证通过；哈希及恢复方法见 [备份说明](backup-and-restore.md)。
+基线为 `01a3c651107328ba5255c259c9d2c64a909020d8`，2026-10-30。按用户要求，先在本地提交并推送 main，再完成 完整历史备份（维护者备份，不在仓库公开）。备份大小经备份读回核对，本地 bundle 完整性验证通过；哈希及恢复方法见 [备份说明](backup-and-restore.md)。
 
 审查覆盖全部 **27 个自有运行模块、14 个 Python 工具、22 个测试文件**，并核查 CI、打包、示例配置、许可证、关键运行文档及依赖。逐文件清单与哈希见 [review-inventory.json](audit-0.3.10/review-inventory.json)。历史发行包及历史报告作为原始记录保留，不当作当前执行代码。
 

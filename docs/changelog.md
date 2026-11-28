@@ -35,7 +35,7 @@
 
 0.3.4：项目正式命名为 Oryn AI CLI，Python 分发包为 `oryn-ai-cli`；新增 `oryn`、`oryn-bench`、`oryn-eval` 命令。旧 `budian` 命令、`budian` Python 命名空间、配置路径和 `budian_mx` 量化标识保留，已有模型与配置无需因更名转换。升级和历史说明见 [更名记录](oryn-name.md)。
 
-0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](getting-started.md)、[授权与私有仓库公开说明](licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
+0.3.3：补齐 Apache-2.0 授权、第三方许可证与中文参考译文，以及 [完整运行说明](getting-started.md)、[授权与仓库公开说明](licensing-and-repository.md)。本版仅调整授权、文档和打包元数据，推理实现沿用 0.3.2。
 
 0.3.2：审查并修复 Ada SM89 / RTX Blackwell SM120 专项策略的输入量化标记和预处理权重缓存兼容性问题。其他架构策略保留。这里交付的是架构适配与未验证的调优策略，没有已证明的性能提升。见 [本轮审查](review-0.3.2.md) 和 [官方文档依据与实现](rtx-architecture-optimization.md)。
 
