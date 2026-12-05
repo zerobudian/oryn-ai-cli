@@ -28,25 +28,30 @@ jobs:
       - name: Verify and unpack preserved vLLM source
         run: |
           python - <<'PY'
-          import hashlib, json, pathlib, tarfile
+          import hashlib, json, os, pathlib, tarfile
           spec = json.loads(pathlib.Path('upstream/SOURCES.json').read_text())['sources'][0]
+          with tarfile.open(pathlib.Path('upstream') / spec['archive']) as probe:
+              root = next(m.name.split('/')[0] for m in probe.getmembers() if '/' in m.name)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('upstream_dir=' + root + '\n')
           archive = pathlib.Path('upstream') / spec['archive']
           if hashlib.sha256(archive.read_bytes()).hexdigest() != spec['sha256']:
               raise SystemExit('upstream archive checksum mismatch')
           with tarfile.open(archive) as stream:
               stream.extractall('/tmp/oryn-upstream', filter='data')
           PY
+        id: upstream
       - name: Audit code and pinned upstream contracts
         run: >-
           python tools/audit.py --output audit-results
-          --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77
+          --upstream /tmp/oryn-upstream/${{ steps.upstream.outputs.upstream_dir }}
       - name: Replay adaptive scheduling and measure actual upstream CPU math
         run: |
           python tools/validate_lifecycle.py --cycles 50 --output audit-results/lifecycle.json
           python tools/validate_service_soak.py --duration-seconds 30 --fault-interval-seconds 3 --output audit-results/process-soak.json
           python tools/replay_admission.py --output audit-results/admission-replay.json
           python tools/benchmark_av_cpu.py \
-            --upstream /tmp/oryn-upstream/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 \
+            --upstream /tmp/oryn-upstream/${{ steps.upstream.outputs.upstream_dir }} \
             --output audit-results/av-cpu-benchmark.json
       - name: Build Python packages
         run: |
