@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "upstream_commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
   "path": "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
-  "original_sha256": "d91b0b67474b17e2c2b579291182d70a26b3573ecc4b0756f1bb3018d936c3a6",
-  "patched_sha256": "e2c416a786a1dfd150a32c1a2eef523cb087ff58b0506689708e57c6ae5ade73",
+  "original_sha256": "2fd8fac1801dd8dca8cc55d488bb8ed6a21dbf4cdb999b5b95fbdf0e26eb6e0f",
+  "patched_sha256": "e0bcb0d83326bc2496e12aabd7baf3f3e31a4f1ac5933045c0fda5106cc3cb61",
   "default_enabled": false,
   "target": "SM120 only; enabled adaptive MTP and explicit ORYN_MTP_NONBLOCKING_D2H=1",
   "replacements": [
@@ -12,12 +12,12 @@
       "after": "import os\n\nfrom collections import defaultdict\n"
     },
     {
-      "before": "        self._copy_stream = torch.cuda.Stream(device)\n",
-      "after": "        self._copy_stream = torch.cuda.Stream(device)\n        self._nonblocking_confidence_copy = (\n            os.environ.get(\"ORYN_MTP_NONBLOCKING_D2H\") == \"1\"\n            and torch.cuda.get_device_capability(device) == (12, 0)\n        )\n"
+      "before": "        self._copy_stream = new_d2h_stream(device)\n",
+      "after": "        self._copy_stream = new_d2h_stream(device)\n        self._nonblocking_confidence_copy = (\n            os.environ.get(\"ORYN_MTP_NONBLOCKING_D2H\") == \"1\"\n            and torch.cuda.get_device_capability(device) == (12, 0)\n        )\n"
     },
     {
-      "before": "        ready_idx = self._stale_idx ^ 1\n        with gpu_sync_allowed():\n            self._copy_events[ready_idx].synchronize()\n",
-      "after": "        ready_idx = self._stale_idx ^ 1\n        if self._nonblocking_confidence_copy:\n            self._confidence_probs[input_batch.idx_mapping] = confidence_probs[:num_reqs]\n            if not self._copy_events[ready_idx].query():\n                return\n        else:\n            with gpu_sync_allowed():\n                self._copy_events[ready_idx].synchronize()\n"
+      "before": "        ready_idx = (self._stale_idx + 1) % len(self._stale_confidences)\n        with gpu_sync_allowed():\n            self._copy_events[ready_idx].synchronize()\n",
+      "after": "        ready_idx = (self._stale_idx + 1) % len(self._stale_confidences)\n        if self._nonblocking_confidence_copy:\n            self._confidence_probs[input_batch.idx_mapping] = confidence_probs[:num_reqs]\n            if not self._copy_events[ready_idx].query():\n                return\n        else:\n            with gpu_sync_allowed():\n                self._copy_events[ready_idx].synchronize()\n"
     },
     {
       "before": "        self._confidence_probs[input_batch.idx_mapping] = confidence_probs[:num_reqs]\n        write_slot = self._stale_confidences[write_idx]\n",

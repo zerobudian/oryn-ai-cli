@@ -1,12 +1,12 @@
 {
-  "source": "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "source": "/workspace/vllm-source/vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a",
   "target": "cuda",
   "command": [
     "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
     "-m",
     "pip",
     "wheel",
-    "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "/workspace/vllm-source/vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a",
     "--no-deps",
     "--no-build-isolation",
     "--wheel-dir",

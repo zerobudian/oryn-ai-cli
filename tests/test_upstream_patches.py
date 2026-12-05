@@ -11,7 +11,6 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-import torch
 
 from budian.config import Config
 from budian.speculation import plan
@@ -30,16 +29,26 @@ def method(text, name):
     tree = ast.parse(text)
     cls = next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='AdaptiveVerificationManager')
     node = next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name==name)
-    scope={'torch':SimpleNamespace(Tensor=object,cuda=SimpleNamespace(current_stream=lambda device:'current')),
+    scope={'torch':SimpleNamespace(Tensor=object,accelerator=SimpleNamespace(current_stream=lambda device:'current')),
            'gpu_sync_allowed':contextlib.nullcontext,'stream':lambda *args:contextlib.nullcontext()}
     exec(compile(ast.Module(body=[node],type_ignores=[]),'<upstream-method>','exec'),scope)
     return scope[name]
 
 
+class Array(np.ndarray):
+    def fill_(self,value):
+        self[...]=value
+        return self
+
+
+def arr(value):
+    return np.array(value,dtype=np.float64).view(Array)
+
+
 def state(enabled, ready):
-    buffers=[SimpleNamespace(np=np.full((4,3),.2),gpu=SimpleNamespace(copy_=MagicMock()),copy_to_cpu=MagicMock()) for _ in range(2)]
-    return SimpleNamespace(_nonblocking_confidence_copy=enabled,_stale_idx=0,_pending_resets=[],
-        _confidence_probs=torch.ones((4,3),dtype=torch.float64),_stale_confidences=buffers,
+    buffers=[SimpleNamespace(np=arr(np.full((4,3),.2)),gpu=SimpleNamespace(copy_=MagicMock()),copy_to_cpu=MagicMock()) for _ in range(2)]
+    return SimpleNamespace(_nonblocking_confidence_copy=enabled,_stale_idx=0,_pending_resets=[[],[]],
+        _confidence_probs=arr(np.ones((4,3))),_stale_confidences=buffers,
         _copy_events=[MagicMock(query=MagicMock(return_value=ready)) for _ in range(2)],
         _copy_stream=SimpleNamespace(wait_stream=MagicMock()),req_states=SimpleNamespace(device='fixture'))
 
@@ -97,28 +106,29 @@ class UpstreamPatchTests(unittest.TestCase):
         record=method(self.updated,'record_confidences')
         manager=state(True,False)
         add(manager,2)
-        batch=SimpleNamespace(num_reqs=1,idx_mapping=torch.tensor([2]))
-        record(manager,torch.full((1,3),.9,dtype=torch.float64),batch)
+        self.assertEqual(manager._pending_resets,[[],[2]])
+        batch=SimpleNamespace(num_reqs=1,idx_mapping=np.array([2]))
+        record(manager,np.full((1,3),.9),batch)
         self.assertEqual(manager._stale_idx,0)
-        self.assertEqual(manager._pending_resets,[2])
+        self.assertEqual(manager._pending_resets,[[],[2]])
         np.testing.assert_array_equal(manager._confidence_probs[2],np.full(3,.9))
         np.testing.assert_array_equal(manager._stale_confidences[1].np[2],np.full(3,.2))
         for event in manager._copy_events:event.synchronize.assert_not_called()
         for buffer in manager._stale_confidences:buffer.copy_to_cpu.assert_not_called()
         manager._copy_events[1].query.return_value=True
-        record(manager,torch.full((1,3),.8,dtype=torch.float64),batch)
+        record(manager,np.full((1,3),.8),batch)
         self.assertEqual(manager._stale_idx,1)
-        self.assertEqual(manager._pending_resets,[])
+        self.assertEqual(manager._pending_resets,[[],[]])
         np.testing.assert_array_equal(manager._stale_confidences[1].np[2],np.ones(3))
         manager._stale_confidences[0].copy_to_cpu.assert_called_once()
         manager._copy_events[0].record.assert_called_once()
 
     def test_disabled_control_flow_matches_original_and_never_queries(self):
         a,b=state(False,False),state(False,False)
-        a._pending_resets=[2]
-        b._pending_resets=[2]
-        batch=SimpleNamespace(num_reqs=1,idx_mapping=torch.tensor([2]))
-        confidence=torch.full((1,3),.7,dtype=torch.float64)
+        a._pending_resets[1]=[2]
+        b._pending_resets[1]=[2]
+        batch=SimpleNamespace(num_reqs=1,idx_mapping=np.array([2]))
+        confidence=np.full((1,3),.7)
         method(self.original,'record_confidences')(a,confidence,batch)
         method(self.updated,'record_confidences')(b,confidence,batch)
         self.assertEqual(a._stale_idx,b._stale_idx)

@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "upstream_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "upstream_commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
   "path": "vllm/model_executor/layers/quantization/auto_awq.py",
-  "original_sha256": "e9a03bc12a4770c86d5927d1f20a4a655788c30502d7218aff285ec2a542d483",
-  "patched_sha256": "c5c6368b7ea65fdbf2138ba49da8781537c10e42178334086708b77768fc6df3",
+  "original_sha256": "ea719786db5dbef526e40e42b871f77cb3192c1d389c5692275037b9299131b2",
+  "patched_sha256": "27e30ac963ecc45839de3d6eeba776c9b61c557ff59ac0df08c49c7c00547586",
   "default_enabled": false,
   "target": "Experimental Ada SM89 AWQ INT4 weight repacking; explicit ORYN_AWQ_CHUNKED_REPACK=1",
   "replacements": [

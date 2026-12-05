@@ -1,11 +1,12 @@
 {
   "vllm": {
     "repo": "https://github.com/vllm-project/vllm",
-    "commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
     "archive": "vllm-upstream.tar.gz",
-    "sha256": "3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435",
-    "source_directory": "vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
-    "modifications": []
+    "sha256": "46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3",
+    "source_directory": "vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a",
+    "modifications": [],
+    "bytes": 55347100
   },
   "openjev": {
     "name": "openjev",
