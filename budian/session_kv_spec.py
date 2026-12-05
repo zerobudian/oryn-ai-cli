@@ -14,6 +14,13 @@ Enable through ``kv_connector_extra_config``:
 
 Any failure while building the wrapper logs and returns the native CPU
 manager, so the server keeps starting with plain offloading behaviour.
+
+Hybrid models (Qwen4: 30 GDN layers + the PLE short_conv layer, both
+``MambaSpec``; ``vllm/models/qwen4_exp/nvidia/model.py:1008-1022``) have
+recurrent-state offload groups whose chunks are not token-position KV. Their
+group ids are resolved and passed as ``skip_groups`` so session bookkeeping
+does not own or evict those state chunks. This is an explicit non-support
+declaration, logged at startup, not a claim that Mamba state is session KV.
 """
 import logging
 import os
@@ -21,7 +28,7 @@ import time
 
 from vllm.v1.kv_offload.cpu.spec import CPUOffloadingSpec
 
-from .session_kv_factory import build_session_manager
+from .session_kv_factory import build_session_manager, resolve_skip_groups
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +39,15 @@ class SessionKVOffloadingSpec(CPUOffloadingSpec):
     def get_manager(self):
         native = super().get_manager()
         try:
+            skip_groups = resolve_skip_groups(self.extra_config, getattr(self.config, 'groups', ()))
+            if skip_groups:
+                logger.warning(
+                    'session KV: offload groups %s carry recurrent/Mamba state (or a '
+                    'one-chunk window); their keys are excluded from session bookkeeping '
+                    'because hybrid Mamba-state session lifecycle is not supported',
+                    skip_groups)
             return build_session_manager(native, self.extra_config, time.monotonic,
-                                         secret=os.urandom(32))
+                                         secret=os.urandom(32), skip_groups=skip_groups)
         except Exception:
             logger.exception('session KV manager disabled; falling back to the native CPU manager')
             return native

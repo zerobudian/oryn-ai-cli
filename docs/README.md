@@ -1,5 +1,7 @@
 # Oryn 项目文档
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。旧的 27B/FP8 时期数字与验收结论只作历史记录；Qwen4 相关来源见下表 qwen4-* 系列，未实测项一律 `pending_verification`。
+
 当前代码版本 **0.8.0**（以 `pyproject.toml` 为准）。项目宗旨与“30 秒快速启动”以根目录 [README](../README.md) 为入口。
 
 ## 当前使用与设计
@@ -19,6 +21,10 @@
 | [Blackwell 与 CPU KV](blackwell-host-kv.md) | 维护目标、固定池、全局回收、2GiB 准入保护及四轮验收 |
 | [AutoDL 5090 优化](autodl-5090-optimization.md) | 32GB/90GB 基准、CUDA 上限、ZDR 热路径和分块统计的 CPU 证据 |
 | [架构专项依据](rtx-architecture-optimization.md) | NVIDIA 文档、SM120 选择条件及 Ada 历史策略 |
+| [Qwen4 模型事实](qwen4-model-facts.md) | Qwen4-35B-A3B 的 HF 事实、权重/分片、tokenizer 与协议（历史 27B 目标的替代） |
+| [Qwen4 的 vLLM 支持取证](qwen4-vllm-support.md) | 注册/config/MTP/attn/MoE/量化/解析器证据（含 §11 本地快照实测更正） |
+| [Qwen4 四卡硬件矩阵](qwen4-hardware-matrix.md) | 4080/4090/5090/RTX PRO 6000 能否跑、必须量化、上下文算式与代码门禁 |
+| [vLLM 升级差异](vllm-upgrade-diff.md) | 从 `ecd1e125` 到 `1c6a23c` 的 Oryn 集成面差异与待改项 |
 | [MTP 自适应验证](mtp-adaptive-verification.md) | 默认 AV、固定路径、V2/CUDA Graph 与证据 |
 | [API 与留存](getting-started.md#兼容-api缓存与本地决策) | OpenAI 子集、ZDR、429、决策超时放行 |
 | [本地决策真实 CPU 记录](gpu-and-local-decision.md) | OpenJev/decider 来源、已知误判与时延边界 |

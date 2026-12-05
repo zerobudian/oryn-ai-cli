@@ -1,12 +1,12 @@
 {
-  "source": "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "source": "/workspace/vllm-source/vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a",
   "target": "cuda",
   "command": [
     "/workspace/oryn-clean-audit-036/bin/python",
     "-m",
     "pip",
     "wheel",
-    "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "/workspace/vllm-source/vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a",
     "--no-deps",
     "--no-build-isolation",
     "--wheel-dir",
@@ -21,5 +21,5 @@
     "CUDA-enabled PyTorch development package required"
   ],
   "executed": false,
-  "note": "unset arch list preserves inherited/upstream targets; no guarantee one wheel spans CUDA/ROCm/CPU or every CUDA architecture; upstream may fetch build dependencies"
+  "note": "source/command use the current locked snapshot commit 1c6a23c270ec8278efe23a0bdec04487c4718e5a (upstream archive bytes 55347100, sha256 46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3, see docs/upstream-lock.json); unset arch list preserves inherited/upstream targets; no guarantee one wheel spans CUDA/ROCm/CPU or every CUDA architecture; upstream may fetch build dependencies"
 }

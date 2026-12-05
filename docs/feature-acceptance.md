@@ -1,6 +1,6 @@
-# 功能与验收证据矩阵（0.6.2）
+# 功能与验收证据矩阵（0.6.2 历史矩阵 + Qwen4 目标迁移新增行）
 
-“实现”指存在实际调用路径；CPU 回归、模拟后端、真实 tiny forward、固定上游源码契约和目标硬件验收是不同证据。本轮不是重新宣称历史功能为新增功能。当前无实际 Oryn 权重、NVIDIA GPU、Apple Silicon 或 nvcc。
+“实现”指存在实际调用路径；CPU 回归、模拟后端、真实 tiny forward、固定上游源码契约和目标硬件验收是不同证据。本轮不是重新宣称历史功能为新增功能。下方 0.6.2 矩阵保留历史证据，不代表当前目标；Qwen4-35B-A3B 的迁移证据见文末「Qwen4 目标迁移」章节。当前无实际 Oryn 权重、NVIDIA GPU、Apple Silicon 或 nvcc。
 
 | 需求 | 用户入口 → 实际路径 | 已有可执行证据 | 尚需真实模型/硬件验证 |
 |---|---|---|---|
@@ -29,6 +29,24 @@
 | 性能/质量报告工具 | oryn-bench/oryn-eval、validate_gpu | test_benchmark/evaluation/gpu_harness；无结果不报告成功 | INT4/MXFP4 × BF16/FP8 KV 四组、needle、视觉、MTP、32K–128K/并发实测 |
 | 完整源码/历史/许可证 | tools/delivery.py package/verify | ZIP 每文件哈希、Git bundle/fsck、双恢复一致、上游归档；安装包工具字节校验 | 云端仅元数据读回，除非另外下载，不声称云端字节哈希通过 |
 
-NVFP4 仍是原生兼容预留/推荐候选，**不进入本轮四组验收**。CPU 正确性和接口存在均不代表已测最快 GPU 路径。当前 SDK `responses.stream().get_final_response()` 仅收集 completed；需要处理长度截断时迭代 `response.incomplete` 事件，不把它改名为 completed。
+NVFP4 权重仍是原生兼容预留/推荐候选，不进入历史四组验收；但 **Qwen4 的 native NVFP4 KV cache** 是官方 recipe 的声明默认项（仅 SM100 自动，其他架构回落 fp8），见文末 Qwen4 章节。CPU 正确性和接口存在均不代表已测最快 GPU 路径。当前 SDK `responses.stream().get_final_response()` 仅收集 completed；需要处理长度截断时迭代 `response.incomplete` 事件，不把它改名为 completed。
 
 0.6.2 补充：Responses 收尾使用 [公开事件兼容方法](response-client-and-matrix.md)处理 incomplete，原 SDK 自身限制未全局改动；四组 smoke 协调器严格不标质量/性能验收通过；0.6.1 云端 ZIP/bundle 已补独立字节 SHA 与完整恢复，0.6.2 最终云端结果另绑定交付回执。
+
+
+## Qwen4 目标迁移（2026-12-05，源码/元数据级证据）
+
+目标模型为 `Qwen/Qwen4-35B-A3B`（MoE 35B/3B、40 层 hybrid、原生 1M、1 层 MTP、视觉）。本表只列**已实现且可执行**的证据；GPU 相关一律待实测，不写“已通过/已验收”。说明见 [Qwen4 目标模型](qwen4-35b-a3b.md)。
+
+| 需求 | 用户入口 → 实际路径 | 已有可执行证据 | 尚需真实模型/硬件验证 |
+|---|---|---|---|
+| 目标模型声明 profile | `profile` / `service-plan` → `budian/model_profile.py`（`QWEN4_35B_A3B`）+ `budian/service_profile.py` | `tests/test_model_profile.py`：层结构 30+10、full-attention 10 层、KV=20,480 B/token、native_context=1,048,576、moe 256/top-8、MTP 1、vision 27；`describe`/`for_repo_id`/严格校验 | 真实 checkpoint `config.json` 与内置声明逐字段一致 |
+| 引擎支持判定 | `profile` → `model_profile.engine_support()`（纯文件系统探测，不 import vLLM） | `tests/test_model_profile.py`：新快照树 `provides_support=True`，旧 `ecd1e125` 树 `False` 且 `reason=qwen4_moe_alias_missing`；`service-plan` 在引擎缺失/不匹配时给 `engine_does_not_provide_qwen4_support_use_vllm_qwen4_image` | 真实安装的 qwen4 镜像/新快照 + 引擎启动 |
+| Qwen4 默认挂载 | `serve` → `runtime.command()` / `runtime.start()`；`optimization.resolve` | `tests/test_qwen4_serve.py`：`--trust-remote-code`、`--disable-flashinfer-autotune`、`--attention-config.indexer_kv_dtype fp8`、`--max-model-len -1`（auto_fit_context）、`--language-model-only`、`--kv-cache-dtype nvfp4`（SM100 自动）/回落 fp8、跳过 `--attention-backend`、`VLLM_USE_RUST_FRONTEND=1` 仅进子进程环境 | 真实引擎接受 flag；sm120 上显式 nvfp4 KV 被上游拒绝的行为与告警 |
+| MTP（Qwen4 族） | `mtp-plan` / `serve --enable-mtp` → `speculation.plan` | `tests/test_qwen4_mtp.py`：family 白名单 `qwen4_moe(_text)`；`speculative_config={method:mtp,num_speculative_tokens:3,index_share_for_mtp_iteration:true}`；adaptive 默认关 `qsa_pending_verification`；权重缺失/引擎缺失给 disabled reason；registry 包路径探测（`vllm.models.qwen4_exp`） | 1 层 MTP 实际加载、接受率、收益、是否额外占 KV |
+| 工具/推理解析器 | `serve` → `protocol.resolve_protocol` | `tests/test_qwen4_mtp.py` / `tests/test_protocol.py`：模板 `<tool_call>`+`<function=` → `qwen4`；`<think`/`</think` → `qwen4`；模板缺失时用 profile 默认并记 warning；不使用 `qwen3_coder`/`qwen4_coder` | 真实模板流式边界、思考块与工具调用解析质量 |
+| KV/显存估算 | `recommend` / `service-plan` → `hardware.recommend` + `model_profile.kv_geometry/linear_state_estimate` | `tests/test_core.py`：profile 命中时 KV 几何按 `layer_types` 只算 full-attention 层；线性状态单独报告；未识别模型保留旧保守行为；NVFP4 按 recipe ~1/3.6 折算并标注 | 实际 KV 池大小、GDN+PLE 状态布局、峰值显存（[硬件矩阵](qwen4-hardware-matrix.md)） |
+| 视频输入 | 网关无入口 | 无 | Qwen4 声明 video（`video_token_id`），Oryn 网关只接内联图片；需新增网关能力后才可验收 |
+| 性能/质量 | `oryn-bench` / `oryn-eval` | 仅工具与 CPU 回归 | Qwen4 的 TTFT/TPOT/吞吐/长上下文/视觉/MTP 配对实测；**无结果不报告成功** |
+
+边界：本轮完成的是"声明 profile + 默认挂载 + 引擎判定 + CPU/源码级测试"；没有真实权重加载、GPU forward、质量或性能数据。`docs/qwen4-hardware-matrix.md` 与 `docs/qwen4-vllm-support.md` 中的"可跑/装得下"均为源码级推算，标 `pending_verification`。

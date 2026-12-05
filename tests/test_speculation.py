@@ -25,7 +25,10 @@ class SpeculationTests(unittest.TestCase):
         config.mtp_draft_tokens = 4
         result = plan(config, {})
         self.assertEqual(result["speculative_config"], {"method": "mtp", "num_speculative_tokens": 4, "enable_adaptive_verification": True})
-        self.assertEqual(result["environment"]["VLLM_USE_V2_MODEL_RUNNER"], "1")
+        # Model Runner V2 is upstream's only runner; the removed env is neither
+        # required nor emitted any more.
+        self.assertNotIn("VLLM_USE_V2_MODEL_RUNNER", result["environment"])
+        self.assertEqual(result["environment"]["VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN"], "8192")
         config.mtp_adaptive_verification = False
         self.assertEqual(plan(config, {"VLLM_USE_V2_MODEL_RUNNER": "0"}), {
             "speculative_config": {"method": "mtp", "num_speculative_tokens": 4}, "engine_options": {}, "environment": {}, "mode": "fixed"})
@@ -40,11 +43,46 @@ class SpeculationTests(unittest.TestCase):
         for value in ("0", "-1", "1025", "1.5", "NaN"):
             with self.assertRaises(ValueError):
                 plan(config, {"VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN": value})
-        for runner in ("0", "false", "invalid"):
-            with self.assertRaisesRegex(ValueError, "V2_MODEL_RUNNER"):
-                plan(config, {"VLLM_USE_V2_MODEL_RUNNER": runner})
+        # Unset or redundant "1" no longer gate adaptive verification; only an
+        # explicit "0" is honored as a deliberate execution override.
+        self.assertEqual(plan(config, {"VLLM_USE_V2_MODEL_RUNNER": "1"})["mode"], "adaptive")
+        override = plan(config, {"VLLM_USE_V2_MODEL_RUNNER": "0"})
+        self.assertEqual(override["mode"], "fixed")
+        self.assertEqual(override["adaptive_disabled"],
+                         "explicit_execution_override_incompatible_with_adaptive_mtp")
+        self.assertEqual(override["adaptive_note"], "model_runner_v1_removed_upstream")
+        self.assertNotIn("enable_adaptive_verification", override["speculative_config"])
+        self.assertEqual(plan(config, {})["mode"], "adaptive")
         config.mtp_profile_context_len = 512
         self.assertEqual(plan(config, {"VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN": "1025"})["environment"]["VLLM_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN"], "512")
+
+    def test_qwen4_adaptive_is_family_owned_and_not_v2_env_dependent(self):
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = Config(); config.repository.path = str(root)
+            model = {'model_type': 'qwen4_moe',
+                     'text_config': {'model_type': 'qwen4_moe_text', 'hidden_size': 2048,
+                                     'num_hidden_layers': 4, 'num_attention_heads': 16,
+                                     'num_key_value_heads': 2, 'head_dim': 256,
+                                     'max_position_embeddings': 1048576, 'vocab_size': 248320,
+                                     'layer_types': ['linear_attention', 'linear_attention',
+                                                     'linear_attention', 'full_attention'],
+                                     'mtp_num_hidden_layers': 1}}
+            (root / 'config.json').write_text(json.dumps(model))
+            names = ['mtp.fc.weight', 'mtp.norm.weight', 'mtp.pre_fc_norm_hidden.weight',
+                     'mtp.pre_fc_norm_embedding.weight', 'mtp.layers.0.self_attn.q_proj.weight',
+                     'mtp.layers.0.mlp.gate_proj.weight']
+            header = {name: {'dtype': 'BF16', 'shape': [1], 'data_offsets': [2 * i, 2 * i + 2]}
+                      for i, name in enumerate(names)}
+            raw = json.dumps(header).encode()
+            (root / 'model.safetensors').write_bytes(struct.pack('<Q', len(raw)) + raw + b'\0' * (2 * len(names)))
+            with patch('budian.speculation.installed_family_support', return_value=True):
+                for environ in ({}, {'VLLM_USE_V2_MODEL_RUNNER': '0'}, {'VLLM_USE_V2_MODEL_RUNNER': '1'}):
+                    result = plan(config, environ)
+                    self.assertEqual(result['mode'], 'fixed')
+                    self.assertEqual(result['adaptive_disabled'], 'qsa_pending_verification')
+                    self.assertNotIn('enable_adaptive_verification', result['speculative_config'])
 
     def test_auto_detection_requires_declared_layers_complete_groups_and_vllm_loader(self):
         import struct

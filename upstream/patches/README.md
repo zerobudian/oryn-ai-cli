@@ -1,6 +1,6 @@
 # 可选 vLLM 上游执行补丁
 
-固定原始来源：vllm-project/vllm `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`，Apache-2.0。原始完整归档和其中的所有架构/第三方源码保持不变。提供单文件可逆补丁与有哈希门禁的 CPU 方法适配，没有发布到 vLLM 官方仓库。
+固定原始来源：vllm-project/vllm `1c6a23c270ec8278efe23a0bdec04487c4718e5a`，Apache-2.0（顶层 LICENSE 内容与上一快照相同，sha256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`）；锁定归档 `upstream/archives/vllm-upstream.tar.gz` bytes 55,347,100、sha256 `46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3`（见 `docs/upstream-lock.json`）。上一轮 `ecd1e125` 时期的说明作为历史记录保留在下方。原始完整归档和其中的所有架构/第三方源码保持不变。提供单文件可逆补丁与有哈希门禁的 CPU 方法适配，没有发布到 vLLM 官方仓库。
 
 ## AWQ MoE `group_size=-1` 加载候选
 

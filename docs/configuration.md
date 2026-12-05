@@ -2,11 +2,11 @@
 
 配置是 JSON；`oryn init` 生成默认文件，`oryn config show` 展示当前配置，`oryn config set 字段 JSON值` 校验并原子保存。嵌套仓库字段使用 `repository.repo_id` 等名称。路径以配置文件所在目录为基准；CLI `serve` 的显式启动参数会保存覆盖值。没有热更新，修改运行参数后需重启；改变 state_dir 前先用原配置停止服务。
 
-本表逐项对应当前 Config / Repository 的全部字段。当前模型目标是 INT4 和 FP4；`activation_dtype=bfloat16` 和 BF16/FP8 KV、敏感层仍保留。权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换；FP8 基座转换能力作为兼容性保留，不是新的 FP8 发行模型目标。
+本表逐项对应当前 Config / Repository 的全部字段。当前目标模型是 `Qwen/Qwen4-35B-A3B`（官方 BF16/FP8，native NVFP4 KV / FP8 indexer；见 [Qwen4 目标模型说明](qwen4-35b-a3b.md)）。与模型族相关的启动项（`trust_remote_code`、`auto_fit_context` 的 `-1` 自动 fit、`kv_cache_dtype=nvfp4`、`indexer_kv_dtype`、`qwen4` 解析器、MTP 默认值）由 `budian/model_profile.py` 的声明 profile 提供默认值，配置/CLI 显式值优先。权重加载由实际 checkpoint 的 quantization_config 决定，不通过修改 dtype 字符串伪造转换；FP8/INT4/MX 转换能力作为兼容性与可选路径保留。
 
 ## 仓库字段
 
-主模型尚未训练完成，URL、ID、版本与路径预留为空。MC 的镜像版本和校验清单必须独立配置。
+默认配置中 URL、ID、版本与路径仍为空（示例配置不代表已配置目标模型）。目标仓库为 `Qwen/Qwen4-35B-A3B`（BF16）与 `Qwen/Qwen4-35B-A3B-FP8`（官方 FP8 变体），ModelScope 有 `Qwen/Qwen4-35B-A3B` 镜像。MC 的镜像版本和校验清单必须独立配置。
 
 | 字段 | 默认值 | 含义与约束 |
 |---|---|---|
@@ -53,8 +53,8 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `enable_auto_tool_choice` | `true` | 仅在找到/配置工具 parser 时打开自动工具选择。 |
 | `tool_call_parser` | `"auto"` | auto 读取实际模板标记；null 关闭，或显式 parser 名。 |
 | `reasoning_parser` | `"auto"` | auto 识别 think 标记；null 关闭，或显式 parser 名。 |
-| `max_model_len` | `32768` | 总上下文上限 1..270336。新建 vLLM 配置默认以 264K 为目标，首次 `serve` 还会参考模型声明上限。 |
-| `auto_fit_context` | `false` | 新建 vLLM 配置默认开启。启动时由 vLLM 根据真实 KV 余量选择长度，保存的 `max_model_len` 作为上限。旧配置保持固定。 |
+| `max_model_len` | `32768` | 总上下文上限 1..270336（Oryn 校验上限，当前未放开到 1M）。Qwen4 原生 1M；要把 1M 作为固定配置需先放开该上限（pending），当前可通过 `auto_fit_context`（argv `--max-model-len -1`）由上游按显存决定。首次 `serve` 还会参考模型声明上限。 |
+| `auto_fit_context` | `false` | 新建 vLLM 配置默认开启。启动时由 vLLM 根据真实 KV 余量选择长度，保存的 `max_model_len` 作为上限。声明 profile（如 Qwen4）的 `max_model_len_auto` 只记录/报告 recipe 允许 auto-fit（`context_plan.engine_auto_fit_allowed`），argv 仍是 `-1`；旧配置保持固定。 |
 | `max_num_seqs` | `4` | 序列并发容量 1..64；请求 n 按序列计费。 |
 | `adaptive_admission` | `true` | 统一自适应准入；false 恢复旧静态立即拒绝路径，不热改引擎。 |
 | `responses_fragment_buffering` | `true` | Responses 文本/工具参数按片段收集后合并，减少重复复制；false 恢复旧字符串累加，保留协议修复和大小保护。用 config set 切换，重启服务生效。 |
@@ -76,7 +76,11 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `serving_mode` | `standard` | Standard 或 Ultra Fast；CLI `--mode standard/ultra`。见 [模式策略](standard-ultra.md)。 |
 | `gpu_memory_utilization` | `null` | 自动采用 Standard 0.85 / Ultra 0.92；显式比例保持优先，启动还受实测 2GiB 余量约束。 |
 | `admission_max_concurrency` | `null` | 前端准入上限，显式值须不超过引擎 max_num_seqs；自动值按 Standard/Ultra 确定，不热改引擎。 |
-| `kv_cache_dtype` | `"auto"` | auto 默认随激活 dtype；bfloat16 显式 BF16；fp8/fp8_e4m3/fp8_e5m2 需后端支持。 |
+| `kv_cache_dtype` | `"auto"` | auto 对声明 profile 采用其 engine 默认（Qwen4 上游 recipe 的 `nvfp4`），否则随激活 dtype；bfloat16 显式 BF16；`fp8`/`fp8_e4m3` 需后端支持；Qwen4 上 `fp8_e5m2` 会回落 `fp8`（reason `qwen4_qsa_rejects_fp8_e5m2`，pending）；`nvfp4` 仅对声明该默认的目标有意义，且**只在 SM100 家族自动采用**，其他架构自动回落 `fp8` 并告警（显式请求保留 + warning）。 |
+| `indexer_kv_dtype` | `null` | 稀疏 indexer cache dtype（Qwen4 声明 `fp8`）；null 用 profile 默认。以 `--attention-config.indexer_kv_dtype <值>` 两个 argv 项传给引擎。 |
+| `trust_remote_code` | `null` | null 用 profile 默认（Qwen4=true，官方 tokenizer 参考实现需要）；true/false 显式强制 `--trust-remote-code` / 不加。 |
+| `disable_flashinfer_autotune` | `null` | null 用 profile 默认（Qwen4=true）；true 时加 `--disable-flashinfer-autotune` 加快启动，代价是放弃最佳 prefill 调优。 |
+| `vllm_rust_frontend` | `null` | null 用 profile 声明环境（Qwen4 的 `VLLM_USE_RUST_FRONTEND=1`）；true/false 强制后端子进程环境，不改父进程。 |
 | `retention` | `"zdr"` | zdr 不写请求内容；data_retention 显式写请求日志。旧 kv/logs_and_kv 别名仍可读，kv 按无请求日志策略。 |
 | `kv_retention_enabled` | `true` | vLLM 内存前缀 KV 保留，与请求日志独立；ZDR 允许。`--no-kv-retention` 可关闭。Apple 后端仍不保留跨请求 KV。 |
 | `cache_ttl_seconds` | `600` | 未启用 CPU KV 时的全局缓存周期 1..3600 秒；逐会话命中计时尚未实现。 |
@@ -92,9 +96,10 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `vision_max_image_bytes` | `16777216` | 单图解码后的压缩文件字节上限，1..256MiB；两后端校验，仍受 max_body_bytes 限制。 |
 | `vision_max_image_pixels` | `20000000` | Apple 单图像素，1..10亿；在调用 codec 前读尺寸检查。NVIDIA 仍由实际 vLLM processor 处理像素。 |
 | `vision_max_total_pixels` | `40000000` | Apple 全请求像素，1..20亿；重复图按出现次数计入，超限前拒绝下一张解码。 |
-| `mtp_enabled` | `null` | 自动检查已审查模型类型、声明层数、MTP 权重组和所装 vLLM 的 AV/加载器源码；不满足时说明原因并关闭。`true`/`false` 保留显式覆盖，历史配置中的 false 不自动改写。 |
-| `mtp_draft_tokens` | `1` | 草稿长度上限 1..8；不是最佳长度或每步固定预算。 |
-| `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。 |
+| `mtp_enabled` | `null` | 自动检查已审查模型族（Qwen3.5/Qwen3-Next/**Qwen4**）、声明层数、MTP 权重组和所装 vLLM 的加载器/AV 源码；不满足时说明原因并关闭。Qwen4 用 `mtp_num_hidden_layers`（回退 `mtp.num_hidden_layers`），实现为 `Qwen4ExpMTP`。`true`/`false` 保留显式覆盖，历史配置中的 false 不自动改写。 |
+| `mtp_draft_tokens` | `null` | null 用声明 profile 的默认（Qwen4 recipe=3；其他模型回退 1）；显式值 1..8。是上限，不是最佳长度或每步固定预算。 |
+| `mtp_index_share` | `null` | null 用声明 profile 的默认（Qwen4 recipe=true）；写入 `speculative_config.index_share_for_mtp_iteration`，仅 Qwen4 族使用。 |
+| `mtp_adaptive_verification` | `true` | 开启 MTP 后默认启用上游 AV；false 保留固定路径。**Qwen4 为族级默认关**（`adaptive_disabled=qsa_pending_verification`）：即使配置为 true 也不会给 Qwen4 打开 AV，实机验证前不启用。 |
 | `mtp_profile_context_len` | `null` | null 使用合法继承值或 min(8192,max_model_len)；显式值须在总上下文内。 |
 | `cpu_kv_cache_gib` | `0` | 0 关闭、null 自动预算、正数固定 GiB；最低有效池为 1GiB。ZDR 允许原生 CPU 池，但要求 RAM-backed shm，拒绝磁盘回退。 |
 | `host_ram_reserve_gib` | `null` | 自动采用 Standard 8GiB / Ultra 4GiB；显式值优先，用于主机资源预算和压力检查。 |
@@ -118,7 +123,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `max_num_batched_tokens` | `null` | null 自动；显式 1..131072，须覆盖序列数和相应 prefill 条件。 |
 | `enforce_eager` | `null` | null 自动；true 不能与 adaptive MTP 同时启用。 |
 | `cudagraph_capture_sizes` | `null` | null 自动；或排序、唯一的正整数列表；eager 时不传。 |
-| `attention_backend` | `null` | null 沿用上游；显式 backend 必须实际支持。 |
+| `attention_backend` | `null` | null 沿用上游；显式 backend 必须实际支持。**Qwen4 会忽略该值**（QSA 在模型内部绑定 backend，不进入 argv，`optimization-plan` 里记 `attention_backend_ignored`）。 |
 | `moe_backend` | `"auto"` | auto 默认；显式覆盖不会被本项目专项选择擅自替换。 |
 | `safety_backend` | `"disabled"` | disabled / decider_08；OpenJEV 已移除，旧值 `openjev_06` 显式报错。 |
 | `safety_model_path` | `"models/decision/待配置"` | 独立决策模型目录；默认占位，不是主模型地址。 |
@@ -142,6 +147,12 @@ oryn mtp-plan
 oryn config set retention kv
 oryn config set cpu_kv_cache_gib null
 oryn host-kv-plan
+# Qwen4：查看声明 profile/引擎支持；auto_fit 传 -1，由引擎按显存决定长度
+oryn config set repository.repo_id Qwen/Qwen4-35B-A3B-FP8
+oryn config set auto_fit_context true
+oryn profile
+# 显式要求 NVFP4 KV（仅 SM100 自动；其他架构回落 fp8 并告警，sm120 会被上游拒绝）
+oryn config set kv_cache_dtype nvfp4
 ```
 
 这些命令只配置/规划；不代替 GPU 或模型验收。CPU KV 池预分配，不能在线缩放；内存压力持续时应停止并减小池重启。GPU 10 分钟和 CPU 30 分钟是全局代次，不是每会话空闲倒计时，也不承诺保留 30 份 128K。
@@ -152,7 +163,7 @@ oryn host-kv-plan
 
 ## 自适应与恢复补充
 
-配置总字段以 Config/Repository 为准，所有新增项见上表。`max_model_len` 包含输入和输出，最大 131072；实际模型限制仍优先。`request_timeout_seconds` 为 1..86400，`max_output_tokens` 为 1..131072，`max_body_bytes` 为 1024..1073741824，`tensor_parallel_size` 为 1..1024；容量与硬件实际支持仍需预检。超大 JSON 整数在保存前拒绝，避免转换成 deadline 时溢出。
+配置总字段以 Config/Repository 为准，所有新增项见上表。`max_model_len` 包含输入和输出，校验上限 270336（`CONTEXT_LIMIT=264*1024`，与代码一致；Qwen4 原生 1M 的固定配置受限，见上表）；实际模型限制仍优先。`request_timeout_seconds` 为 1..86400，`max_output_tokens` 为 1..131072，`max_body_bytes` 为 1024..1073741824，`tensor_parallel_size` 为 1..1024；容量与硬件实际支持仍需预检。超大 JSON 整数在保存前拒绝，避免转换成 deadline 时溢出。
 
 CLI 可覆盖 `--adaptive-admission` / `--no-adaptive-admission`、`--admission-queue-size`、`--admission-queue-timeout-seconds`、`--admission-token-budget`、`--admission-long-prompt-tokens`、`--admission-long-concurrency` 和 `--mtp-cpu-cost-optimization` / `--no-mtp-cpu-cost-optimization`；其他字段可用 config set。手动配置优先，运行中的引擎不热改参数，需重启采用新配置。
 

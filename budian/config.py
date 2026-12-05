@@ -8,6 +8,30 @@ import tempfile
 from .constitutional_prompt import DEFAULT_SYSTEM_PROMPT, UTC_SLOT
 
 CONTEXT_LIMIT = 264 * 1024
+# Absolute ceiling accepted for an explicit max_model_len.  The default
+# auto-fit target stays CONTEXT_LIMIT; a declared target (Qwen4) raises the
+# auto-fit target to its native context instead (model_profile.native_context).
+NATIVE_CONTEXT_CEILING = 1_048_576
+
+# Values accepted inside quantization_override.  They are the upstream online
+# quantization shorthand names (vllm/config/quantization.py:_ONLINE_SHORTHANDS)
+# plus their quant-key spellings; anything else is rejected instead of being
+# forwarded to the engine as an unknown JSON token.
+# EngramConfig fields (vllm/config/engram.py) Oryn may forward to
+# ``--engram-config``.  The default injection only sets ``cpu_offload``; every
+# other field stays an explicit operator choice, and unknown keys are rejected
+# instead of being handed to the engine as an unknown JSON token.
+ENGRAM_CONFIG_FIELDS = frozenset({"cpu_offload", "disk_offload", "embedding_across_dp",
+                                  "dp_shared_memory", "use_thp"})
+QUANTIZATION_OVERRIDE_KEYS = frozenset({"linear", "moe"})
+QUANTIZATION_OVERRIDE_VALUES = frozenset({
+    "fp8_per_tensor", "fp8_per_block", "fp8_per_channel", "fp8_per_token",
+    "fp8_per_block_static", "fp8_per_block_dynamic", "fp8_per_channel_static",
+    "int8_per_channel_static", "int8_per_channel_weight_only",
+    "mxfp8", "mxfp4", "mxfp4_hadamard32",
+    "nvfp4_per_token", "nvfp4_weight_only",
+    "lut_b_moe", "auto",
+})
 
 
 def finite_number(value):
@@ -76,6 +100,10 @@ class Config:
     serving_mode: str = 'standard'
     gpu_memory_utilization: float | None = None
     kv_cache_dtype: str = "auto"
+    indexer_kv_dtype: str | None = None
+    trust_remote_code: bool | None = None
+    disable_flashinfer_autotune: bool | None = None
+    vllm_rust_frontend: bool | None = None
     retention: str = "zdr"
     kv_retention_enabled: bool = True
     cache_ttl_seconds: int = 600
@@ -92,7 +120,8 @@ class Config:
     vision_max_image_pixels: int = 20_000_000
     vision_max_total_pixels: int = 40_000_000
     mtp_enabled: bool | None = None
-    mtp_draft_tokens: int = 1
+    mtp_draft_tokens: int | None = None
+    mtp_index_share: bool | None = None
     mtp_adaptive_verification: bool = True
     mtp_nonblocking_confidence_copy: bool = False
     mtp_cpu_cost_optimization: bool = True
@@ -126,6 +155,10 @@ class Config:
     cudagraph_capture_sizes: list[int] | None = None
     attention_backend: str | None = None
     moe_backend: str = "auto"
+    quantization_override: dict | None = None
+    # Explicit ``--engram-config`` object.  ``None`` means "use the target
+    # default" (host CPU offload for declared PLE/Engram layers).
+    engram_config: dict | None = None
     safety_backend: str = "disabled"
     safety_model_path: str = "models/decision/待配置"
     safety_base_path: str = "models/decision/qwen3-0.6b"
@@ -267,12 +300,18 @@ class Config:
                     raise ValueError(f"{name} must be numeric")
         for name in ("port", "backend_port", "max_model_len", "max_num_seqs", "tensor_parallel_size",
                      "cache_ttl_seconds", "request_timeout_seconds", "max_body_bytes", "max_output_tokens",
-                     "mtp_draft_tokens", "load_timeout_seconds", "shutdown_timeout_seconds"):
+                     "load_timeout_seconds", "shutdown_timeout_seconds"):
             if type(getattr(self, name)) is not int:
                 raise ValueError(f"{name} must be an integer")
         for name in ("vision_enabled", "mtp_adaptive_verification", "enable_auto_tool_choice", "rtx_architecture_optimization"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
+        # Optional engine overrides: null keeps the model profile's declared
+        # default; a value forces it on or off.
+        for name in ("mtp_index_share", "trust_remote_code", "disable_flashinfer_autotune", "vllm_rust_frontend"):
+            value = getattr(self, name)
+            if value is not None and type(value) is not bool:
+                raise ValueError(f"{name} must be boolean or null")
         if not finite_number(self.repository.min_free_gib) or self.repository.min_free_gib < 0:
             raise ValueError("invalid disk reserve")
         if self.repository.provider not in {"auto", "local", "huggingface", "modelscope"}:
@@ -289,18 +328,59 @@ class Config:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_]+", value)):
                 raise ValueError(f"{name} must be a parser name or null")
+        if self.indexer_kv_dtype is not None and (not isinstance(self.indexer_kv_dtype, str) or
+                                                  not re.fullmatch(r"[A-Za-z0-9_]+", self.indexer_kv_dtype)):
+            raise ValueError("indexer_kv_dtype must be a dtype token (e.g. fp8, bf16, auto) or null")
         for name in ("checksums", "modelscope_checksums"):
             values = getattr(self.repository, name)
             if not isinstance(values, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for k, v in values.items()):
                 raise ValueError(f"repository.{name} must map file names to lowercase SHA256 values")
-        if not 1 <= self.max_model_len <= CONTEXT_LIMIT:
-            raise ValueError(f"max_model_len must be 1..{CONTEXT_LIMIT}")
+        if not 1 <= self.max_model_len <= NATIVE_CONTEXT_CEILING:
+            raise ValueError(f"max_model_len must be 1..{NATIVE_CONTEXT_CEILING}")
+        override = self.quantization_override
+        if override is not None:
+            if type(override) is not dict or not override:
+                raise ValueError('quantization_override must be null or a nonempty object of linear/moe tokens')
+            for key, value in override.items():
+                if key not in QUANTIZATION_OVERRIDE_KEYS:
+                    raise ValueError(f'quantization_override keys must be linear or moe, got {key!r}')
+                if not isinstance(value, str) or value not in QUANTIZATION_OVERRIDE_VALUES:
+                    raise ValueError(f'quantization_override[{key}] must be a known quantization token: ' +
+                                     ', '.join(sorted(QUANTIZATION_OVERRIDE_VALUES)))
+        engram = self.engram_config
+        if engram is not None:
+            if not isinstance(engram, dict):
+                raise ValueError('engram_config must be null or a JSON object')
+            unknown = set(engram) - ENGRAM_CONFIG_FIELDS
+            if unknown:
+                raise ValueError('engram_config keys must be one of ' +
+                                 ', '.join(sorted(ENGRAM_CONFIG_FIELDS)) +
+                                 f'; got {sorted(unknown)}')
+            for name in sorted(set(engram) - {'dp_shared_memory'}):
+                if type(engram[name]) is not bool:
+                    raise ValueError(f'engram_config.{name} must be boolean')
+            if 'dp_shared_memory' in engram and engram['dp_shared_memory'] is not None \
+                    and type(engram['dp_shared_memory']) is not bool:
+                raise ValueError('engram_config.dp_shared_memory must be boolean or null')
+            # Mirror the upstream EngramConfig cross-field rules so a bad object
+            # is rejected here instead of failing engine startup.
+            cpu_offload = engram.get('cpu_offload', True)
+            if engram.get('dp_shared_memory') and not cpu_offload:
+                raise ValueError('engram_config.dp_shared_memory requires cpu_offload=true')
+            if engram.get('use_thp') and (not cpu_offload or engram.get('dp_shared_memory')):
+                raise ValueError('engram_config.use_thp requires cpu_offload=true without dp_shared_memory')
         if not 1 <= self.max_num_seqs <= 64 or not 1 <= self.tensor_parallel_size <= 1024:
             raise ValueError("invalid concurrency / tensor parallel size")
         if self.gpu_memory_utilization is not None and (not finite_number(self.gpu_memory_utilization) or not 0 < self.gpu_memory_utilization < 1):
             raise ValueError("gpu_memory_utilization must be between 0 and 1")
-        if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2"}:
-            raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV")
+        if self.kv_cache_dtype not in {"auto", "bfloat16", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4"}:
+            raise ValueError("BF16 KV uses auto with --dtype bfloat16; MXFP8 is not FP8 KV; "
+                             "NVFP4 KV is only declared by targets whose upstream recipe mounts it")
+        # fp8_e5m2 stays loadable for legacy checkpoints: the model family is not
+        # resolvable here, and dropping it would reject existing configurations.
+        # Qwen4's QSA KV whitelist stops at fp8_e4m3, so the runtime falls back to
+        # fp8 for that target and records the policy in the preflight evidence
+        # instead of failing at engine start.
         if self.kv_cache_dtype == "bfloat16" and self.activation_dtype != "bfloat16":
             raise ValueError("explicit BF16 KV requires bfloat16 activation in this vLLM backend")
         if self.retention not in {"zdr", "data_retention", "kv", "logs_and_kv"}:
@@ -336,6 +416,9 @@ class Config:
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value or not value.replace("_", "").isalnum()):
                 raise ValueError(f"invalid {name}")
+        # Hardware-adaptive MoE backends (deep_gemm_mega_moe / flashinfer_b12x /
+        # b12x) are token-shaped and validated here; the adaptive policy itself
+        # lives in optimization.resolve and never overrides an explicit value.
         if self.safety_backend not in {"disabled", "decider_08"}:
             raise ValueError("invalid local safety_backend")
         if self.safety_device != "cpu" and not (isinstance(self.safety_device, str) and self.safety_device.startswith("cuda:") and self.safety_device[5:].isdigit()):
@@ -348,7 +431,9 @@ class Config:
                 or not finite_number(self.cache_reset_timeout_seconds) or not 0 < self.cache_reset_timeout_seconds <= 60
                 or not 1 <= self.load_timeout_seconds <= 7200 or not 1 <= self.shutdown_timeout_seconds <= 120):
             raise ValueError("invalid operation timeout")
-        if not self.api_key_env or not 1 <= self.mtp_draft_tokens <= 8:
+        if (not self.api_key_env or
+                (self.mtp_draft_tokens is not None and (type(self.mtp_draft_tokens) is not int or
+                                                        not 1 <= self.mtp_draft_tokens <= 8))):
             raise ValueError("invalid authentication or MTP settings")
         if self.mtp_profile_context_len is not None and (type(self.mtp_profile_context_len) is not int or not 1 <= self.mtp_profile_context_len <= self.max_model_len):
             raise ValueError("mtp_profile_context_len must fit max_model_len or be null")

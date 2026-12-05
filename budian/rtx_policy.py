@@ -29,7 +29,10 @@ def defaults(config, devices):
     if config.max_model_len >= 65536 and config.max_num_seqs >= 16:
         budget = min(budget, 2048 if cap == ADA else 4096)
     from .speculation import enabled
-    factor = 1 + config.mtp_draft_tokens if enabled(config) else 1
+    # A null draft-token setting defers to the engine/profile default; the graph
+    # shapes below only need the historical single-token assumption.
+    draft_tokens = 1 if config.mtp_draft_tokens is None else config.mtp_draft_tokens
+    factor = 1 + draft_tokens if enabled(config) else 1
     sizes = sorted({n * factor for n in (1, 2, 4, 8, 16, 32, 64) if n <= config.max_num_seqs} | {config.max_num_seqs * factor})
     return {"max_num_batched_tokens": max(budget, config.max_num_seqs * factor),
             "cudagraph_capture_sizes": sizes}

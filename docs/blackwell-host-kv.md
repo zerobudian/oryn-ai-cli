@@ -1,5 +1,7 @@
 # Oryn 35B A3B：Blackwell 与 CPU KV（2026-10-30）
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA，每 4 层 1 个 full attention）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（`mtp_num_hidden_layers=1`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
+
 > 本文是 2026-10-30 的历史方案。当前目标已改为 27B FP4/INT4；新版 ZDR 允许 RAM/GPU KV，见 [新版规则与未实现项](zdr-memory-kv.md)。下文旧精度矩阵和 ZDR 禁止 CPU KV 的表述不再作为当前要求。
 
 当前推荐 RTX 4090、RTX 5090（32GB）或 RTX PRO 6000 Blackwell。4090 对应 INT4，Blackwell 对应 FP4。Ada 仅在确认 AWQ／GPTQ INT4 后选用专项调度候选，其余自动使用 portable 上游路径。内核、质量和性能以实际模型和设备验证为准。
@@ -7,6 +9,17 @@
 模型路线：官方 Qwen FP8 基座、BF16 LoRA；先 Q/K/V/O、FFN，最后 MTP。发行权重目标为 FP8 与 FP4，不发行完整 BF16 模型版；BF16 仍保留用于 LoRA、敏感层、激活或 KV。不能删除这些 BF16 数学路径。FP4 QAT 产物究竟是 MXFP4、NVFP4 或其他 scale/packing 必须按最终权重确认，不靠文件名转换。训练、视觉/长上下文验收及公网试用属于用户/zcode 后续工作，当前没有真实模型 URL。
 
 0.3.11 按最新要求优先推荐 NVFP4，标准 FP4／MXFP4 为回退选项；NVFP4 仍未测试，不扩大下文四组验收范围。回退使用独立检查点，不自动重新量化或混用格式。
+
+
+## 当前规则：Qwen4-35B-A3B 的 host KV / offload（2026-12-05）
+
+下文 2026-10-30 方案（OffloadingConnector、全局分层周期、四轮验收矩阵）保留为**历史记录（27B/FP4 时期）**。若把 host KV 用于 Qwen4，必须补齐以下事实：
+
+- **offload 对象不再只有 attention KV**：Qwen4 的 30 个 GDN 层与 1 个 PLE `short_conv` 层通过 **MambaSpec** 参与 hybrid KV 池分配（`vllm/models/qwen4_exp/nvidia/model.py:1006-1030`；`vllm/v1/kv_cache_interface.py:549-575`）。每并发序列状态 ≈**61.5 MiB（无 MTP）/≈63.0 MiB（MTP=3）**，其中 ssm 为 float32（HF `mamba_ssm_dtype`，`models/config.py:1586-1603`）、conv 为 bf16、PLE short_conv 为 bf16 且 `tp_replicated=True`。`evict_blocks` 只覆盖 attention 块；Mamba 状态的生命周期必须单独表达，不能把「释放了 GPU KV 块」当成「会话状态已回收」。
+- **新 vLLM 快照的 offload 协议变化**（`ecd1e125` → `1c6a23c`）：`prepare_store(…, trigger=…)` 新增 trigger；调度器不再直接调用 `manager.complete_load/complete_store`，改为 `commit_hits` + `manager.on_step_end(StepEndContext)` 收尾（证据见 [vLLM 升级差异](vllm-upgrade-diff.md) §3、§5）。Oryn 现有 `SessionAwareManager` 的纯委托包装在此协议下会静默失准，必须先升级（`complete_store` 新签名要求 `trigger=`/`success=`）。
+- **host RAM 要求（含 n-gram 表）**：Qwen4 的 20B n-gram/PLE 表默认放 host：FP8 变体 **20.5 GB**、BF16 变体 **41 GB**；再加运行时余量。四卡（4080 32GB / 4090 48GB / 5090 32GB / RTX PRO 6000 96GB）的 host RAM 都不能低于「n-gram 表 + 数 GiB 余量」；32GB 机器内存的 AutoDL 实例需要显式核对。
+- **GPU 侧可行性**：5090 32GB 官方 FP8 权重装不下（37.0 GiB > 29.8 GiB），必须 4-bit 或换卡；sm120 不能把 Qwen4 NVFP4 KV 当作回载目标（`qsa.py:443-451` 拒绝 major=12），host KV 的 GPU 端 KV dtype 只能是 bf16/fp8。详见 [四卡硬件矩阵](qwen4-hardware-matrix.md)。
+- **MTP**：官方推荐 3 drafts + `index_share_for_mtp_iteration=true`；native adaptive verification 在 Qwen4 上关闭（reason `qsa_pending_verification`），旧文档的「AV 默认开启对照」不适用于 Qwen4。
 
 ## 已编码：原生 CPU KV 缓存池
 
@@ -49,6 +62,8 @@ ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。GPU 周期 re
 
 ## 四轮验收矩阵（均未执行）
 
+> 历史记录（27B/FP4 时期）：下表保留原样；Qwen4 的验收矩阵尚未制定（需先解决 5090/4080 的权重可行性），不得把本表当作 Qwen4 验收依据。
+
 本表 FP4 指既定标准／MXFP4 路径。NVFP4 仅作 [预留加载兼容](nvfp4-compatibility.md)，按用户要求不纳入本表，也不追加测试轮次。
 
 | 权重 | KV | 必测 |
@@ -71,3 +86,8 @@ ZDR 禁止启用跨请求 CPU KV；不会擅自把 ZDR 改为 kv。GPU 周期 re
 新增 subprocess 告警为固定 argv 的 nvidia-smi 调用（无 shell）；/dev/shm 告警对应只读容量检查，不是在公共目录创建不安全临时文件。其他既有告警处置见 audit.md。证据在 docs/audit-0.3.8/。测试使用 CPU、合成显卡容量和 mock transport，**没有执行真实 GPU→RAM→GPU KV 搬运**。
 
 本轮按用户同意的简化方案完成编码交付。测试还覆盖 GPU-only reset 保留 CPU 命名空间、两层 reset 轮换盐、清理失败重试、不在活跃请求期间 reset、非有限显存数据失败关闭准入。没有 GPU，不宣称 GPU 搬运、热命中收益或运行稳定性已实测。
+
+## 事实来源与待办
+
+- 数字来源：[Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)、[vLLM 升级差异](vllm-upgrade-diff.md)。
+- `pending_verification`：MambaSpec 状态在 offload connector 下的真实搬运/回载；`commit_hits`/`on_step_end` 接入后的会话记账；20.5/41 GB n-gram 表在 4090/5090/AutoDL 实例上的实际 host 压力；sm120 fp8 KV 的回载行为。

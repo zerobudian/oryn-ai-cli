@@ -1,8 +1,24 @@
 # 逐会话 KV 生命周期：设计与实施边界（2026-11-21）
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
+
 > 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
 >
 > 前置阅读：`docs/zdr-memory-kv.md`、`docs/blackwell-host-kv.md`、固定上游 `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。
+
+
+## 0. Qwen4 目标与上游协议更新（2026-12-05）
+
+本文其余部分（2026-11-21 设计稿、固定 commit `ecd1e125` 的接口映射）保留为**历史记录**；在 Qwen4 目标与升级后的 vLLM 快照 `1c6a23c` 下，生命周期合同有三处必须扩展：
+
+1. **offload/回收对象必须覆盖 MambaSpec 状态**：Qwen4 的 30 个 GDN 层与 1 个 PLE `short_conv` 层返回两个 `MambaSpec`（`vllm/models/qwen4_exp/nvidia/model.py:1006-1030`；`vllm/v1/kv_cache_interface.py:549-575`）。每并发序列 ≈**61.5 MiB（无 MTP）/≈63.0 MiB（MTP=3）**，ssm 为 float32、conv 为 bf16、PLE short_conv 为 bf16 且 `tp_replicated=True`。注意：`BlockPool.evict_blocks` 只作用于 attention 块；**会话回收必须显式覆盖 Mamba 状态的 checkpoint/生命周期**，不能把「GPU KV 块已释放」当作「会话状态已回收」。本文 §4 的 `prepare_load → complete_load` 保护窗同样适用于回载 Mamba 状态。
+2. **新快照的 offload 协议变化（`ecd1e125` → `1c6a23c`）**，会直接影响本文 §4/§6.1/§6.2 的接线：
+   - `OffloadingManager.prepare_store(keys, req_context, trigger=…)` 新增 `trigger` 关键字（`vllm/v1/kv_offload/cpu/manager.py:305`）；
+   - 调度器不再直接调用 `manager.complete_load/complete_store`，改为 `commit_hits(...)`（`offloading/scheduler.py:1068,1255`）+ `manager.on_step_end(StepEndContext)`（`scheduler.py:1787,1796`）；native 在 `on_step_end` 内收尾（`cpu/manager.py:613-624`）。
+   - 因此现有 `budian/session_kv_manager.py` 的纯委托包装与 `complete_load/complete_store` 覆写在升级后**静默失准**（`complete_store` 新签名要求 `trigger=`/`success=`，且 wrapper 覆写会被 native 的 `self.complete_*` 绕过）。这是 P0 改造项，见 [vLLM 升级差异](vllm-upgrade-diff.md) §3、§5。
+3. **host RAM 要求**：Qwen4 的 20B n-gram/PLE 表默认 host 常驻：FP8 变体 **20.5 GB**、BF16 变体 **41 GB**，再加每引擎运行时余量；4080/4090/5090/RTX PRO 6000 的 host RAM 都不能低于此值 + 数 GiB。CPU KV 池预算（本文 §1 的 `cpu_kv_cache_gib`）必须与 n-gram 表共享同一 host RAM 上限，不能分别按「最多一半 RAM」各自预算。
+4. **Qwen4 的 MTP/AV 默认**：MTP 固定 3 drafts + `index_share_for_mtp_iteration=true`；native adaptive verification 模型级关闭（reason `qsa_pending_verification`）。若未来把 AV 打开，`query_start_loc` 的设备端变长语义会进入 `on_step_end`/step 记账路径，需要重新验证（`pending_verification`）。
+5. **硬件分层**：sm120（5090 / RTX PRO 6000 Blackwell）不能用 Qwen4 NVFP4 KV（`qsa.py:443-451`，major=12 被拒），回载的 GPU 端 KV 只能是 bf16/fp8；SM100 才自动 nvfp4。5090/4080 官方 FP8 装不下，必须 4-bit 或换卡（见 [四卡硬件矩阵](qwen4-hardware-matrix.md)）。
 
 ## 1. 当前实现与缺口
 
@@ -58,6 +74,8 @@ T0+1800s（CPU 空闲）→ 计划释放 S 的 CPU chunk
 6. **ZDR**：注册表只保存摘要、块 ID、计时与计数；不保存 token、文本、内容哈希或图片特征。
 
 ## 4. 上游接口映射（固定 commit）
+
+> 历史记录：本节按 `ecd1e125` 编写；升级到 `1c6a23c` 后 `prepare_store` 增加 `trigger=`、收尾改走 `commit_hits`/`on_step_end`，见 §0.2 与 [vLLM 升级差异](vllm-upgrade-diff.md)。
 
 | 用途 | 上游符号 | 约束 |
 |---|---|---|
@@ -254,6 +272,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 - D2H→H2D 数值等价；
 - 混合状态（SWA/MTP/量化）覆盖；
+- **Qwen4 的 MambaSpec 状态（GDN 30 层 + PLE short_conv）在逐会话回收/回载中的完整覆盖**；
 - 显存余量、热命中收益、长时稳定性；
 - 真实 systemd 重启恢复。
 
@@ -285,3 +304,8 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
    同一轮确认：`OffloadKey = NewType("OffloadKey", bytes)`（`vllm/v1/kv_offload/base.py:27`），CPU key 是 **bytes**，不是字符串。策略层已按 bytes/str/int 校验。
 3. **未答：多 engine 场景下会话状态的归属查询接口。** 需要真实 DP 引擎观察，当前无法从源码单独确定。
 4. **部分已答：partial tail/分组。** 固定上游的 offloading scheduler 已负责 `_build_partial_tail_store_jobs`、`_build_aligned_boundary_store_jobs` 与分组作业；适配器应直接消费其作业 key，不应重新推导布局。仍需真实 SWA/MTP 引擎测试确认覆盖。
+
+## 14. 事实来源与待办（2026-12-05）
+
+- 数字/协议来源：[Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)、[vLLM 升级差异](vllm-upgrade-diff.md)。
+- `pending_verification`：Qwen4 MambaSpec 状态的 D2H/H2D 与逐会话回收；`commit_hits`/`on_step_end` 接线后的记账与命中语义；AV 若开启对 step 记账的影响；sm120 fp8 KV 回载。

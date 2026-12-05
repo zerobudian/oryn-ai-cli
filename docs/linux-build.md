@@ -22,7 +22,7 @@ python /absolute/path/to/oryn-ai-cli/tools/validate_installed.py \
 
 完整固定源码保持保留，构建在另一个源码副本与隔离构建环境中尝试。当前没有 NVIDIA GPU、nvcc 或 CUDA 版 PyTorch；CUDA 构建检查明确阻止执行编译器，记录见 [vllm-cuda.json](linux-build/vllm-cuda.json)。没有生成 Blackwell CUDA wheel。
 
-另外尝试原生 CPU 构建，实际进入 C++ 编译阶段。首次遇到 GitHub 源码归档缺少 setuptools-scm 版本信息，改用明确包含固定 commit 的本地开发版本 `0.0.dev0+gecd1e1255`，未冒充上游正式发布版。
+另外尝试原生 CPU 构建，实际进入 C++ 编译阶段。首次遇到 GitHub 源码归档缺少 setuptools-scm 版本信息，改用明确包含固定 commit 的本地开发版本 `0.0.dev0+gecd1e1255`（历史：ecd1e125 时期；当前固定源码目录为 `vllm-1c6a23c270ec8278efe23a0bdec04487c4718e5a`，见 `docs/upstream-lock.json`），未冒充上游正式发布版。
 
 最终未产出完整 CPU wheel。实际 `g++` 头文件检查确认缺少 Linux CPU 依赖 `numa.h`；当前也没有 Rust 工具链。确认依赖不完整后主动停止正在编译 oneDNN 的探索性构建，没有把部分对象文件或上游依赖编译进度当成成功交付。见 [头文件编译错误](linux-build/cpu-header-probe.json)、[结果](linux-build/native-outcome.json) 和 [原始构建日志](linux-build/vllm-cpu-build.txt)。原始 vLLM 保存目录未参与写入，8,410 个文件仍完整未改，见 [校验](linux-build/vllm-integrity.json)。
 

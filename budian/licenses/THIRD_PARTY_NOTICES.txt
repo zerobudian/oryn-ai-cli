@@ -4,8 +4,8 @@ Earlier versions of `budian/openjev06.py` adapted the OpenJev v0.3 prompt contra
 
 **Mapika/decider**, commit `91b6fa9b94ab6c4dc2c63d3b14d413243b4fffcc`, is an optional Apache-2.0 local Python dependency. Its original full source archive is supplied separately; its unmodified top-level license is also preserved at `licenses/decider-Apache-2.0.txt`. Its external `Mapika/decider-0.8b` checkpoint retains its own Apache-2.0 terms and model-card limitations.
 
-The complete **vLLM** source snapshot at `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77` is supplied without source patches. It retains its Apache-2.0 license and all bundled third-party notices; its unmodified top-level license is also preserved at `licenses/vLLM-Apache-2.0.txt`. Source preservation does not imply the snapshot's CUDA/ROCm/CPU binaries have been built or certified here.
+The complete **vLLM** source snapshot at `1c6a23c270ec8278efe23a0bdec04487c4718e5a` is supplied without source patches. It retains its Apache-2.0 license and all bundled third-party notices; its unmodified top-level license is also preserved at `licenses/vLLM-Apache-2.0.txt`. Source preservation does not imply the snapshot's CUDA/ROCm/CPU binaries have been built or certified here.
 
 Qwen, decision weights, PEFT, PyTorch and other dependencies retain their original licenses. No model weights are included in Budian's Python wheel.
 
-**vLLM AWQ experimental patch:** `upstream/patches/awq-sm89-chunked.patch` derives from vLLM commit `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77` under Apache-2.0. It adds an explicit opt-in, SM89-gated chunked AWQ weight repack at load time. Original source, copyright, and license are retained; GPU execution and performance are not certified.
+**vLLM AWQ experimental patch:** `upstream/patches/awq-sm89-chunked.patch` derives from vLLM commit `1c6a23c270ec8278efe23a0bdec04487c4718e5a` (re-derived from the previous `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77` snapshot) under Apache-2.0. It adds an explicit opt-in, SM89-gated chunked AWQ weight repack at load time. Original source, copyright, and license are retained; GPU execution and performance are not certified.

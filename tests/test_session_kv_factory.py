@@ -2,7 +2,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 
-from budian.session_kv_factory import build_session_manager
+from budian.session_kv_factory import build_session_manager, resolve_skip_groups
 
 
 class Clock:
@@ -89,3 +89,73 @@ class FactoryTests(unittest.TestCase):
                 build_session_manager(self.native, extra, self.clock)
         with self.assertRaises(ValueError):
             build_session_manager(self.native, [], self.clock)
+
+
+class FakeStepNative:
+    """Minimal manager with the vLLM 1c6a23c step protocol; it has no touch()."""
+
+    def __init__(self):
+        import threading
+        self.lock = threading.Lock()
+
+    def on_new_request(self, context):
+        return None
+
+    def lookup(self, key, context):
+        return SimpleNamespace(name='MISS')
+
+    def commit_hits(self, keys, context):
+        return None
+
+    def prepare_load(self, keys, context):
+        return None
+
+    def prepare_store(self, keys, context, *, trigger):
+        return None
+
+    def complete_store(self, keys, context, *, trigger, success=True):
+        return None
+
+    def on_request_finished(self, context):
+        return None
+
+    def on_schedule_end(self, context):
+        return None
+
+    def on_step_end(self, context):
+        return None
+
+
+class SkipGroupTests(unittest.TestCase):
+    def setUp(self):
+        self.native = FakeNative()
+        self.clock = Clock()
+
+    def test_auto_detection_marks_one_state_chunk_groups(self):
+        groups = [
+            SimpleNamespace(group_id=0, sliding_window_size_in_chunks=None),  # full attention
+            SimpleNamespace(group_id=1, sliding_window_size_in_chunks=1),     # GDN recurrent state
+            SimpleNamespace(group_id=2, sliding_window_size_in_chunks=1),     # PLE short_conv state
+            SimpleNamespace(group_id=3, sliding_window_size_in_chunks=8),     # sliding window
+        ]
+        self.assertEqual(resolve_skip_groups({}, groups), (1, 2))
+        self.assertEqual(resolve_skip_groups({'session_kv_skip_groups': (3, 1)}, groups), (1, 3))
+        self.assertEqual(resolve_skip_groups({'session_kv_skip_groups': []}, groups), ())
+        self.assertEqual(resolve_skip_groups({}, ()), ())
+
+    def test_invalid_explicit_skip_groups_are_rejected(self):
+        for value in (1, '1', (0, -1), (True,), [0, 1.5]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                resolve_skip_groups({'session_kv_skip_groups': value})
+
+    def test_skip_groups_reach_the_manager(self):
+        manager = build_session_manager(self.native, {}, self.clock, skip_groups=(1,))
+        self.assertEqual(manager.skip_groups, (1,))
+        self.assertIn('skipped_group_keys', manager.stats())
+        with self.assertRaises(ValueError):
+            build_session_manager(self.native, {}, self.clock, skip_groups=(-1,))
+
+    def test_a_step_protocol_native_without_touch_builds(self):
+        manager = build_session_manager(FakeStepNative(), {}, self.clock)
+        self.assertEqual(manager.protocol, 'step')
+        self.assertEqual(manager.mode, 'observe')

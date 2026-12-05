@@ -30,7 +30,7 @@ Neywa-Labs/mlx-vlm, formerly Blaizzy/mlx-vlm. The original license is preserved
 at budian/licenses/MLX-VLM-MIT.txt. No model weights are included.
 
 budian/av_cpu.py adapts AdaptiveVerificationManager.get_num_tokens from
-vLLM commit ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 (Apache-2.0).
+vLLM commit 1c6a23c270ec8278efe23a0bdec04487c4718e5a (Apache-2.0; previous snapshot ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 is recorded in upstream/SOURCES.json).
 Modifications elide a redundant single-step cumulative product, reuse a
 computed token sum, and add exact-source/SM120 gating and rollback controls.
 Original vLLM copyright, license and source archive are retained.

@@ -13,7 +13,8 @@ from .config import CONTEXT_LIMIT, Config, load
 from .hardware import detect, recommend
 from .model import audit_adapter, inspect_model, native_loading
 from .repository import fetch
-from .runtime import preflight, start, status, stop, claim_service, release_service
+from .runtime import (preflight, start, status, stop, claim_service, release_service,
+                      engine_environment, installed_engine_root, model_profile as runtime_profile)
 from .optimization import resolve, tuning_grid
 from .decision_models import download as download_decision
 from .conversion import template, convert, adapter_fingerprint
@@ -21,6 +22,7 @@ from .speculation import plan as speculation_plan, installed_support
 from .host_kv import plan as host_kv_plan
 from .cuda_compat import plan as cuda_plan, native_fp4_readiness, toolkit
 from .backends import selected, plan as backend_plan
+from . import model_profile as model_profiles
 
 
 def serve(args):
@@ -34,6 +36,7 @@ def serve(args):
                             ("served_model_name", "served_model_name"), ("dtype", "activation_dtype"),
                             ("max_model_len", "max_model_len"), ("max_num_seqs", "max_num_seqs"),
                             ("tensor_parallel_size", "tensor_parallel_size"), ("kv_cache_dtype", "kv_cache_dtype"),
+                            ("indexer_kv_dtype", "indexer_kv_dtype"),
                             ("gpu_memory_utilization", "gpu_memory_utilization"), ("retention", "retention"),
                             ("api_compatibility", "api_compatibility"), ("verification_mode", "verification_mode"),
                             ("performance_profile", "performance_profile"), ("safety_backend", "safety_backend"),
@@ -48,10 +51,15 @@ def serve(args):
         if args.dtype is None:
             config.activation_dtype = 'auto'
         config.enable_auto_tool_choice = False
-    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "kv_retention_enabled", "adaptive_admission", "admission_max_concurrency", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
+    for name in ("tool_call_parser", "reasoning_parser", "enable_auto_tool_choice", "rtx_architecture_optimization", "cudagraph_capture_sizes", "enforce_eager", "max_num_batched_tokens", "chunked_prefill", "vision_enabled", "mtp_enabled", "mtp_draft_tokens", "mtp_index_share", "mtp_adaptive_verification", "mtp_profile_context_len", "mtp_nonblocking_confidence_copy", "mtp_cpu_cost_optimization", "trust_remote_code", "disable_flashinfer_autotune", "vllm_rust_frontend", "kv_retention_enabled", "adaptive_admission", "admission_max_concurrency", "admission_queue_size", "admission_queue_timeout_seconds", "admission_token_budget", "admission_long_prompt_tokens", "admission_long_concurrency"):
         value = getattr(args, name)
         if value is not None:
             setattr(config, name, value)
+    if args.engram_config is not None:
+        try:
+            config.engram_config = json.loads(args.engram_config)
+        except ValueError:
+            raise ValueError("--engram-config must be a JSON object") from None
     for argument, field in (("modelscope_repo", "modelscope_repo_id"), ("modelscope_revision", "modelscope_revision")):
         if getattr(args, argument) is not None:
             setattr(config.repository, field, getattr(args, argument))
@@ -94,7 +102,16 @@ def serve(args):
     if fresh and args.max_model_len is None:
         limit = inspect_model(config.repository.path)["text_config"].get("max_position_embeddings")
         if type(limit) is int and limit > 0:
-            target = CONTEXT_LIMIT if config.auto_fit_context else config.max_model_len
+            target = CONTEXT_LIMIT
+            if config.auto_fit_context:
+                # A declared target (Qwen4: 1,048,576) raises the auto-fit
+                # target; the argv still asks the engine for -1.  Profiles
+                # without a declared native context keep the historical 264K.
+                declared = runtime_profile(config)
+                if declared is not None and declared.native_context:
+                    target = declared.native_context
+            else:
+                target = config.max_model_len
             config.max_model_len = min(target, limit)
     if args.api_key:
         os.environ[config.api_key_env] = args.api_key
@@ -105,6 +122,12 @@ def serve(args):
     if not result["ready"]:
         output(result)
         raise ValueError("preflight failed; resolve the reported dependency/model/hardware problems")
+    # `serve` runs the worker in this process, and the worker builds the backend
+    # child environment from it. Bind the declared engine variables here, with
+    # an inherited explicit value taking precedence; this process ends with the
+    # service, so the caller's shell environment is not changed.
+    for name, value in engine_environment(config).items():
+        os.environ.setdefault(name, value)
     state = Path(config.state_dir)
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not os.environ.get(config.api_key_env):
@@ -141,6 +164,43 @@ def output(value):
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
 
+def profile_report(config):
+    """Declared model profile plus installed-engine support; no weights required."""
+    repository = {"repo_id": config.repository.repo_id, "path": config.repository.path}
+    profile = runtime_profile(config)
+    if profile is None:
+        return {"status": "pending_model_configuration",
+                "configured": bool(config.repository.repo_id or config.repository.path),
+                "repository": repository, "profile": None, "engine_support": None,
+                "note": "no declared model profile; set repository.repo_id to a declared target "
+                        "or point repository.path at a checkpoint containing config.json"}
+    notes = []
+    try:
+        description = model_profiles.describe(profile)
+    except (ValueError, TypeError) as e:
+        description = {**profile.as_dict(), "geometry_unavailable": str(e)}
+        notes.append(f"geometry unavailable: {e}")
+    source = "declared_target" if (config.repository.repo_id and
+                                   config.repository.repo_id == profile.repo_id) else "local_checkpoint"
+    engine = profile.engine
+    if engine is None:
+        engine_support = None
+        notes.append("profile declares no engine requirement")
+    else:
+        root = installed_engine_root()
+        if root is None:
+            engine_support = {"provides_support": False, "reason": "engine_root_unavailable",
+                              "required_commit": engine.required_engine_commit,
+                              "required_image": engine.required_engine_image,
+                              "engine_state": engine.engine_state}
+            notes.append("vLLM is not installed here; install the required engine image before serving")
+        else:
+            engine_support = model_profiles.engine_support(profile, root)
+    return {"status": "declared_profile", "configured": True, "repository": repository,
+            "profile": description, "profile_source": source, "engine_support": engine_support,
+            "notes": notes}
+
+
 def main():
     invoked = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(prog=invoked if invoked in {"oryn", "budian"} else "oryn",
@@ -152,6 +212,7 @@ def main():
     sub.add_parser('dashboard', help='run the directly accessible local read-only monitoring panel')
     sub.add_parser('backend-plan')
     sub.add_parser('service-plan', help='show resolved startup settings without loading model weights')
+    sub.add_parser('profile', help='show the declared model profile and installed engine support without loading weights')
     sub.add_parser('admission-plan', help='show bounded adaptive admission policy without loading weights')
     recover = sub.add_parser('restore-ready-config', help='write last-ready configuration to a new file; does not restart')
     recover.add_argument('--output', required=True)
@@ -235,7 +296,18 @@ def main():
     server.add_argument('--admission-long-concurrency', type=int)
     server.add_argument("--tensor-parallel-size", "-tp", type=int)
     server.add_argument("--gpu-memory-utilization", type=float)
-    server.add_argument("--kv-cache-dtype")
+    server.add_argument("--kv-cache-dtype", help="auto, bfloat16, fp8, fp8_e4m3, fp8_e5m2, or a target-declared NVFP4 default")
+    server.add_argument("--indexer-kv-dtype", help="sparse-indexer cache dtype for declared targets, e.g. fp8")
+    server.add_argument("--engram-config", help='JSON object for --engram-config, e.g. \'{"cpu_offload": true}\'; '
+                                                'defaults to explicit host offload for declared PLE/Engram targets')
+    server.add_argument('--trust-remote-code', action=argparse.BooleanOptionalAction, default=None,
+                        help='force the target recipe tokenizer/code loading on or off')
+    server.add_argument('--disable-flashinfer-autotune', action=argparse.BooleanOptionalAction, default=None,
+                        help='skip FlashInfer autotuning for a faster start (target recipe default unless overridden)')
+    server.add_argument('--vllm-rust-frontend', action=argparse.BooleanOptionalAction, default=None,
+                        help='select the vLLM Rust frontend for the backend subprocess')
+    server.add_argument('--mtp-index-share', action=argparse.BooleanOptionalAction, default=None,
+                        help='share the sparse indexer across MTP iterations (target recipe default unless overridden)')
     server.add_argument("--api-key")
     server.add_argument("--retention", choices=["zdr", "data_retention", "kv", "logs_and_kv"])
     server.add_argument('--kv-retention', dest='kv_retention_enabled', action=argparse.BooleanOptionalAction, default=None)
@@ -301,7 +373,14 @@ def main():
                 if result['status'] != 'committed':
                     sys.exit(2)
             return
+        if args.action == 'profile' and not Path(args.config).exists():
+            # Inspecting a target must not require an existing configuration.
+            output(profile_report(Config()))
+            return
         config = load(args.config)
+        if args.action == 'profile':
+            output(profile_report(config))
+            return
         if args.action == 'service-plan':
             from .service_profile import profile
             output(profile(config))

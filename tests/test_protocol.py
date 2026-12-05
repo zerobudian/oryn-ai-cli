@@ -27,6 +27,9 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(result["tool_call_parser"], "qwen3_coder")
             self.assertEqual(result["reasoning_parser"], "qwen3")
             self.assertTrue(result["enable_auto_tool_choice"])
+            # Markers, not the model name, selected these parsers.
+            self.assertEqual(result["parser_source"], "template_markers")
+            self.assertEqual(result["warnings"], [])
             c.tool_call_parser = "custom_parser"
             self.assertEqual(resolve_protocol(c)["tool_call_parser"], "custom_parser")
 

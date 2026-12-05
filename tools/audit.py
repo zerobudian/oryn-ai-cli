@@ -16,7 +16,7 @@ from budian.speculation import source_support
 def source_contract(root):
     contracts = {
         "vllm/model_executor/layers/quantization/modelopt.py": {
-            "ModelOptMxFp8Config": ["is_checkpoint_mxfp8_serialized", "kv_cache_quant_algo", "exclude_modules"],
+            "ModelOptMxFp8Config": ["is_checkpoint_mxfp8_serialized", "kv_cache_quant_algo", "exclude_modules", "moe_quant_algo"],
             "ModelOptMxFp8FusedMoE": ["quant_config", "moe_config"],
             "build_linear_method": ["config", "algo", "prefix"],
             "ModelOptLinearMethod": ["spec", "ctx", "format_scheme"],
@@ -35,7 +35,7 @@ def source_contract(root):
     results.append({"symbol": "prefix reset response success boolean", "matched": '"success": bool(success)' in cache})
     mxfp4 = (root / "vllm/model_executor/layers/quantization/mxfp4.py").read_text()
     results.append({"symbol": "MXFP4 selection attributes before weight allocation",
-                    "matched": all(s in mxfp4 for s in ("self.mxfp4_backend, self.experts_cls", "self.is_k3_situ_aiter", "self.is_k3_situ_int4_gfx942"))})
+                    "matched": all(s in mxfp4 for s in ("self.mxfp4_backend, self.experts_cls", "self.is_k3_situ_aiter"))})
     args = (root / "vllm/engine/arg_utils.py").read_text()
     results.append({"symbol": "cudagraph capture size CLI", "matched": '"--cudagraph-capture-sizes"' in args})
     results.append({'symbol': 'multimodal image-count CLI and EngineArgs contract',
@@ -101,7 +101,8 @@ def source_contract(root):
     results.append({'symbol': 'per-session KV: manager callbacks run at scheduler safe points',
                     'matched': all(x in offload_scheduler for x in (
                         'self.manager.on_schedule_end(', 'self.manager.prepare_load(',
-                        'self.manager.complete_load(', 'self.manager.on_request_finished('))})
+                        'self.manager.commit_hits(', 'self.manager.on_step_end(',
+                        'self.manager.on_request_finished('))})
     cpu_spec = (root / 'vllm/v1/kv_offload/cpu/spec.py').read_text()
     spec_factory = (root / 'vllm/v1/kv_offload/factory.py').read_text()
     results.append({'symbol': 'per-session KV: out-of-tree spec extends CPUOffloadingSpec',

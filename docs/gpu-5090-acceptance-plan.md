@@ -1,7 +1,37 @@
 # RTX 5090 32GB 验收计划
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
+
 > 目标：在 Blackwell（sm_120）上跑通 `oryn` 全功能、MTP、Ultra 与极限吞吐，并如实记录容量边界。
 > 不克隆旧实例；代码用 scp 包，模型重新下载。
+
+
+## 当前状态（2026-12-05 迁移）：Qwen4-35B-A3B
+
+> 本文 §1 以下为 **历史记录（27B/FP8 时期）**的验收计划与矩阵，保留原样；按 [四卡硬件矩阵](qwen4-hardware-matrix.md) 的源码级结论，5090 跑 Qwen4 的前提已发生根本变化：
+
+| 项 | 27B 时期（历史） | Qwen4 当前（源码级推算，`pending_verification`） |
+|---|---|---|
+| 权重 | 22.2GB mixed NVFP4/FP8 可放进 32GB | 官方 FP8 GPU 部分 **37.0 GiB**、BF16 **67.7 GiB**，**都装不下 29.8 GiB**；必须 4-bit（≈17.0 GiB，上游未验证）或换卡 |
+| KV | 混合注意力约 64KB/token（BF16） | 10 个 full-attention 层：BF16 **20,480 B/token**、FP8 10,240 B/token；**NVFP4 不可用**（sm120 被 `qsa.py:443-451` 拒绝） |
+| 每序列状态 | 未单列 | GDN 30 层 + PLE short_conv ≈**61.5–63.0 MiB/seq**（MambaSpec，占 KV 池） |
+| MoE kernel | FP4 路径待验收 | **无 MegaMoE**（SM90/100 专属）；标准 FusedMoE；可选 b12x/flashinfer_b12x（Qwen4 未验证） |
+| QSA prefill | — | FlashInfer QSA prefill 仅 SM100，5090 走 Triton |
+| MTP | 固定深度 1 | 官方推荐 **3 drafts + index_share**；native AV 模型级关闭（reason `qsa_pending_verification`） |
+| host RAM | 90GB/卡，模型 22.2GB | n-gram 表 **20.5 GB（FP8）/ 41 GB（BF16）** + 运行时余量；32GB 内存实例需先核对 |
+
+**5090 上可行的（理论）组合**：4-bit 权重（≈17.0 GiB）+ **fp8 KV**；扣 2.0 GiB 运行时与 ≈0.06 GiB/序列状态后 KV 预算 ≈10.79 GiB → **fp8 KV ≈1.13M tokens，受 1,048,576 封顶，1M 理论可行**；bf16 KV 只能 ≈0.56M。全部为算式结果，**不是实测**。
+
+**改版验收矩阵（计划，未执行）**：
+
+| 组 | 权重 | KV | 必测 |
+|---|---|---|---|
+| A | 4-bit（引入并固定 checkpoint 哈希） | fp8 | 能否加载、显存峰值、1M 可行性、质量 |
+| B | 4-bit | bf16 | 同上；对照 A 的 KV 精度影响 |
+| C | 官方 FP8（预期装不下） | fp8 | 明确记录 `gpu_weights_exceed_budget`，不重试 |
+| D | 换卡对照（4090 48GB / RTX PRO 6000 96GB） | fp8 | 仅记录环境与结论，不在本计划内执行 |
+
+**中止条件**：若 4-bit checkpoint 无法通过 `inspect`/加载验收，5090 组直接标记阻塞，不以 27B 旧矩阵代替。
 
 ## 0. 环境
 
@@ -46,6 +76,9 @@ bash /root/autodl-tmp/gpu5090_model.sh      # ModelScope 加速下载 27B INT4
 
 ## 2. 基线
 
+> 历史记录（27B/FP8 时期）：以下 `primitive-ai/Qwen3.8-27B-mixed-NVFP4-FP8` 基线与容量估算保留原样，不代表 Qwen4。
+
+
 ```bash
 oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
   --config /root/autodl-tmp/oryn/examples/gpu-5090.json \
@@ -59,6 +92,9 @@ oryn serve --model /root/autodl-tmp/models/qwen38-27b-nvfp4-fp8 \
 验证：`phase=ready`、`/v1/models`、VLM 单图请求、spec 加载日志。
 
 ## 3. 极限吞吐矩阵
+
+> 历史记录（27B/FP8 时期）：下表与 64K/c18 容量估算保留原样，不得作为 Qwen4 验收预期。
+
 
 固定：输入 **65536** tokens，输出 **2048** tokens，temperature 0。
 
@@ -164,7 +200,14 @@ bash /root/autodl-tmp/gpu5090_phase3_ultra.sh    # Ultra + MTP 计划值
 
 ## 9. 明确不承诺
 
+> 历史记录（27B 时期）：以下不承诺项保留原样；Qwen4 新增不承诺项见「当前状态」节（官方 FP8 在 5090 装不下、NVFP4 KV 不可用、MegaMoE 不可用）。
+
 - 32GB 下 64K × c18 可运行
 - FP4 权重路径（当前模型是 INT4；需要 FP4 检查点才能验收）
 - 264K 长上下文
 - 模型质量或长时间稳定性
+
+## 事实来源与待办（2026-12-05）
+
+- 数字来源：[四卡硬件矩阵](qwen4-hardware-matrix.md)、[Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)。
+- `pending_verification`：5090 上 4-bit Qwen4 的真实可用性；fp8 KV 与 Triton QSA 的表现；host RAM 预算；改版矩阵全部未执行。

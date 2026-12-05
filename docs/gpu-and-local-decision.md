@@ -80,7 +80,7 @@ budian --config budian.json config set performance_profile portable
 
 ## 保留 vLLM 源码及跨卡构建
 
-完整 vLLM commit：`ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。归档 SHA-256：`3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435`。逐一检查 8,410 个原始文件，修改/缺失为零；Python 模块语法编译通过。
+完整 vLLM commit：`1c6a23c270ec8278efe23a0bdec04487c4718e5a`；归档 SHA-256：`46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3`（bytes 55,347,100，见 `docs/upstream-lock.json`）。上一轮锁定 `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`（归档 SHA-256 `3f2d06f9…`，8,410 个原始文件完整性检查与 Python 模块语法编译）作为历史记录保留，新快照的完整性与接口复核须按新归档重新执行。
 
 保留 NVIDIA 旧架构、Ada、Hopper、Blackwell、ROCm/CPU 等原有代码及内核注册。**没有为优化目标卡而删除其他平台分支。** 不代表同一个 wheel 可以跨 CUDA、ROCm、CPU 和所有驱动通用。
 

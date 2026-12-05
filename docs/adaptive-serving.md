@@ -1,6 +1,22 @@
 # 自适应服务与稳定性
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA，每 4 层 1 个 full attention）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（`mtp_num_hidden_layers=1`，官方推荐 `method=mtp` + `num_speculative_tokens=3` + `index_share_for_mtp_iteration=true`）。权重：BF16 共 105.84 GiB（GPU 常驻 72.7 GB + host n-gram 表 41 GB）/ 官方 FP8 共 60.2 GB（GPU 39.7 GB + host 20.5 GB）。数字与来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**本文中旧模型（27B/FP8 时期）的数字与结论只作历史记录，未实测项一律 `pending_verification`。**
+
 默认开启一个统一准入控制器，管理并发、逻辑 token 预约、有限队列和重试提示。实际计算、KV 块引用与回收仍由后端负责。原始 vLLM 源码、其他显卡路径和 NVIDIA 四组权重/KV 验收范围保留；NVFP4 不纳入测试。
+
+
+## 当前规则：Qwen4-35B-A3B 下的自适应机制（2026-12-05）
+
+以上准入/队列/期限机制保持有效，但 Qwen4 目标改变了资源账本与两个开关的默认行为。历史段落保留原文，本节是当前规则：
+
+- **KV 预算不再只乘 token**：Qwen4 是 hybrid 模型，30 个 GDN 层的线性状态与 1 个 PLE `short_conv` 状态作为 `MambaSpec` **占用同一个 KV 池**（源码：`vllm/models/qwen4_exp/nvidia/model.py:1006-1030` 返回 GDN + PLE 两个 MambaSpec；`vllm/v1/kv_cache_interface.py:549-575` 里 `MambaSpec.state_content_size_bytes` 计入池容量）。按 Qwen4 配置实算：**每并发序列 ≈61.5 MiB（不开 MTP）/ ≈63.0 MiB（MTP=3）**（GDN conv bf16 + ssm float32 各 30 份、PLE conv 1 份；源码级推算见 [四卡硬件矩阵](qwen4-hardware-matrix.md) §1.3）。准入的 `max_model_len × max_num_seqs` 只是逻辑 token 预算，物理上必须再按每序列状态扣显存，否则高估上下文/并发。
+- **KV 每 token 字节**：Qwen4 只有 10 个 full-attention 层（`num_kv_heads=2`、`head_dim=256`），BF16 KV = **20,480 B/token**、FP8 = 10,240 B/token、NVFP4 = 5,760 B/token。16K/64K/256K/1M 分别对应 BF16 0.31/1.25/5.0/20.0 GiB、FP8 0.16/0.63/2.5/10.0 GiB。
+- **KV dtype 按硬件，而不是全局默认**：只有 **SM100 family** 才允许把 Qwen4 的 NVFP4 KV 作为自动项；**sm89（Ada 4080/4090）** 与 **sm120（5090 / RTX PRO 6000 Blackwell）** 回落 **fp8**。sm120 在 Qwen4 上**不能**用 NVFP4 KV（QSA 门禁 `qsa.py:443-451` 要求 `cap.major ∈ (8,9,10)`）。因此本仓库旧的"Blackwell 优先 NVFP4"策略在 sm120 + Qwen4 组合上必须显式回落。
+- **native adaptive verification：模型级无条件关闭**，原因标记 **`qsa_pending_verification`**。通用 AV 文档支持 MTP 类 drafter，但 Qwen4 的 QSA metadata builder 只有 `UNIFORM_BATCH` cudagraph 且未覆盖变长 decode cudagraph 接口，QSA 组合未实机验证；因此默认 `mtp_adaptive_verification=false` 的族级覆盖，**不要**把本条理解为"已测得 AV 收益"。
+- **MTP 固定 3 drafts + index share**：官方 recipe 为 `{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}`；`index_share=true` 时上游 `use_multi_module_mtp()=False`（单模块多步）。MTP 仍提供接受率诊断，但本机未实测，不能据此宣称加速。
+- **264K 硬上限是历史目标**：Qwen4 原生 1M，但 Oryn 当前 `docs/adaptive-serving.md` 的 264K 硬上限（见下节原文）尚未迁移；在放开之前，1M 能力只在引擎侧存在，网关仍按 264K 预算。放开需要单独变更与实机验证（`pending_verification`）。
+- **CPU KV/offload**：若启用，必须能覆盖 MambaSpec 状态（GDN + PLE short_conv），且新 vLLM 快照的 offload 协议已变（`prepare_store(trigger=)`、`commit_hits`、`on_step_end`），见 [逐会话 KV 生命周期](session-kv-lifecycle.md) 与 [Blackwell host KV](blackwell-host-kv.md)。
+- **OS 级阈值**（KV 池 90%、2GiB/10% 空闲、host 预留等）公式保留，但 **Qwen4 的实测余量未复测**，参数一律 `pending_verification`；不要沿用 27B 时期的"已测得 128K/c18"结论。
 
 ## 用户会看到什么
 
@@ -12,6 +28,8 @@
 - 上下文有效范围内的请求保留完整输入。当前负载超过容量时排队或返回可重试错误。参数或上下文超限为 400，后端失败按 5xx 处理。
 
 ## 264K 上下文和 token 预约
+
+> 历史记录（27B/264K 时期）：以下 264K 硬上限与命令保留原样；当前 Qwen4 原生 1M，迁移尚未实施（见上节）。
 
 项目硬上限为 **264K（270336 token，按 K = 1024 计）**。预算包含历史、模板、工具定义、视觉展开及输出预留。模型原有的位置编码与请求内容保持原样。
 
@@ -56,6 +74,8 @@ oryn config set admission_token_budget 131072
 
 ## MTP、回退与最近就绪配置
 
+> 历史记录（27B 时期）：以下 AV/CPU 补丁/接受率描述保留原样。当前 Qwen4 规则是 **AV 模型级关闭（`qsa_pending_verification`）+ MTP 固定 3 drafts + index_share**，27B 的费用曲线结论不能沿用。
+
 原生 adaptive verification 已有测得 draft/verify 费用曲线。本轮读取原生 drafted/accepted 累计指标的增量，只能说明接受率，不能证明加速。仅接受同一标签的一组单引擎序列；缺失、多引擎、标签不匹配、异常或陈旧数据会清除旧基线并显示未知/过期，计数重置和没有新草稿也不会沿用旧接受率。静态准入模式仍可展示此诊断。锁定上游没有提供安全的逐请求网关热调接口，因此不新增假的 MTP 热开关。
 
 新增 [CPU 上游优化](../upstream/patches/README.md)：单步概率不再做多余累乘，复用已算出的非草稿 token 总量。默认只在全 SM120、adaptive MTP、draft 上限为 1、专项优化开启且上游源哈希匹配时绑定对应 CPU 方法；多步、其他设备或未知版本走原方法。多步 CPU 对照有波动，不把同一候选无条件推广。可以 `--no-mtp-cpu-cost-optimization` 关闭。它不修改 CUDA kernel、采样概率、权重格式或安装文件，CPU 测量不代表 GPU 加速。
@@ -83,3 +103,8 @@ python tools/benchmark_av_cpu.py --upstream /path/to/pinned/vllm --output av-cpu
 关闭 adaptive_admission 会恢复旧静态准入，同时关闭本轮入口门禁、有限排队和自适应计数；每请求 body 上限仍保留。默认入口数量有界，不保证任意手工 body/队列上限、任意网络洪水或外部资源抢占下永不 OOM。
 
 响应写入同样受剩余请求期限约束，保留至多约 100ms 的错误发送窗口；客户端无法接收时终止连接。流式响应无论正常结束、发送失败或取消，都会显式关闭生成器，再释放资源。示例 [adaptive-autodl.json](../examples/adaptive-autodl.json) 的模型路径留空，128K/FP8 KV 必须按真实模型和显存验证后采用。
+
+## 事实来源与待办
+
+- 数字来源：[Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)（源码级推算，本机无 GPU）。
+- `pending_verification`：Qwen4 的 KV 水位阈值、每序列状态实测值、AV 是否可在 QSA 上启用、1M 上下文放开后的准入行为、sm89/sm120 的 fp8 KV 实际吞吐。

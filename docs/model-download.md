@@ -2,7 +2,29 @@
 
 ## 当前模型状态
 
-对应的自有模型尚未完成训练，最终 URL、Repo ID、revision 和权重路径尚未确定。因此默认配置中这些字段是空字符串 `""`，包括 HF 主来源与 MC 备用来源，没有临时地址，也不会用别人的模型代替。模型训练完成并确定来源后，通过配置即可接入，无需修改推理核心代码。
+目标模型已确定为 **`Qwen/Qwen4-35B-A3B`**（Apache-2.0，MoE 35B/3B，原生 1M 上下文，视觉 + 1 层 MTP；事实见 [模型事实](qwen4-model-facts.md)）。官方变体只有两个：
+
+| 仓库 | 格式 | 说明 |
+|---|---|---|
+| `Qwen/Qwen4-35B-A3B` | BF16 | 33 个 safetensors 分片，checkpoint 合计约 113.65 GB；其中 GPU 常驻权重约 72.7 GB，n-gram/PLE 表约 41 GB 默认放 host RAM |
+| `Qwen/Qwen4-35B-A3B-FP8` | FP8（`quant_method=fp8`、128×128 block、dynamic activation） | 33 片约 60.17 GB；GPU 常驻约 39.7 GB，host n-gram 表约 20.5 GB |
+
+- ModelScope 镜像：<https://modelscope.cn/models/Qwen/Qwen4-35B-A3B>（元数据、分片大小与 HF 一致，但部分文本文件字节不同，引用以 HF 为准）。
+- **没有官方 4-bit / NVFP4 / INT4 / AWQ / GPTQ 变体**；社区有 NVFP4 / W4A16 等第三方权重，但能否在 vLLM main 上加载 = `pending_verification`（见 [vLLM 支持取证](qwen4-vllm-support.md) §5）。
+- 加载该 checkpoint 需要 **vLLM main（`937ab38` 及之后）或官方 `vllm/vllm-openai:qwen4` 镜像**；已发布版本不行。Oryn 不会自动下载替代模型，也不会把社区量化版当成官方产物。
+
+默认配置中 `repository.repo_id` / `repository.path` 仍为空字符串 `""`（HF 主来源与 MC 备用来源都是），程序不会猜测仓库或下载替代模型。需要时显式配置：
+
+```bash
+oryn config set repository.provider auto
+oryn config set repository.repo_id Qwen/Qwen4-35B-A3B-FP8
+oryn config set repository.revision <固定 commit/tag>
+# 需要 ModelScope 备用镜像时单独填写，校验清单必须覆盖真实文件
+oryn config set repository.modelscope_repo_id Qwen/Qwen4-35B-A3B
+oryn config set repository.modelscope_revision <固定版本>
+```
+
+`oryn profile` 在下载前可按 `repository.repo_id` 显示**已注册目标**的声明 profile 与引擎支持（当前注册的是 `Qwen/Qwen4-35B-A3B`）；FP8 变体或社区权重未单独注册，下载后由 `repository.path` 下的 `config.json`（`model_type=qwen4_moe`）解析。
 
 MC 是本项目文档中对魔搭社区（ModelScope）的简称；其 SDK 包名和配置值仍为 `modelscope`。
 
@@ -20,7 +42,7 @@ HF 仓库鉴权错误、HTTP401/403、仓库/版本不存在（404）、SDK 缺�
 
 ## 配置模板
 
-仓库内 examples/budian.json 使用空值预留。以下仅列出相关字段：
+仓库内 examples/budian.json 仍使用空值预留（示例配置不代表已配置目标模型）。以下仅列出相关字段：
 
 ```json
 {
@@ -40,16 +62,16 @@ HF 仓库鉴权错误、HTTP401/403、仓库/版本不存在（404）、SDK 缺�
 }
 ```
 
-训练完成后再填写真实 HF 仓库及匹配的 MC 镜像。`repo_id` 可填 HF 的 owner/name 或 HTTPS 仓库 URL；`modelscope_repo_id` 填 MC 的真实 owner/name 或 HTTPS 仓库 URL。MC revision 不能空，也不能仅写 main/master；需要记录固定版本并通过 SHA256 清单约束真实文件内容。两边固定 commit 不必相同，不应互相替代。配置镜像意味着使用者已确认它对应正确模型；连通性检查不会证明两边权重等价。
+目标仓库确定后填写真实 HF 仓库及匹配的 MC 镜像（例如 `Qwen/Qwen4-35B-A3B-FP8` 与 MC 的 `Qwen/Qwen4-35B-A3B`）。`repo_id` 可填 HF 的 owner/name 或 HTTPS 仓库 URL；`modelscope_repo_id` 填 MC 的真实 owner/name 或 HTTPS 仓库 URL。MC revision 不能空，也不能仅写 main/master；需要记录固定版本并通过 SHA256 清单约束真实文件内容。两边固定 commit 不必相同，不应互相替代。配置镜像意味着使用者已确认它对应正确模型；连通性检查不会证明两边权重等价。
 
 ```bash
 python -m pip install '.[huggingface,modelscope]'
 oryn init
 oryn config set repository.provider auto
-# 地址确定后填写实际值，再下载；不要直接照抄占位名称。
-oryn config set repository.repo_id HF_OWNER/MODEL
+# 目标仓库已确定时填写实际值（下列以官方 FP8 变体与 MC 镜像为例）；不要照抄未核实的名称
+oryn config set repository.repo_id Qwen/Qwen4-35B-A3B-FP8
 oryn config set repository.revision HF_COMMIT_OR_TAG
-oryn config set repository.modelscope_repo_id MC_OWNER/MODEL
+oryn config set repository.modelscope_repo_id Qwen/Qwen4-35B-A3B
 oryn config set repository.modelscope_revision MC_PINNED_REVISION
 # 将实际文件名与 SHA256 写入 repository.modelscope_checksums。
 oryn download
@@ -67,6 +89,6 @@ oryn download
 
 CLI 支持 `oryn serve owner/model --provider auto`，以及 `--modelscope-repo` / `--modelscope-revision` 镜像参数；SHA256 清单仍通过配置提供。明确提供 modelscope.cn 仓库 URL 时默认识别为手动 MC 来源。
 
-两个 SDK 继续提供断点缓存/续传；不同来源与版本使用不同下载目录，避免混用半成品。SHA256 和头部检查是内容一致性检查，不等于证明发布者身份或主模型质量。仍需依据真实 FP8/LoRA/MTP 权重做转换和推理验证。
+两个 SDK 继续提供断点缓存/续传；不同来源与版本使用不同下载目录，避免混用半成品。SHA256 和头部检查是内容一致性检查，不等于证明发布者身份或主模型质量。Qwen4 官方只有 BF16/FP8；FP8 checkpoint 的 `modules_to_not_convert` 覆盖 lm_head、hyper_connection、linear_attn、mlp.gate、shared expert、indexer 与视觉塔等模块（见 [vLLM 支持取证](qwen4-vllm-support.md) §5.1），任何 LoRA 合并/再量化都必须以真实权重结构与参考输出核对，仍需实机验证。
 
 本节适用于**主模型**的 download/serve 仓库流程。可选 `safety-download` 使用已固定的公开决策模型目录；没有指定对应 MC 镜像，不把其 HF ID 猜成 MC 仓库。GPU 专项策略及其他架构的优化不随下载来源变化。

@@ -1,15 +1,38 @@
 """Session bookkeeping around a native vLLM OffloadingManager.
 
-This is a pure delegation layer: every call is forwarded unchanged and the
-native return value is preserved. It imports no vLLM symbol, so the CPU audit
-can exercise every branch with a fake manager. Wiring it into an out-of-tree
+This is a delegation layer: every call is forwarded unchanged and the native
+return value is preserved. It imports no vLLM symbol, so the CPU audit can
+exercise every branch with a fake manager. Wiring it into an out-of-tree
 OffloadingSpec still requires a vLLM environment and is not done here.
+
+Two engine protocols are supported (vLLM ``1c6a23c`` vs older tags):
+
+* ``step``: the scheduler commits lookups with ``commit_hits()`` and completes
+  every transfer through ``manager.on_step_end(StepEndContext(...))``; it no
+  longer calls ``complete_load()``/``complete_store()`` directly
+  (``vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py:1068,
+  1787``). ``prepare_store`` carries a keyword-only ``trigger: StoreTrigger``
+  and ``complete_store`` a keyword-only ``trigger``/``success``
+  (``vllm/v1/kv_offload/cpu/manager.py:305,491``). Session accounting must
+  read the transfers in ``on_step_end`` or it is silently bypassed.
+* ``legacy``: the scheduler calls ``touch()`` and ``complete_load()``/
+  ``complete_store()`` itself (old ``scheduler.py:2085-2087``); those overrides
+  keep the original bookkeeping as a fallback.
 
 Session identity comes from ``req_context.kv_transfer_params[SESSION_KEY]``.
 The tracker hashes it immediately; the raw value is never stored. The gateway
 must overwrite or strip this key on client requests before the value reaches
 the engine.
+
+Hybrid models (e.g. Qwen4: 30 GDN layers + the PLE short_conv layer, both
+``MambaSpec``; ``vllm/models/qwen4_exp/nvidia/model.py:1008-1022``) offload
+recurrent state as whole state chunks, not as token-position KV chunks. The
+native offloading scheduler offers those keys through the same callbacks, so
+``skip_groups`` excludes them from session accounting by key group index: a
+session TTL plan must never treat a recurrent state block as a removable KV
+chunk, and this module does not claim session support for Mamba state.
 """
+import inspect
 import logging
 import math
 
@@ -20,16 +43,47 @@ logger = logging.getLogger(__name__)
 
 MAX_SESSION_LENGTH = 256
 MODES = ('off', 'observe', 'enforce')
+# A finished request's last store transfer may be reported by on_step_end after
+# on_request_finished (the new protocol explicitly allows it), so remember a
+# bounded number of request-id -> session-digest pairs to keep that ownership.
+FINISHED_DIGEST_LIMIT = 1024
 
-_REQUIRED = ('on_new_request', 'lookup', 'touch', 'prepare_load', 'complete_load',
-             'prepare_store', 'complete_store', 'on_request_finished', 'on_schedule_end')
+# Both protocols keep these; the step protocol replaces touch/complete_* with
+# commit_hits/on_step_end. A manager is classified as "step" by on_step_end().
+_COMMON_REQUIRED = ('on_new_request', 'lookup', 'prepare_load', 'prepare_store',
+                    'on_request_finished', 'on_schedule_end')
+_LEGACY_REQUIRED = _COMMON_REQUIRED + ('touch', 'complete_load', 'complete_store')
+_STEP_REQUIRED = _COMMON_REQUIRED + ('commit_hits', 'on_step_end')
+
+
+def _accepts_keyword(function, name):
+    """Whether ``function`` declares the keyword parameter ``name``."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):  # builtins / C callables cannot introspect
+        return False
+    return name in parameters
+
+
+def offload_group(key):
+    """Group index of a vLLM OffloadKey, or None when it is not decodable.
+
+    vLLM packs ``OffloadKey = block_hash + group_idx.to_bytes(4, "big")``
+    (``vllm/v1/kv_offload/base.py:33-51``, new snapshot ``1c6a23c``). The group
+    index is the original KV cache group id, so it matches
+    ``OffloadingGroupConfig.group_id``. Keys that do not have that shape
+    (a string/int key, or a stub in tests) cannot be classified.
+    """
+    if isinstance(key, (bytes, bytearray)) and len(key) > 4:
+        return int.from_bytes(bytes(key[-4:]), 'big')
+    return None
 
 
 class SessionAwareManager:
     """Compose session tracking with a native OffloadingManager."""
 
     def __init__(self, native, tracker, executor, clock, hit_names=('HIT',), mode='enforce',
-                 request_max_age_seconds=None, key_buffer_limit=32768):
+                 request_max_age_seconds=None, key_buffer_limit=32768, skip_groups=()):
         if not isinstance(tracker, SessionRequestTracker):
             raise ValueError('tracker must be a SessionRequestTracker')
         if not isinstance(executor, SessionEvictionExecutor):
@@ -46,11 +100,20 @@ class SessionAwareManager:
                 raise ValueError('request_max_age_seconds must be a positive finite number or None')
         if isinstance(key_buffer_limit, bool) or not isinstance(key_buffer_limit, int) or key_buffer_limit <= 0:
             raise ValueError('key_buffer_limit must be a positive integer')
-        for name in _REQUIRED:
-            if not callable(getattr(native, name, None)):
-                raise ValueError(f'native manager is missing {name}()')
         if not isinstance(hit_names, tuple) or not hit_names:
             raise ValueError('hit_names must be a non-empty tuple')
+        self._step_protocol = callable(getattr(native, 'on_step_end', None))
+        required = _STEP_REQUIRED if self._step_protocol else _LEGACY_REQUIRED
+        for name in required:
+            if not callable(getattr(native, name, None)):
+                raise ValueError(f'native manager is missing {name}()')
+        if not isinstance(skip_groups, (tuple, list)):
+            raise ValueError('skip_groups must be a list of non-negative integers')
+        groups = []
+        for group in skip_groups:
+            if isinstance(group, bool) or not isinstance(group, int) or group < 0:
+                raise ValueError('skip_groups must be a list of non-negative integers')
+            groups.append(group)
         self._native = native
         self._tracker = tracker
         self._executor = executor
@@ -59,17 +122,34 @@ class SessionAwareManager:
         self._mode = mode
         self._max_age = request_max_age_seconds
         self._buffer_limit = key_buffer_limit
+        self._skip_groups = frozenset(groups)
+        self._native_has_touch = callable(getattr(native, 'touch', None))
+        self._native_store_trigger = _accepts_keyword(native.prepare_store, 'trigger')
+        self._native_complete_trigger = _accepts_keyword(native.complete_store, 'trigger')
+        self._native_complete_success = _accepts_keyword(native.complete_store, 'success')
         self._pending = {}
+        self._finished = {}
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
-                          'stale_requests': 0, 'observe_logs': 0}
+                          'stale_requests': 0, 'observe_logs': 0,
+                          'committed_hits': 0, 'completed_loads': 0, 'completed_stores': 0,
+                          'late_completions': 0, 'skipped_group_keys': 0}
 
     @property
     def mode(self):
         return self._mode
 
+    @property
+    def protocol(self):
+        """``step`` for vLLM 1c6a23c-style managers, ``legacy`` otherwise."""
+        return 'step' if self._step_protocol else 'legacy'
+
+    @property
+    def skip_groups(self):
+        return tuple(sorted(self._skip_groups))
+
     def stats(self):
-        return {'mode': self._mode, **dict(self._counters)}
+        return {'mode': self._mode, 'protocol': self.protocol, **dict(self._counters)}
 
     @property
     def registry(self):
@@ -108,11 +188,39 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if not isinstance(req_id, str) or not req_id:
             raise ValueError('req_context must carry a request id')
+        self._finished.pop(req_id, None)
         self._tracker.start(req_id, self.session(req_context), self._clock())
         return self._native.on_new_request(req_context)
 
+    def _owned_keys(self, keys):
+        """Drop keys of groups whose chunks are not session-owned token KV.
+
+        ``skip_groups`` is populated by the spec for recurrent/Mamba state
+        groups (or a one-chunk sliding window); see ``resolve_skip_groups``.
+        Keys that cannot be classified are skipped conservatively whenever a
+        skip list is active, because a mistaken owner would let a TTL plan
+        evict state this module does not model.
+        """
+        keys = tuple(keys)
+        if not self._skip_groups:
+            return keys
+        owned = []
+        skipped = 0
+        for key in keys:
+            group = offload_group(key)
+            if group is None or group in self._skip_groups:
+                skipped += 1
+                continue
+            owned.append(key)
+        if skipped:
+            self._counters['skipped_group_keys'] += skipped
+        return tuple(owned)
+
     def _buffer(self, req_id, keys):
         if req_id is None or not keys:
+            return
+        keys = self._owned_keys(keys)
+        if not keys:
             return
         buffer = self._pending.setdefault(req_id, {})
         before = len(buffer)
@@ -122,16 +230,56 @@ class SessionAwareManager:
         if len(buffer) >= self._buffer_limit:
             self._flush(req_id)
 
+    def _touch_session(self, req_id, keys, now=None):
+        """Merge keys into the request's session, even after it finished.
+
+        ``on_step_end`` may report a transfer after ``on_request_finished`` has
+        already dropped the request from the tracker; the remembered digest
+        keeps that ownership instead of silently losing it.
+        """
+        now = self._clock() if now is None else now
+        digest = self._tracker.digest_for(req_id)
+        if digest is not None:
+            self._tracker.touch(req_id, keys=keys, now=now)
+            return
+        digest = self._finished.get(req_id)
+        if digest is None:
+            return
+        # The tracker no longer maps this request id, so merge directly into
+        # the registry for the remembered session digest.
+        self._tracker.registry.touch(digest, keys=keys, now=now)
+        self._counters['late_completions'] += 1
+
     def _flush(self, req_id, now=None):
         keys = self._pending.pop(req_id, None)
         if not keys:
             return
-        self._tracker.touch(req_id, keys=tuple(keys), now=self._clock() if now is None else now)
+        self._touch_session(req_id, tuple(keys), now)
         self._counters['flushes'] += 1
 
     def _flush_all(self, now=None):
         for req_id in list(self._pending):
             self._flush(req_id, now)
+
+    def _record_load(self, keys, req_context, success=True):
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is None:
+            return
+        # A completed load always releases the pin, even when the transfer
+        # failed; only a successful load proves the keys are resident.
+        self._tracker.unpin(req_id)
+        self._counters['completed_loads'] += 1
+        if success:
+            self._buffer(req_id, keys)
+            self._flush(req_id)
+
+    def _record_store(self, keys, req_context):
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is None:
+            return
+        self._counters['completed_stores'] += 1
+        self._buffer(req_id, keys)
+        self._flush(req_id)
 
     def lookup(self, key, req_context):
         result = self._native.lookup(key, req_context)
@@ -145,9 +293,31 @@ class SessionAwareManager:
             self._buffer(req_id, (key,))
         return result
 
+    def commit_hits(self, keys, req_context):
+        """Commit-to-read hook added in vLLM ``1c6a23c``.
+
+        Legacy managers have no ``commit_hits``; old schedulers keep using the
+        per-key ``lookup`` path, so returning None here is the documented
+        fallback rather than pretending a commit happened. An empty ``keys``
+        releases a previous plan, so it must not create ownership.
+        """
+        keys = tuple(keys)
+        native = getattr(self._native, 'commit_hits', None)
+        if not callable(native):
+            return None
+        result = native(keys, req_context)
+        if self._mode == 'off' or result is None or not keys:
+            return result
+        req_id = getattr(req_context, 'req_id', None)
+        if req_id is not None:
+            self._tracker.note_activity(req_id, self._clock())
+            self._buffer(req_id, keys)
+            self._counters['committed_hits'] += 1
+        return result
+
     def touch(self, keys, req_context):
         keys = tuple(keys)
-        result = self._native.touch(keys, req_context)
+        result = self._native.touch(keys, req_context) if self._native_has_touch else None
         if self._mode == 'off':
             return result
         req_id = getattr(req_context, 'req_id', None)
@@ -175,37 +345,75 @@ class SessionAwareManager:
         result = self._native.complete_load(keys, req_context)
         if self._mode == 'off':
             return result
-        req_id = getattr(req_context, 'req_id', None)
-        if req_id is not None:
-            self._tracker.unpin(req_id)
-            self._buffer(req_id, keys)
-            self._flush(req_id)
+        self._record_load(keys, req_context)
         return result
 
-    def prepare_store(self, keys, req_context):
-        return self._native.prepare_store(tuple(keys), req_context)
+    def prepare_store(self, keys, req_context, *, trigger=None):
+        """Forward the new keyword-only ``trigger: StoreTrigger``.
 
-    def complete_store(self, keys, req_context):
+        vLLM ``1c6a23c`` always passes it as a keyword
+        (``offloading/scheduler.py:232``); older managers keep the two-argument
+        signature, which is why the forward is conditional on introspection.
+        """
         keys = tuple(keys)
-        result = self._native.complete_store(keys, req_context)
+        if self._native_store_trigger:
+            return self._native.prepare_store(keys, req_context, trigger=trigger)
+        return self._native.prepare_store(keys, req_context)
+
+    def complete_store(self, keys, req_context, *, trigger=None, success=True):
+        keys = tuple(keys)
+        kwargs = {}
+        if self._native_complete_trigger:
+            kwargs['trigger'] = trigger
+        if self._native_complete_success:
+            kwargs['success'] = success
+        if kwargs:
+            result = self._native.complete_store(keys, req_context, **kwargs)
+        else:
+            result = self._native.complete_store(keys, req_context)
         if self._mode == 'off':
             return result
-        req_id = getattr(req_context, 'req_id', None)
-        if req_id is not None:
-            self._buffer(req_id, keys)
-            self._flush(req_id)
+        if success:
+            self._record_store(keys, req_context)
+        return result
+
+    def on_step_end(self, context):
+        """Complete transfers at the new step boundary (``scheduler.py:1787``).
+
+        The native manager finalizes its own bookkeeping first; the session
+        layer then mirrors exactly the transfers it reported. A load transfer
+        has ``trigger is None``; a store carries the ``StoreTrigger`` and its
+        ``success`` flag. Legacy managers have no ``on_step_end`` and the old
+        scheduler never calls it, so the call is a no-op fallback there.
+        """
+        native = getattr(self._native, 'on_step_end', None)
+        result = native(context) if callable(native) else None
+        if self._mode == 'off':
+            return result
+        for transfer in getattr(context, 'transfers', None) or ():
+            req_context = getattr(transfer, 'req_context', None)
+            keys = tuple(getattr(transfer, 'keys', ()) or ())
+            if getattr(transfer, 'trigger', None) is None:
+                self._record_load(keys, req_context, success=getattr(transfer, 'success', True))
+            elif getattr(transfer, 'success', True):
+                self._record_store(keys, req_context)
         return result
 
     def on_request_finished(self, req_context):
         if self._mode == 'off':
             return self._native.on_request_finished(req_context)
+        req_id = getattr(req_context, 'req_id', None)
         try:
             return self._native.on_request_finished(req_context)
         finally:
-            req_id = getattr(req_context, 'req_id', None)
             if req_id is not None:
+                digest = self._tracker.digest_for(req_id)
                 self._flush(req_id)
                 self._tracker.finish(req_id, self._clock())
+                if digest is not None:
+                    self._finished[req_id] = digest
+                    while len(self._finished) > FINISHED_DIGEST_LIMIT:
+                        self._finished.pop(next(iter(self._finished)))
 
     def on_schedule_end(self, context):
         result = self._native.on_schedule_end(context)

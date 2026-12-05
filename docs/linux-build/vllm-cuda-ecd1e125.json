@@ -1,0 +1,27 @@
+{
+  "source": "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+  "target": "cuda",
+  "command": [
+    "/workspace/oryn-clean-audit-036/bin/python",
+    "-m",
+    "pip",
+    "wheel",
+    "/workspace/vllm-source/vllm-ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
+    "--no-deps",
+    "--no-build-isolation",
+    "--wheel-dir",
+    "/workspace/budian-ai/dist-vllm"
+  ],
+  "environment_updates": {
+    "VLLM_TARGET_DEVICE": "cuda",
+    "VLLM_USE_PRECOMPILED": "0"
+  },
+  "problems": [
+    "nvcc unavailable; native CUDA build cannot run",
+    "CUDA-enabled PyTorch development package required"
+  ],
+  "executed": false,
+  "note": "historical record of the ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77 build plan, preserved verbatim from the 0.8.x era; superseded by vllm-cuda.json pointing at the current locked snapshot",
+  "historical": true,
+  "superseded_by": "vllm-cuda.json (snapshot 1c6a23c270ec8278efe23a0bdec04487c4718e5a)"
+}

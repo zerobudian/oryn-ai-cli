@@ -87,6 +87,29 @@ class OptimizationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config(safety_url="http://127.0.0.1:1234/classify").validate()
 
+    def test_undeclared_models_keep_the_previous_execution_signature(self):
+        plan = resolve(Config(), {"gpus": [gpu(0, "8.9")]})
+        for name in ("model_type", "hybrid_attention", "kv_geometry"):
+            self.assertNotIn(name, plan)
+        # Without a declared target the explicit attention backend is still passed.
+        c = Config(attention_backend="TRITON_ATTN", performance_profile="portable")
+        self.assertEqual(resolve(c, {"gpus": []})["options"]["attention_backend"], "TRITON_ATTN")
+
+    def test_declared_moe_target_adds_search_points_without_changing_portable_baseline(self):
+        from test_qwen4_serve import qwen4_service_config
+        with tempfile.TemporaryDirectory() as directory:
+            config = qwen4_service_config(Path(directory) / "model")
+            grid = tuning_grid(config, {"gpus": []})
+            ids = [case["id"] for case in grid["candidates"]]
+            self.assertEqual(ids[0], "upstream-baseline")
+            for size in (4096, 8192, 16384):
+                self.assertIn(f"moe-search-batch-{size}", ids)
+            self.assertEqual([case.get("search_point") for case in grid["candidates"]
+                              if case["id"].startswith("moe-search")], [True, True, True])
+            # An undeclared model still gets only the baseline candidate.
+            plain = tuning_grid(Config(), {"gpus": []})
+            self.assertEqual([case["id"] for case in plain["candidates"]], ["upstream-baseline"])
+
     def test_adaptive_mtp_grid_contains_only_compatible_candidates(self):
         from dataclasses import replace
         hardware = {"gpus": [gpu(0, "12.0")]}
@@ -98,3 +121,35 @@ class OptimizationTests(unittest.TestCase):
             self.assertTrue(candidate.mtp_adaptive_verification)
         config.mtp_adaptive_verification = False
         self.assertIn("eager-control", [case["id"] for case in tuning_grid(config, hardware)["candidates"]])
+
+class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
+    """Adaptive MoE backend choices are hardware-derived, never invented."""
+
+    def config(self, **fields):
+        config = Config(**fields)
+        config.repository.repo_id = "Qwen/Qwen4-35B-A3B"
+        return config
+
+    def test_detected_hardware_selects_the_target_backend(self):
+        sm100 = resolve(self.config(), {"gpus": [gpu(0, "10.0", 180000)]})
+        self.assertEqual(sm100["options"]["moe_backend"], "deep_gemm_mega_moe")
+        self.assertEqual(sm100["moe_backend"]["verification"], "pending_verification")
+        nvfp4 = resolve(self.config(quantization_override={"moe": "nvfp4_per_token"}),
+                        {"gpus": [gpu(0, "12.0", 48000)]})
+        self.assertEqual(nvfp4["options"]["moe_backend"], "b12x")
+        mxfp4 = resolve(self.config(quantization_override={"moe": "mxfp4"}),
+                        {"gpus": [gpu(0, "12.1", 48000)]})
+        self.assertEqual(mxfp4["options"]["moe_backend"], "b12x")
+        ada = resolve(self.config(quantization_override={"moe": "nvfp4_per_token"}),
+                      {"gpus": [gpu(0, "8.9", 48000)]})
+        self.assertEqual(ada["options"], {})
+        self.assertNotIn("moe_backend", ada)
+        self.assertEqual(ada["kernel_dispatch"], "upstream_auto")
+
+    def test_explicit_backend_is_never_overwritten(self):
+        for capability in ("10.0", "12.0", "8.9"):
+            plan = resolve(self.config(moe_backend="triton"),
+                           {"gpus": [gpu(0, capability, 48000)]})
+            self.assertEqual(plan["options"]["moe_backend"], "triton")
+            self.assertEqual(plan["moe_backend"]["source"], "config")
+            self.assertEqual(plan["kernel_dispatch"], "explicit_override_requires_validation")

@@ -14,8 +14,11 @@ np = None  # Bound to the inspected upstream NumPy module only when enabled.
 def environment(config, execution):
     from .speculation import enabled as mtp_enabled
     devices = execution.get('selected_gpus', [])
+    # Null defers to the engine/profile default, which is the historical single
+    # draft token this CPU fast path assumes; it must not read as "multiple".
+    draft_tokens = 1 if config.mtp_draft_tokens is None else config.mtp_draft_tokens
     enabled = (mtp_enabled(config) and config.mtp_adaptive_verification and config.mtp_cpu_cost_optimization
-               and config.mtp_draft_tokens == 1
+               and draft_tokens == 1
                and config.rtx_architecture_optimization and execution.get('profile') == 'blackwell_sm120'
                and len(devices) == config.tensor_parallel_size
                and all(str(g.get('compute_capability')) == '12.0' for g in devices))

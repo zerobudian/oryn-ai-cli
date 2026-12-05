@@ -41,6 +41,23 @@ class BudianMixedConfig(QuantizationConfig):
     def get_config_filenames():
         return []
 
+    @classmethod
+    def model_support(cls, model_type):
+        """Whether this legacy MXFP8 plugin route applies to a model family.
+
+        Qwen4's recipe owns its quantization: the checkpoint is official FP8 or a
+        community FP4/W4A16 export, with online ``--quantization-config``.  This
+        class hard-codes ModelOpt MXFP8 experts plus an FP8 KV method and knows
+        nothing about Qwen4's QSA/linear-attention/PLE/MTP modules, so it must
+        not be mounted for that target.
+        """
+        if model_type in {"qwen4_moe", "qwen4_moe_text"}:
+            return {"supported": False,
+                    "reason": "budian_mx_route_not_applicable_to_qwen4",
+                    "pending_verification": False}
+        return {"supported": True, "reason": "legacy_mxfp8_mixed_precision_route",
+                "pending_verification": False}
+
     def get_quant_method(self, layer, prefix):
         group = self.groups.get(prefix)
         if isinstance(layer, Attention):

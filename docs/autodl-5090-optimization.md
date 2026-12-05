@@ -1,8 +1,24 @@
 # AutoDL 5090 部署优化与审查（0.3.12）
 
+> **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
+
 主要配置基准：单张 RTX 5090 32GB、每卡约 90GB 主机内存、25 核 Xeon Platinum 8470Q，系统盘 30GB、数据盘默认 50GB 可扩容。实际可用资源仍由 GPU、cgroup 和 /dev/shm 探测，不把商品标注当成可分配容量。
 
+> 历史记录（0.3.12 / 27B 时期）：
+
 本轮保留 **NVFP4 优先推荐、标准 FP4／MXFP4 回退**；NVFP4 仍未测试，不加入四组 FP8／标准 FP4 × BF16／FP8 KV 验收矩阵。没有修改上游源码、其他架构的调度/内核顺序或模型权重编码数学。
+
+
+## 当前结论：Qwen4-35B-A3B 在 RTX 5090 32GB 上（2026-12-05）
+
+> 以下为源码级推算（本机无 GPU、未实测），数字取自 [四卡硬件矩阵](qwen4-hardware-matrix.md)；下文 0.3.12 的 CUDA 计划、CPU 实测与 NVFP4 推荐保留为**历史记录（27B 时期）**。
+
+- **官方 checkpoint 装不下**：RTX 5090 32GB 可用约 **29.8 GiB**；官方 FP8 权重 GPU 部分 **37.0 GiB**、BF16 **67.7 GiB**（另加 host n-gram 表 20.5 GB / 41 GB）。因此 **5090 不能用官方 FP8/BF16 跑 Qwen4**；必须依赖 **4-bit 权重（估算 ≈17.0 GiB，社区 W4A16 类，上游 Qwen4 未验证）**，或换卡（4090 48GB / RTX PRO 6000 96GB）。
+- **NVFP4 KV 不可用**：QSA 门禁要求 `capability.major ∈ (8,9,10)`（`qsa.py:443-451`），sm120 的 major=12 被拒绝 → 5090 上 Qwen4 的 KV dtype 只能 **bf16 或 fp8**。
+- **MegaMoE 不可用**：DeepGEMM MegaMoE 仅 SM90/SM100（`deep_gemm_mega_moe.py:216-234`）；sm120 退到标准 FusedMoE（`model.py:341-350`）。`--moe-backend deep_gemm_mega_moe` 在 5090 上会直接 `NotImplementedError`。
+- **QSA FlashInfer prefill 不适用 SM120**：`ops/qsa_flashinfer.py:20-39` 只在 SM100 family 启用，5090 走 Triton QSA；sm120 另有 `b12x`/`flashinfer_b12x` FP4 MoE kernel 可选，但 Qwen4 组合 `pending_verification`。
+- **容量（估算）**：4-bit 权重下 KV 预算 ≈**10.79 GiB**（扣除 2.0 GiB 运行时预留与 ≈0.06 GiB/序列的 MambaSpec 状态）→ **fp8 KV ≈ 1.13M tokens（受原生 1,048,576 封顶，1M 理论可行）**；bf16 KV ≈ **0.56M**。每并发序列另有 GDN+PLE 状态 ≈61.5–63.0 MiB，按并发线性扣减。
+- **host RAM**：32GB 机器内存的 AutoDL 实例要同时容纳 host n-gram 表（FP8 20.5 GB / BF16 41 GB）与运行时余量；在 4-bit 路径下至少按 **20.5 GB + 数 GiB** 预留，需实测（`pending_verification`）。
 
 ## 实际改动
 
@@ -64,3 +80,8 @@ python tools/benchmark_conversion_stats.py --output cpu-statistic-benchmark.json
 人工复核了准入锁与异步取消、先排空再清理、错误不推进缓存周期、ZDR 不写请求、统计缓冲与非有限值处理、版本检测来源，以及非目标 GPU 参数保持。原始静态扫描与包检查随交付保留；CPU 检查不替代真实模型/driver/kernel 验收。
 
 参考 [NVIDIA Blackwell 兼容说明](https://docs.nvidia.com/cuda/blackwell-compatibility-guide/index.html)、[Blackwell 调优文档](https://docs.nvidia.com/cuda/blackwell-tuning-guide/index.html)、[CUDA 小版本兼容](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)，以及固定 vLLM CMakeLists.txt 的 CUDA 12.8/13.0 分支。文档来源/哈希见 [来源记录](audit-0.3.12/nvidia-sources.json)。固定源码部分 SM10x/11x 专家量化构建要求 12.9，不能将其条件照搬为所有 SM120 kernel 的要求。
+
+## 事实来源与待办（2026-12-05）
+
+- 数字来源：[四卡硬件矩阵](qwen4-hardware-matrix.md)、[Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)。
+- `pending_verification`：5090 上 4-bit Qwen4 的真实加载与吞吐；sm120 fp8 KV / Triton QSA 表现；b12x FP4 MoE；host RAM 与启动时间。

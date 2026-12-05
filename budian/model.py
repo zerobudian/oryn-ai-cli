@@ -33,7 +33,7 @@ def json_object(data):
 
 
 def native_loading(directory, config=None):
-    """Recognize declared native NVFP4 exports; never infer from tensor names."""
+    """Recognize declared native 4-bit exports; never infer from tensor names."""
     if not str(directory).strip():
         return None
     root = Path(directory)
@@ -71,32 +71,71 @@ def native_loading(directory, config=None):
         return None
     algo = recipe.get("quant_algo")
     algo = algo.upper() if isinstance(algo, str) else None
-    loader = None
-    if isinstance(method, str) and method.startswith("modelopt"):
-        if algo in {"NVFP4", "W4A16_NVFP4"}:
-            loader = "modelopt_fp4"
-        elif algo == "MIXED_PRECISION":
-            layers = recipe.get("quantized_layers")
-            if isinstance(layers, dict) and any(isinstance(v, dict) and
-                    isinstance(v.get("quant_algo"), str) and v["quant_algo"].upper() in {"NVFP4", "W4A16_NVFP4"}
-                    for v in layers.values()):
-                loader = "modelopt_mixed"
-    elif method == "compressed-tensors":
-        if quant.get("format") == "nvfp4-pack-quantized":
-            loader = "compressed-tensors"
-        groups = quant.get("config_groups", {})
-        for group in groups.values() if isinstance(groups, dict) else ():
-            weight = group.get("weights") if isinstance(group, dict) else None
-            if isinstance(weight, dict) and all(weight.get(k) == v for k, v in {
-                    "type": "float", "num_bits": 4, "strategy": "tensor_group",
-                    "group_size": 16, "symmetric": True}.items()):
+    from . import int4  # lazy: int4 reuses json_object from this module
+    if not int4.is_qwen4(config):
+        # Original behaviour for non-Qwen4 checkpoints: only NVFP4 exports that
+        # need an explicit native loader are reported.
+        loader = None
+        if isinstance(method, str) and method.startswith("modelopt"):
+            if algo in {"NVFP4", "W4A16_NVFP4"}:
+                loader = "modelopt_fp4"
+            elif algo == "MIXED_PRECISION":
+                layers = recipe.get("quantized_layers")
+                if isinstance(layers, dict) and any(isinstance(v, dict) and
+                        isinstance(v.get("quant_algo"), str) and v["quant_algo"].upper() in {"NVFP4", "W4A16_NVFP4"}
+                        for v in layers.values()):
+                    loader = "modelopt_mixed"
+        elif method == "compressed-tensors":
+            if quant.get("format") == "nvfp4-pack-quantized":
                 loader = "compressed-tensors"
-                break
-    if loader is None:
-        return None
-    return {"format": "NVFP4", "loader": loader, "source": source,
-            "explicit_loader_required": not embedded,
-            "validation_scope": "excluded", "status": "reserved_unverified"}
+            groups = quant.get("config_groups", {})
+            for group in groups.values() if isinstance(groups, dict) else ():
+                weight = group.get("weights") if isinstance(group, dict) else None
+                if isinstance(weight, dict) and all(weight.get(k) == v for k, v in {
+                        "type": "float", "num_bits": 4, "strategy": "tensor_group",
+                        "group_size": 16, "symmetric": True}.items()):
+                    loader = "compressed-tensors"
+                    break
+        if loader is None:
+            return None
+        return {"format": "NVFP4", "loader": loader, "source": source,
+                "explicit_loader_required": not embedded,
+                "validation_scope": "excluded", "status": "reserved_unverified"}
+    # Qwen4: classify the declared layout and expose the checkpoint facts the
+    # MX/INT4 converters and preflight must not guess (PLE dtype, MTP/expert
+    # tensor families).  Only 4-bit layouts reach a native loader here; 8-bit
+    # declarations stay engine-native and return None like before.
+    # A ModelOpt sidecar wraps the recipe in ``quantization``; classify the
+    # unwrapped recipe while keeping the declared producer method.
+    classification = quant
+    if isinstance(recipe, dict) and recipe is not quant:
+        classification = dict(recipe)
+        if method:
+            classification["quant_method"] = method
+    classified = int4.classify(classification)
+    details = {"source": source, "ple_embedding_dtype": int4.ple_embedding_dtype(config),
+               "qwen4_modules": int4.module_summary(quant), "pending_verification": True,
+               "validation_scope": "excluded"}
+    if classified is None or classified["format"] not in ("NVFP4", "MXFP4", "W4A16"):
+        rejected = {"format": classified["format"] if classified else (algo or (method or "unknown").upper()),
+                    "loader": None, "explicit_loader_required": False, "supported": False,
+                    "reason": ("qwen4_exp_has_no_awq_gptq_adapter" if method in ("awq", "gptq")
+                               else "qwen4_4bit_layout_not_natively_loadable"),
+                    "status": "rejected"}
+        rejected.update(details)
+        return rejected
+    fmt = classified["format"]
+    loader = None
+    if fmt == "NVFP4" and isinstance(method, str) and method.startswith("modelopt"):
+        loader = "modelopt_mixed" if mixed else "modelopt_fp4"
+    elif fmt == "NVFP4" and method == "compressed-tensors":
+        loader = "compressed-tensors"
+    accepted = {"format": fmt, "loader": loader,
+                "explicit_loader_required": loader is not None and not embedded,
+                "supported": True, "reason": "declared_native_format_pending_gpu_validation",
+                "status": "reserved_unverified"}
+    accepted.update(details)
+    return accepted
 
 
 def digest(path):
@@ -161,6 +200,17 @@ def role(name):
     # Suggestions only. User supplied mapping and actual structure decide policy.
     if re.search(r"(?:mtp|nextn|enorm|hnorm|eh_proj)", name, re.I):
         return "mtp", "independent_validation"
+    # Qwen4-family tensors: the vision tower and the linear-attention layers do
+    # not necessarily carry q_proj-style suffixes, so classify them before the
+    # generic norm/attention rules.
+    if re.search(r"(?:^|[._])(?:visual|vision)(?=[._]|$)", name, re.I):
+        return "vision_encoder", "BF16_or_FP8"
+    if re.search(r"(?:^|[._])linear_(?:attn|attention)(?:[._]|$)", name, re.I):
+        return "attention", "MXFP8_or_BF16"
+    if re.search(r"(?:^|[._])indexer(?:[._]|$)", name, re.I):
+        return "attention", "MXFP8_or_BF16"
+    if re.search(r"(?:^|[._])ngram|(?:^|[._])ple(?:[._]|$)", name, re.I):
+        return "embedding_or_head", "undecided"
     if re.search(r"(?:router|norm|\.gate\.)", name):
         return "sensitive", "BF16"
     if re.search(r"(?:q_proj|k_proj|v_proj|o_proj|qkv_proj|self_attn)", name):
@@ -227,6 +277,7 @@ def inspect_model(directory, full_hash=False, *, include_fingerprint=True):
         "path": str(root), "fingerprint": fingerprint, "full_hash": full_hash,
         "architectures": config.get("architectures", []),
         "model_type": config.get("model_type"), "text_config": text_config,
+        "vision_config": config.get("vision_config"), "mtp_config": text_config.get("mtp"),
         "quantization_config": config.get("quantization_config", text_config.get("quantization_config")),
         "native_loading": native_loading(root, config),
         "adapter_config": json_object(adapter.read_text()) if adapter.exists() else None,

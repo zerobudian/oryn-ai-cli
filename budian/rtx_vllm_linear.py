@@ -9,6 +9,26 @@ from .rtx_policy import kernel_candidates
 from .rtx_kernels import active_capability
 
 
+def qwen4_linear_support(weight_format, capability):
+    """Advisory route for Qwen4 linear/PLE weights; never a kernel guarantee.
+
+    This module only targets ModelOpt MXFP8 linear weights.  Qwen4 4-bit routes
+    (ModelOpt NVFP4 / compressed-tensors W4A16) are owned by the checkpoint
+    quantization path, not by this MXFP8 kernel selector, so they must not be
+    presented as covered here.
+    """
+    if str(weight_format).upper() != "MXFP8":
+        return {"supported": False,
+                "reason": "rtx_mxfp8_linear_route_only_covers_mxfp8_weights",
+                "pending_verification": True}
+    if str(capability) not in {"8.9", "10.0", "10.1", "10.3", "12.0", "12.1"}:
+        return {"supported": False,
+                "reason": "capability_not_covered_by_rtx_linear_kernels",
+                "pending_verification": False}
+    return {"supported": True, "reason": "rtx_mxfp8_linear_candidate_unverified_on_qwen4",
+            "pending_verification": True}
+
+
 def choose_kernel(capability, config):
     from vllm.model_executor.kernels.linear.mxfp8.marlin import MarlinMxfp8LinearKernel
     from vllm.model_executor.kernels.linear.mxfp8.b12x import B12xMxfp8LinearKernel

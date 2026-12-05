@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch, AsyncMock
 import os
 
-from budian.config import CONTEXT_LIMIT, Config
+from budian.config import CONTEXT_LIMIT, NATIVE_CONTEXT_CEILING, Config
 from budian.cli import main
 
 
@@ -136,12 +136,89 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(saved["cudagraph_capture_sizes"], [1, 2])
                 self.assertTrue(saved["enforce_eager"])
 
+    def test_serve_maps_declared_engine_flags_and_binds_environment(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            model = root / "model"
+            model.mkdir()
+            from test_core import fixture
+            fixture(model)
+            path = root / "config.json"
+            fake = {"ready": True, "verification_status": "unverified", "warnings": []}
+            argv = ["oryn", "serve", str(model), "--config", str(path), "--kv-cache-dtype", "nvfp4",
+                    "--indexer-kv-dtype", "fp8", "--trust-remote-code",
+                    "--disable-flashinfer-autotune", "--vllm-rust-frontend",
+                    "--mtp-index-share", "--mtp-draft-tokens", "3", "--auto-fit-context",
+                    "--no-enable-adaptive-verification"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {"BUDIAN_API_KEY": "fixture-key"}) as environment, \
+                 patch("budian.cli.preflight", return_value=fake), \
+                 patch("budian.worker.run", new_callable=AsyncMock), patch("builtins.print"):
+                main()
+                # The in-process worker inherits this process environment.
+                self.assertEqual(environment["VLLM_USE_RUST_FRONTEND"], "1")
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["kv_cache_dtype"], "nvfp4")
+            self.assertEqual(saved["indexer_kv_dtype"], "fp8")
+            self.assertTrue(saved["trust_remote_code"])
+            self.assertTrue(saved["disable_flashinfer_autotune"])
+            self.assertTrue(saved["vllm_rust_frontend"])
+            self.assertTrue(saved["mtp_index_share"])
+            self.assertEqual(saved["mtp_draft_tokens"], 3)
+            self.assertTrue(saved["auto_fit_context"])
+
+    def test_serve_can_explicitly_disable_declared_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            model = root / "model"
+            model.mkdir()
+            from test_core import fixture
+            fixture(model)
+            path = root / "config.json"
+            fake = {"ready": True, "verification_status": "unverified", "warnings": []}
+            argv = ["oryn", "serve", str(model), "--config", str(path), "--no-trust-remote-code",
+                    "--no-disable-flashinfer-autotune", "--no-vllm-rust-frontend", "--no-mtp-index-share"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {"BUDIAN_API_KEY": "fixture-key"}), \
+                 patch("budian.cli.preflight", return_value=fake), \
+                 patch("budian.worker.run", new_callable=AsyncMock), patch("builtins.print"):
+                main()
+            saved = json.loads(path.read_text())
+            for name in ("trust_remote_code", "disable_flashinfer_autotune", "vllm_rust_frontend",
+                         "mtp_index_share"):
+                self.assertFalse(saved[name])
+
+    def test_serve_parses_explicit_engram_config_and_rejects_non_object_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            model = root / "model"
+            model.mkdir()
+            from test_core import fixture
+            fixture(model)
+            path = root / "config.json"
+            fake = {"ready": True, "verification_status": "unverified", "warnings": []}
+            argv = ["oryn", "serve", str(model), "--config", str(path), "--max-model-len", "8192",
+                    "--engram-config", '{"cpu_offload": true, "embedding_across_dp": false}']
+            with patch("sys.argv", argv), patch.dict(os.environ, {"BUDIAN_API_KEY": "fixture-key"}), \
+                 patch("budian.cli.preflight", return_value=fake), \
+                 patch("budian.worker.run", new_callable=AsyncMock), patch("builtins.print"):
+                main()
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["engram_config"],
+                             {"cpu_offload": True, "embedding_across_dp": False})
+            rejected = list(argv)
+            rejected[rejected.index("--engram-config") + 1] = "not-json"
+            with patch("sys.argv", rejected), patch.dict(os.environ, {"BUDIAN_API_KEY": "fixture-key"}), \
+                 patch("budian.cli.preflight", return_value=fake), \
+                 patch("budian.worker.run", new_callable=AsyncMock), patch("builtins.print"):
+                with self.assertRaises(SystemExit) as exc:
+                    main()
+                self.assertEqual(exc.exception.code, 2)
+
     def test_invalid_config_change_preserves_saved_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "budian.json"
             Config().save(p)
             previous = p.read_bytes()
-            r = subprocess.run([sys.executable, "-m", "budian.cli", "--config", str(p), "config", "set", "max_model_len", "270337"],
+            r = subprocess.run([sys.executable, "-m", "budian.cli", "--config", str(p), "config", "set", "max_model_len", str(NATIVE_CONTEXT_CEILING + 1)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 2)
             self.assertEqual(p.read_bytes(), previous)

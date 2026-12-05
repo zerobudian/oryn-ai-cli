@@ -13,9 +13,9 @@ import tempfile
 import threading
 import time
 
-from .hardware import detect
+from .hardware import detect, host_ngram_requirement, recommend
 from .model import inspect_model, native_loading
-from .optimization import resolve, selected_devices
+from .optimization import resolve, selected_devices, effective_kv_dtype
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
@@ -23,6 +23,8 @@ from .host_kv import plan as host_kv_plan, gpu_utilization
 from .cuda_compat import plan as cuda_plan, toolkit, native_fp4_readiness
 from .backends import selected, memory_kv_enabled
 from .upstream_patches import policy as patch_policy
+from . import model_profile as model_profiles
+from .config import NATIVE_CONTEXT_CEILING
 
 _children = {}
 
@@ -51,25 +53,169 @@ def write_metadata(path, value, *, durable=False):
             temporary.unlink(missing_ok=True)
 
 
+def model_profile(config, report=None):
+    """Declared serving profile for the configured target, or ``None``.
+
+    Uses the inspected report when available, then the repository id of a
+    declared target (before weights exist), then the local checkpoint's own
+    ``config.json``.  Never imports vLLM and never invents a profile.
+    """
+    if isinstance(report, dict):
+        profile = model_profiles.resolve(report)
+        if profile is not None:
+            return profile
+    profile = model_profiles.for_repo_id(getattr(config.repository, "repo_id", ""))
+    if profile is not None:
+        return profile
+    path = getattr(config.repository, "path", "")
+    if not path:
+        return None
+    try:
+        from .model import json_object
+        return model_profiles.resolve(json_object((Path(path) / "config.json").read_text()))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def installed_engine_root():
+    """Filesystem location of the installed vLLM package, or ``None`` (no import)."""
+    try:
+        root = Path(importlib.metadata.distribution('vllm').locate_file('vllm'))
+        if root.is_dir():
+            return str(root)
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    try:
+        spec = importlib.util.find_spec('vllm')
+        if spec is not None and spec.origin:
+            return str(Path(spec.origin).parent)
+    except (ValueError, ImportError, OSError):
+        pass
+    return None
+
+
+def engine_environment(config, report=None):
+    """Backend environment declared by the target's upstream recipe.
+
+    Returned, never applied to this process: callers pass it explicitly to the
+    child process.  A configured boolean override wins over the declared value.
+    """
+    profile = model_profile(config, report)
+    environment = {}
+    if profile is not None and profile.engine is not None:
+        environment.update({str(name): str(value) for name, value in profile.engine.environment.items()})
+    if config.vllm_rust_frontend is not None:
+        environment['VLLM_USE_RUST_FRONTEND'] = '1' if config.vllm_rust_frontend else '0'
+    return environment
+
+
+def target_kv_dtype(config, profile, devices):
+    """KV cache dtype for the argv and evidence, including family constraints.
+
+    ``fp8_e5m2`` remains a loadable configuration for legacy checkpoints, but
+    Qwen4's QSA implementation only accepts auto/bfloat16/fp8/fp8_e4m3/nvfp4
+    (``models/qwen4_exp/nvidia/qsa.py``); a Qwen4 target therefore falls back to
+    fp8 and reports the policy instead of failing at engine start.
+    """
+    dtype, policy = effective_kv_dtype(config, profile, devices)
+    qwen4 = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
+                                          model_profiles.is_qwen4(profile.text_model_type)))
+    if dtype == "fp8_e5m2" and qwen4:
+        policy.update(requested=dtype, selected="fp8", reason="qwen4_qsa_rejects_fp8_e5m2",
+                      verification="pending_verification")
+        return "fp8", policy
+    return dtype, policy
+
+
+def engram_config_value(config, profile):
+    """Resolve the ``--engram-config`` value and its policy.
+
+    Qwen4 declares PLE / n-gram lookup layers whose table is kept in host
+    memory.  Oryn passes ``{"cpu_offload": true}`` explicitly instead of relying
+    on the upstream ``EngramConfig`` default.  The flag is never forwarded for a
+    model without declared n-gram layers: upstream refuses to start in that
+    case, so an explicit request is reported and skipped.
+    """
+    explicit = getattr(config, "engram_config", None)
+    declared = bool(profile is not None and getattr(profile, "engram", False))
+    target = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
+                                           model_profiles.is_qwen4(profile.text_model_type)))
+    if explicit is not None:
+        value = dict(explicit)
+        if declared and target:
+            return value, {"source": "config", "value": value,
+                           "cpu_offload": value.get("cpu_offload", True)}
+        return None, {"source": "config", "value": value, "ignored": True,
+                      "reason": "engram_config_ignored_without_declared_ngram_layers"}
+    if declared and target:
+        value = {"cpu_offload": True}
+        return value, {"source": "model_profile", "value": value, "cpu_offload": True,
+                       "note": "explicit host offload; upstream defaults cpu_offload to True but Oryn "
+                               "does not rely on that default"}
+    return None, None
+
+
 def command(config, report, execution=None, host=None, config_path=None):
     if selected(config) == 'mlx':
         return [sys.executable, '-m', 'budian.mlx_backend', '--config',
                 str(Path(config_path).resolve()) if config_path else '<saved-config-path>']
     execution = execution or resolve(config, detect())
+    profile = model_profile(config, report)
+    declared = profile.engine if profile is not None else None
+    target = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
+                                           model_profiles.is_qwen4(profile.text_model_type)))
     host = host_kv_plan(config) if host is None else host
     utilization = gpu_utilization(config, execution.get('selected_gpus', []))
+    # Upstream auto-fit is requested with -1: vllm/config/model.py declares
+    # ``max_model_len: int = Field(default=None, ge=-1)`` and the KV planner
+    # triggers on ``original_max_model_len == -1``. There is no "auto" token and
+    # the argparse value is an int, so "auto" would make the engine refuse to
+    # start. The profile's ``max_model_len_auto`` declaration records that the
+    # upstream recipe allows auto-fitting; it is reported in the preflight
+    # context plan, not translated into a distinct argv value.
+    max_model_len = '-1' if config.auto_fit_context else str(config.max_model_len)
+    # Declared defaults stay subject to a hardware capability check; an
+    # explicit config value is still reported rather than silently replaced.
+    kv_cache_dtype, _kv_policy = target_kv_dtype(config, profile,
+                                                 execution.get("selected_gpus") or [])
     cmd = [sys.executable, "-m", "vllm.entrypoints.openai.api_server",
            "--model", config.repository.path, "--served-model-name", config.served_model_name,
            "--host", "127.0.0.1", "--port", str(config.backend_port),
-           "--dtype", config.activation_dtype, "--max-model-len", '-1' if config.auto_fit_context else str(config.max_model_len),
+           "--dtype", config.activation_dtype, "--max-model-len", max_model_len,
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(utilization),
-           "--kv-cache-dtype", "auto" if config.kv_cache_dtype == "bfloat16" else config.kv_cache_dtype,
+           "--kv-cache-dtype", kv_cache_dtype,
            "--no-enable-log-requests"]
+    # Upstream recipe base args / accelerator switches declared by the target.
+    trust_remote_code = config.trust_remote_code
+    if trust_remote_code is None and declared is not None:
+        trust_remote_code = declared.trust_remote_code
+    if trust_remote_code:
+        cmd.append("--trust-remote-code")
+    disable_flashinfer_autotune = config.disable_flashinfer_autotune
+    if disable_flashinfer_autotune is None and declared is not None:
+        disable_flashinfer_autotune = declared.disable_flashinfer_autotune
+    if disable_flashinfer_autotune:
+        cmd.append("--disable-flashinfer-autotune")
+    indexer_kv_dtype = config.indexer_kv_dtype
+    if indexer_kv_dtype is None and declared is not None:
+        indexer_kv_dtype = declared.indexer_kv_dtype
+    if indexer_kv_dtype:
+        # The upstream recipe mounts this as a dotted key/value pair.
+        cmd += ["--attention-config.indexer_kv_dtype", indexer_kv_dtype]
+    engram, _engram_policy = engram_config_value(config, profile)
+    if engram is not None:
+        # Host-resident n-gram/PLE table; declared explicitly, not left to the
+        # upstream EngramConfig default.
+        cmd += ["--engram-config", json.dumps(engram, sort_keys=True)]
     if host['enabled']:
         cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
         cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
+    elif target and profile.vision:
+        # Skip the vision tower for text-only serving; the checkpoint still
+        # declares it, so the skip must be an explicit engine flag.
+        cmd.append('--language-model-only')
     cmd.append('--enable-prefix-caching' if memory_kv_enabled(config) else '--no-enable-prefix-caching')
     mtp = speculation_plan(config)
     if mtp['mode'] != 'disabled':
@@ -85,10 +231,15 @@ def command(config, report, execution=None, host=None, config_path=None):
         cmd += ["--enable-auto-tool-choice", "--tool-call-parser", protocol["tool_call_parser"]]
     if protocol["reasoning_parser"]:
         cmd += ["--reasoning-parser", protocol["reasoning_parser"]]
+    # Targets such as Qwen4 bind their attention backend inside the model
+    # implementation, so an explicit --attention-backend never reaches it.
+    skipped = {"attention_backend"} if target else set()
     for name, value in execution["options"].items():
         flags = {"chunked_prefill": "--enable-chunked-prefill", "enforce_eager": "--enforce-eager",
                  "max_num_batched_tokens": "--max-num-batched-tokens", "attention_backend": "--attention-backend", "moe_backend": "--moe-backend",
                  "cudagraph_capture_sizes": "--cudagraph-capture-sizes"}
+        if name in skipped:
+            continue
         flag = flags[name]
         if type(value) is bool:
             cmd.append(flag if value else "--no-" + flag[2:])
@@ -101,6 +252,10 @@ def command(config, report, execution=None, host=None, config_path=None):
         # Sidecar-only ModelOpt exports need a loader hint. It comes from the
         # actual producer/algorithm metadata, never a generic FP4 override.
         cmd += ["--quantization", native["loader"]]
+    if config.quantization_override:
+        # Only an explicit config value reaches the engine; serialized as the
+        # dict the upstream --quantization-config flag accepts (pending_verification).
+        cmd += ["--quantization-config", json.dumps(config.quantization_override, sort_keys=True)]
     return cmd
 
 
@@ -118,8 +273,107 @@ def preflight(config):
     service_configuration = profile(config)
     hardware = detect()
     execution = resolve(config, hardware)
+    # The effective KV dtype is what the argv and the evidence must both bind,
+    # including a declared default that hardware capability can overrule.
+    declared = model_profile(config, report)
+    qwen4_target = bool(declared is not None and
+                        (model_profiles.is_qwen4(declared.model_type) or
+                         model_profiles.is_qwen4(declared.text_model_type)))
+    kv_dtype, kv_policy = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
     visible = selected_devices(hardware)
     problems = list(execution["problems"])
+    # Auto-fit targets the declared native context; the argv stays -1 and the
+    # engine sizes KV itself.  Without a declared target, the historical
+    # CONTEXT_LIMIT default is unchanged.
+    context_target = (declared.native_context
+                      if (config.auto_fit_context and declared is not None and declared.native_context)
+                      else config.max_model_len)
+    capability_warnings = []
+    if execution.get("attention_backend_ignored"):
+        # Qwen4's QSA layers bind their own attention backend, so the flag never
+        # reaches them; command() omits it and this warning records why.
+        capability_warnings.append(
+            "attention backend %s is not passed: Qwen4 QSA binds its own attention "
+            "backend (qwen4_qsa_binds_attention_backend)"
+            % execution["attention_backend_ignored"]["requested"])
+    # Declared 4-bit/FP4 route (advisory, pure int4 code-fact matrix).  This
+    # never adds kernel flags by itself: task-16 owns --moe-backend and
+    # --quantization-config selection, and every route stays
+    # pending_verification=True until a real GPU run proves loading/kernels.
+    quantization_route = None
+    if qwen4_target and report.get("quantization_config") is not None:
+        from .int4 import declared as declared_quantization, four_bit_route
+        metadata = declared_quantization({
+            "model_type": report.get("model_type"),
+            "quantization_config": report.get("quantization_config"),
+            "text_config": report.get("text_config")})
+        gpus = execution.get("selected_gpus") or []
+        capability = gpus[0].get("compute_capability") if gpus else None
+        quantization_route = four_bit_route(
+            metadata, capability, tensor_parallel_size=config.tensor_parallel_size)
+        if quantization_route["supported"]:
+            capability_warnings.append(
+                "quantization_route_pending_verification: declared %s on capability %s maps to %s "
+                "(%s); advisory engine flags %s are not enabled without a real GPU run"
+                % (quantization_route["format"], quantization_route["capability"],
+                   quantization_route["route"], quantization_route["reason"],
+                   quantization_route["engine_flags"]))
+        else:
+            capability_warnings.append(
+                "declared_quantization_route_unavailable: %s (%s)"
+                % (quantization_route["format"], quantization_route["reason"]))
+    host_requirement = host_ngram_requirement(declared, hardware)
+    if host_requirement is not None and host_requirement.get("below_requirement"):
+        # Declared host n-gram table plus reserve; surfaced, never silently ignored.
+        # Only an actual shortfall warns: an 80 GB host holding the 41 GB BF16
+        # table is expected and must not raise an alarm.
+        capability_warnings.append(
+            "host_ram_below_ngram_table_requirement: host n-gram table declares "
+            f"{host_requirement['elements']} elements as {host_requirement['embedding_dtype']} "
+            f"({host_requirement['element_bytes']} bytes/element) = "
+            f"{host_requirement['host_ngram_bytes']} bytes + {host_requirement['reserve_bytes']} bytes "
+            f"reserve = {host_requirement['required_bytes']} bytes; detected MemAvailable "
+            f"{host_requirement['available_bytes']} bytes (MemTotal {host_requirement['total_bytes']} bytes)")
+    engram, engram_policy = engram_config_value(config, declared)
+    if engram_policy is not None and engram_policy.get("ignored"):
+        capability_warnings.append(
+            "engram_config_ignored_without_declared_ngram_layers: --engram-config is only forwarded "
+            "for a target that declares PLE/n-gram layers; upstream refuses to start otherwise")
+    if (declared is not None and declared.native_context and not config.auto_fit_context
+            and config.max_model_len > declared.native_context):
+        capability_warnings.append(
+            f"max_model_len_above_profile_native_context: requested {config.max_model_len}, declared "
+            f"native context {declared.native_context}; the engine may refuse or clamp it (pending_verification)")
+    if qwen4_target and hardware.get("gpus"):
+        # Reuse the recommendation's declared KV geometry and GPU budget (it
+        # already uses config.max_num_seqs); no concurrency number is invented here.
+        # The effective dtype (after the QSA gate / SM100-only default fallback)
+        # is what the argv mounts, so the budget warning must not estimate the
+        # declared NVFP4 bytes on hardware that will run FP8 KV.
+        try:
+            from dataclasses import replace
+            recommendation = recommend(report, hardware,
+                                       replace(config, max_model_len=context_target,
+                                               kv_cache_dtype=kv_dtype))
+        except (TypeError, ValueError, KeyError):
+            recommendation = None
+        if recommendation:
+            kv_bytes = recommendation.get("kv_bytes_per_token_per_sequence")
+            rows = recommendation.get("gpu_recommendations") or []
+            short = [row for row in rows
+                     if type(row.get("estimated_context_at_requested_concurrency")) is int
+                     and kv_bytes and row["estimated_context_at_requested_concurrency"] < context_target]
+            if short:
+                row = short[0]
+                capability_warnings.append(
+                    f"context_exceeds_estimated_kv_budget: {context_target} tokens at max_num_seqs="
+                    f"{config.max_num_seqs} needs {kv_bytes} B/token/sequence; {row['gpu']} budget supports "
+                    f"about {row['estimated_context_at_requested_concurrency']} tokens (estimate only; "
+                    "increase memory or lower max_model_len/auto-fit)")
+    if config.quantization_override:
+        capability_warnings.append(
+            "quantization_override_requires_gpu_evidence: an explicit --quantization-config is forwarded "
+            "to the engine and remains pending_verification until real-checkpoint tensor evidence exists")
     cuda = cuda_plan(config, hardware)
     problems.extend(cuda['problems'])
     native_fp4 = native_fp4_readiness(report.get('native_loading'), hardware, toolkit(), config.attention_backend)
@@ -131,6 +385,9 @@ def preflight(config):
         problems.append("installed vLLM lacks inspected native MTP adaptive verification support; upgrade vLLM or disable mtp_adaptive_verification")
     if not hardware["gpus"]:
         problems.append("NVIDIA GPU unavailable")
+    if config.kv_cache_dtype == "nvfp4" and not qwen4_target:
+        problems.append("explicit NVFP4 KV is only declared for the Qwen4 target; "
+                        "other checkpoints need their own engine evidence")
     if not hardware["packages"]["vllm"]:
         problems.append("vLLM not installed")
     if not hardware["packages"].get("torch") or not (hardware.get("cuda_runtime") or {}).get("available"):
@@ -170,11 +427,16 @@ def preflight(config):
                 "drivers": [g["driver"] for g in hardware["gpus"]],
                 "compute_capabilities": [g["compute_capability"] for g in hardware["gpus"]],
                 "max_model_len": config.max_model_len, "max_num_seqs": config.max_num_seqs,
-                "kv_cache_dtype": config.kv_cache_dtype, "mtp_enabled": config.mtp_enabled,
+                "kv_cache_dtype": kv_dtype, "mtp_enabled": config.mtp_enabled,
                 "tensor_parallel_size": config.tensor_parallel_size,
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    if (kv_policy["source"] == "model_profile" or kv_policy.get("warning") or
+            kv_policy.get("reason")):
+        # Remember the declared default, the detected hardware and any fallback
+        # or explicit-request flag, so evidence binds what was actually mounted.
+        expected["kv_cache_dtype_policy"] = kv_policy
     if config.auto_fit_context:
         expected['context_auto_fit'] = True
     from .modes import resource_policy
@@ -190,6 +452,20 @@ def preflight(config):
         expected['cuda_version_policy'] = cuda
     expected["protocol"] = resolve_protocol(config)
     expected["mtp_plan"] = mtp
+    if host_requirement is not None:
+        expected["host_ngram_requirement"] = host_requirement
+    if engram is not None:
+        expected["engram_config"] = engram
+    if engram_policy is not None:
+        expected["engram_config_policy"] = engram_policy
+    if config.quantization_override:
+        expected["quantization_override"] = dict(config.quantization_override)
+    if quantization_route is not None:
+        expected["quantization_route"] = quantization_route
+    if execution.get("moe_backend"):
+        expected["moe_backend_policy"] = execution["moe_backend"]
+    expected["context_target"] = {"tokens": context_target, "auto_fit": config.auto_fit_context,
+                                  "ceiling_tokens": NATIVE_CONTEXT_CEILING}
     if config.mtp_nonblocking_confidence_copy:
         expected['upstream_patch_policy'] = patched
     awq_experiment = os.environ.get('ORYN_AWQ_CHUNKED_REPACK') == '1'
@@ -222,12 +498,14 @@ def preflight(config):
     if awq_experiment:
         checks += ['awq_chunked_installed_source', 'awq_chunked_cuda_bitwise',
                    'awq_chunked_loading_stability', 'awq_chunked_memory_benchmark']
-    if config.kv_cache_dtype != "auto":
+    if kv_dtype != "auto":
         checks += ["kv_scale_quality"]
     if memory_kv_enabled(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
     if config.vision_enabled:
         checks += ["vision_weights_and_input"]
+    if config.quantization_override:
+        checks += ["quantization_override_quality"]
     if config.adaptive_admission:
         checks += ['adaptive_admission_load_and_cancellation']
     if config.safety_backend != "disabled":
@@ -247,13 +525,44 @@ def preflight(config):
         evidence_problems.append("precision_map entries require storage/compute/kernel/evidence")
     if config.verification_mode == "verified":
         problems.extend(evidence_problems)
-    return {"ready": not problems, "problems": problems, "warnings": evidence_problems if config.verification_mode == "standard" else [],
+    warnings = evidence_problems if config.verification_mode == "standard" else []
+    if kv_policy.get("reason"):
+        # Capability fallbacks are reported, never silently applied to evidence.
+        if kv_policy.get("engine_supported") is False:
+            message = ("KV cache dtype fell back from %s to %s because the Qwen4 QSA "
+                       "code rejects NVFP4 KV on the detected GPUs (%s); pending_verification"
+                       % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
+        else:
+            message = ("KV cache dtype fell back from %s to %s: %s (NVFP4 KV is "
+                       "engine-supported there but Oryn's default selects it only on "
+                       "the SM100 family; pending_verification)"
+                       % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
+        warnings = list(warnings) + [message]
+        if kv_policy.get("note"):
+            warnings = warnings + [kv_policy["note"]]
+    elif kv_policy.get("warning"):
+        warnings = list(warnings) + [
+            "KV cache dtype %s is an explicit request outside the SM100 family default: %s; "
+            "Ada/SM120 may emulate it or the engine may reject it (pending_verification)"
+            % (kv_dtype, kv_policy["warning"])]
+        if kv_policy.get("note"):
+            warnings = warnings + [kv_policy["note"]]
+    warnings = list(warnings) + capability_warnings
+    return {"ready": not problems, "problems": problems, "warnings": warnings,
             "verification_status": "unverified" if evidence_problems else "evidence_matched_not_independently_verified",
             "expected_environment": expected,
             "command": command(config, report, execution), "hardware": hardware, "execution": execution,
             "cuda_version_policy": cuda, "native_fp4": native_fp4, "service_configuration": service_configuration,
-            "context_plan": {'target_tokens': config.max_model_len, 'model_reported_tokens': text_limit,
+            "quantization_route": quantization_route,
+            "context_plan": {'target_tokens': context_target, 'max_model_len': config.max_model_len,
+                             'model_reported_tokens': text_limit,
                              'mode': 'vllm_kv_auto_fit' if config.auto_fit_context else 'fixed',
+                             # -1 argv auto-fit; the declaration only records that the
+                             # upstream recipe allows it, it is not an argv token.
+                             'engine_auto_fit_allowed': bool(declared is not None and declared.engine is not None
+                                                             and declared.engine.max_model_len_auto),
+                             'native_context_tokens': declared.native_context if declared is not None else None,
+                             'ceiling_tokens': NATIVE_CONTEXT_CEILING,
                              'effective_tokens': None}}
 
 
@@ -270,7 +579,11 @@ def start(config, config_path):
         if status(config).get("running"):
             raise ValueError("service already running")
         write_metadata(state / "health.json", {"phase": "starting"})
+        # Explicit child environment: the supervisor inherits it and hands it to
+        # the backend. The parent process is never mutated.
+        environment = {**os.environ, **engine_environment(config)}
         child = subprocess.Popen([sys.executable, "-m", "budian.worker", str(Path(config_path).resolve())],
+                                 env=environment,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True)
         _children[child.pid] = child

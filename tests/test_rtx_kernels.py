@@ -1,6 +1,7 @@
 """Run selector control flow against synthetic backend contracts, never GPU kernels."""
 import ast
 import copy
+import os
 from pathlib import Path
 import types
 import unittest
@@ -92,7 +93,7 @@ class RtxKernelTests(unittest.TestCase):
         self.assertIsNone(choose("12.0", (127, 256))[0])
         self.assertIsNone(choose("10.0", (128, 256))[0])
 
-    def moe(self, supported, crash=False):
+    def moe(self, supported, crash=False, *, gfx942_symbol=True, gfx942_enabled=False):
         reports = []
         class Experts:
             @staticmethod
@@ -106,14 +107,20 @@ class RtxKernelTests(unittest.TestCase):
                 if crash:
                     raise RuntimeError("synthetic CUDA OOM must propagate")
                 self.moe = config
-                self.is_k3_situ_aiter = self.is_k3_situ_int4_gfx942 = False
+                self.is_k3_situ_aiter = False
+                # New upstream removed the gfx942 INT4 flag entirely; old
+                # upstream set both attributes.
+                if gfx942_symbol:
+                    self.is_k3_situ_int4_gfx942 = gfx942_enabled
                 self.mxfp4_backend = "alias-constructor-default"
         enums = types.SimpleNamespace(BATCHED_MARLIN="batched_marlin", MARLIN="marlin", B12X_MXFP4_BF16="b12x_bf16",
                                       FLASHINFER_CUTLASS_MXFP4_BF16="flashinfer_cutlass_bf16")
         namespace = {"active_capability": lambda: "12.0", "copy": copy, "kernel_candidates": kernel_candidates,
                      "envs": types.SimpleNamespace(VLLM_DISABLED_KERNELS=[]), "Mxfp4MoeBackend": enums,
                      "backend_to_kernel_cls": classes, "Mxfp4MoEMethod": Method, "kMxfp4Static": "synthetic-mx4",
+                     "INT4_GFX942_SYMBOL": "is_k3_situ_int4_gfx942",
                      "mk": types.SimpleNamespace(FusedMoEActivationFormat=types.SimpleNamespace(BatchedExperts="batched", Standard="standard"))}
+        namespace["int4_gfx942_state"] = load_function("rtx_kernels.py", "int4_gfx942_state", namespace)
         select = load_function("rtx_kernels.py", "make_mxfp4_method", namespace)
         moe = types.SimpleNamespace(moe_backend="auto", is_lora_enabled=False,
                                     moe_parallel_config=types.SimpleNamespace(use_batched_activation_format=False))
@@ -143,3 +150,48 @@ class RtxKernelTests(unittest.TestCase):
         select, moe, reports = self.moe({"b12x_bf16": True}, crash=True)
         with self.assertRaises(RuntimeError):
             select(moe)
+
+    def test_new_engine_without_gfx942_symbol_degrades_with_reason(self):
+        # Current upstream removed Mxfp4MoEMethod.is_k3_situ_int4_gfx942; the
+        # selector must not raise AttributeError and must report the removal
+        # instead of pretending the INT4 GFX942 fast path is available.
+        select, moe, reports = self.moe({"b12x_bf16": True}, gfx942_symbol=False)
+        result = select(moe)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.mxfp4_backend, "b12x_bf16")
+        compat = result.budian_architecture_selection["upstream_compat"]
+        self.assertEqual(compat["symbol"], "is_k3_situ_int4_gfx942")
+        self.assertEqual(compat["reason"], "upstream_symbol_removed")
+
+    def test_upstream_gfx942_int4_flag_still_vetoes_when_declared(self):
+        select, moe, reports = self.moe({"b12x_bf16": True}, gfx942_enabled=True)
+        self.assertIsNone(select(moe))
+
+    def test_symbol_probe_matches_old_and_new_upstream_text(self):
+        old_file = (Path(os.environ.get('ORYN_VLLM_OLD_SOURCE', '/root/workspace/vllm-diff/old/vllm'))
+                    / 'model_executor/layers/quantization/mxfp4.py')
+        new_file = (Path(os.environ.get('ORYN_VLLM_SOURCE', '/root/workspace/vllm-diff/new/vllm'))
+                    / 'model_executor/layers/quantization/mxfp4.py')
+        if not (old_file.is_file() and new_file.is_file()):
+            self.skipTest('old/new upstream snapshot text unavailable')
+        old_text, new_text = old_file.read_text(), new_file.read_text()
+        self.assertIn('is_k3_situ_int4_gfx942', old_text)
+        self.assertNotIn('is_k3_situ_int4_gfx942', new_text)
+        probe = load_function("rtx_kernels.py", "int4_gfx942_state",
+                              {"INT4_GFX942_SYMBOL": "is_k3_situ_int4_gfx942"})
+        self.assertEqual(probe(types.SimpleNamespace(is_k3_situ_int4_gfx942=False)),
+                         {"present": True, "enabled": False, "reason": None})
+        self.assertTrue(probe(types.SimpleNamespace(is_k3_situ_int4_gfx942=True))["enabled"])
+        self.assertEqual(probe(types.SimpleNamespace(is_k3_situ_aiter=False)),
+                         {"present": False, "enabled": None, "reason": "upstream_symbol_removed"})
+        # Old-tree text keeps the previous branch; new-tree text takes the
+        # explicit degradation path while ordinary MXFP4 selection continues.
+        for symbol_present in ('is_k3_situ_int4_gfx942' in old_text, 'is_k3_situ_int4_gfx942' in new_text):
+            select, moe, _ = self.moe({"b12x_bf16": True}, gfx942_symbol=symbol_present)
+            result = select(moe)
+            self.assertIsNotNone(result)
+            if symbol_present:
+                self.assertNotIn("upstream_compat", result.budian_architecture_selection)
+            else:
+                self.assertEqual(result.budian_architecture_selection["upstream_compat"]["reason"],
+                                 "upstream_symbol_removed")

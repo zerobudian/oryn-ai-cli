@@ -2,6 +2,7 @@
 
 当前版本 0.8.0。以下记录开发历史，详细改动见仓库提交。
 
+下一版本（未发布）：目标模型迁移到 `Qwen/Qwen4-35B-A3B`（MoE 35B/3B、40 层 hybrid、原生 1M、视觉、1 层 MTP）。新增声明式模型 profile（`budian/model_profile.py`，含 Qwen4 事实、recipe 默认挂载、KV/线性状态几何与 `engine_support` 探测）与 `oryn profile` 子命令；`serve` 按 profile 自动挂载 `--trust-remote-code`、`--disable-flashinfer-autotune`、`--attention-config.indexer_kv_dtype fp8`、`--max-model-len -1`（auto_fit_context 时的自动 fit）、`--language-model-only`、目标声明的 `--kv-cache-dtype nvfp4`（仅 SM100 自动，其他架构回落 fp8 并告警）、`qwen4` tool/reasoning parser 与 `mtp`（3 草稿、`index_share_for_mtp_iteration`），并跳过对 QSA 无效的 `--attention-backend`；Qwen4 族级关闭 adaptive verification（`qsa_pending_verification`）。配置新增 `indexer_kv_dtype`、`trust_remote_code`、`disable_flashinfer_autotune`、`vllm_rust_frontend`、`mtp_index_share`，`kv_cache_dtype` 接受 `nvfp4`，`mtp_draft_tokens` 改为可空。vLLM 锁定升级到 `1c6a23c270ec8278efe23a0bdec04487c4718e5a`（含 Qwen4 MoE 支持；已发布 tag 仍不含），规范/补丁契约与工具同步重算。文档新增 [Qwen4 目标模型](qwen4-35b-a3b.md)、[模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[硬件矩阵](qwen4-hardware-matrix.md)、[量化路径](qwen4-quantization.md)，并更新路线、配置、验收、MTP、下载与架构说明。**本版本没有 GPU/真实权重实测**：所有容量、可用性与性能结论均为源码级推算或 recipe 声明值，标 `pending_verification`。
 
 0.8.0：新部署采用独立 systemd 监控，推理退出后仍可查看状态。增加保留环境与模型引用的发布清单、候选最小生成检查、维护窗口切换和失败回退，以及持续 CPU/进程故障验测。说明见 [独立监控与受控发布](releases-and-monitoring.md)及[本轮审查](review-0.8.0.md)。
 

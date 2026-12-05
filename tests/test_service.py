@@ -599,7 +599,9 @@ asyncio.run(run(sys.argv[1]))
                         observed = json.loads((root / "backend-plan.json").read_text())
                         self.assertEqual(observed["spec"], {"method": "mtp", "num_speculative_tokens": 4, "enable_adaptive_verification": True})
                         self.assertEqual(observed["compilation"], {"cudagraph_mode": "FULL_AND_PIECEWISE"})
-                        self.assertEqual(observed["runner"], "1")
+                        # The pinned vLLM removed VLLM_USE_V2_MODEL_RUNNER; Oryn no
+                        # longer emits it, so the backend must see it unset.
+                        self.assertIsNone(observed["runner"])
                         self.assertEqual(observed["development_mode"], "0")
                         self.assertEqual(observed["profile"], "8192")
                         self.assertEqual(status(c)["mtp_plan"]["mode"], "adaptive")

@@ -8,6 +8,25 @@ import os
 
 from .rtx_policy import kernel_candidates, worker_capability
 
+# Current upstream removed this attribute together with the gfx942 INT4
+# requantization path (only ``is_k3_situ_aiter`` remains).  Probe it instead of
+# reading it directly so an upgraded engine degrades explicitly instead of
+# raising ``AttributeError``.
+INT4_GFX942_SYMBOL = "is_k3_situ_int4_gfx942"
+
+
+def int4_gfx942_state(method):
+    """Source-compat probe for the upstream INT4 GFX942 fast path.
+
+    Returns ``{"present", "enabled", "reason"}``.  ``present=False`` means the
+    installed upstream deleted the symbol, so the fast path is reported
+    unavailable (``upstream_symbol_removed``) and never treated as enabled.
+    """
+    if not hasattr(method, INT4_GFX942_SYMBOL):
+        return {"present": False, "enabled": None, "reason": "upstream_symbol_removed"}
+    return {"present": True, "enabled": bool(getattr(method, INT4_GFX942_SYMBOL)),
+            "reason": None}
+
 
 def active_capability():
     try:
@@ -62,7 +81,12 @@ def make_mxfp4_method(moe):
                 local = copy.copy(moe)
                 local.moe_backend = alias
                 method = Mxfp4MoEMethod(local)
-                if method.is_k3_situ_aiter or method.is_k3_situ_int4_gfx942:
+                # AITER SiTU or the (now removed) gfx942 INT4 requantization is
+                # an upstream-owned path; leave it alone.
+                if getattr(method, "is_k3_situ_aiter", False):
+                    return None
+                gfx942 = int4_gfx942_state(method)
+                if gfx942["enabled"]:
                     return None
                 # The alias constructor selects but does not allocate/repack
                 # weights. Choose the already-validated BF16 variant before
@@ -71,8 +95,13 @@ def make_mxfp4_method(moe):
                 # Backend-specific packed weights are not interchangeable.
                 # The upstream IPC cache key omits this local policy.
                 method.supports_pre_processed_weights = False
-                method.budian_architecture_selection = {"capability": cap, "candidate": name,
-                                                        "activation": "BF16", "fallback_attempts": attempts}
+                selection = {"capability": cap, "candidate": name,
+                             "activation": "BF16", "fallback_attempts": attempts}
+                if not gfx942["present"]:
+                    selection["upstream_compat"] = {
+                        "symbol": INT4_GFX942_SYMBOL, "reason": gfx942["reason"],
+                        "detail": "gfx942 INT4 fast path removed upstream; CUDA selection unaffected"}
+                method.budian_architecture_selection = selection
                 return method
         except (ImportError, NotImplementedError, ValueError) as exc:
             attempts.append({"candidate": name, "reason": type(exc).__name__})

@@ -1,6 +1,6 @@
 # 模型定制架构与技术边界
 
-调研日期：2026-10-23。实际模型仓库、LoRA 产物、训练配置和最终合并约定：**待配置**。
+调研日期：2026-10-23（2026-12-05 按 Qwen4 目标更新引擎快照与容量口径）。当前目标模型：`Qwen/Qwen4-35B-A3B`（MoE 35B/3B、40 层 hybrid、原生 1M、视觉、1 层 MTP；事实见 [Qwen4 目标模型](qwen4-35b-a3b.md)）；LoRA 产物、训练配置和最终合并约定仍**待配置**。
 
 ## 执行层次
 
@@ -8,13 +8,14 @@
 CLI / JSON 配置
   ├─ 供应商 SDK 下载 → 分片/索引/哈希检查 → 实际张量清单
   ├─ 独立 LoRA 审查 → 人工核定的转换产物与来源记录
+  ├─ 模型 profile（声明事实 + recipe 默认挂载 + 引擎支持）→ 无权重也可预检
   ├─ GPU/容量估算 → 内核和质量证据 → preflight
   └─ supervisor
        ├─ loopback 后端：Linux/NVIDIA vLLM，Apple Silicon MLX 文本路径
        └─ OpenAI 网关（认证、请求边界、429、SSE）
 ```
 
-不对 vLLM 大规模重构。已有压缩张量格式能表达实际模型的分层策略时优先使用；不能表达时，应先评估 out-of-tree quantization plugin，而不是修改配置字段冒充格式转换。
+不对 vLLM 大规模重构。已有压缩张量格式能表达实际模型的分层策略时优先使用；不能表达时，应先评估 out-of-tree quantization plugin，而不是修改配置字段冒充格式转换。模型事实以 `budian/model_profile.py` 的声明 profile 为准：它只从 checkpoint 的 `config.json` 与上游公开 recipe 取字段，不按参数量、张量名、文件大小或 benchmark 推断；字段缺失保持 `None`，helper 明确说明算不出来的部分。profile 也负责 `engine_support()` 的纯文件系统判定（不 import vLLM）。
 
 0.4.0 后端边界及 Apple 首版限制见 [Apple Silicon](apple-silicon.md)。可选的 SM120/MTP 双缓冲执行补丁单独提供、默认关闭，不覆盖原始归档或其他显卡策略；见 [补丁应用与回退](../upstream/patches/README.md)。
 
@@ -51,7 +52,7 @@ CLI / JSON 配置
 
 显存按**全部驻留专家**计算，不以每 token 激活的 A3B 代替总模型参数。磁盘权重大小仅是驻留显存的下界，需额外计入 scale、重排副本、workspace、CUDA graph、视觉、MTP、通信和分配器碎片。`recommend` 只提供单卡普通 full attention 的保守粗估；检测到混合/线性注意力信息时拒绝套用该 KV 公式。多卡 TP 的权重与状态分片需要独立测量。
 
-128K 是服务和模型共同支持的总 token 上限，包括 prompt、chat template、图片 token、输出及 speculative 预算。设置 max_model_len 不会创造容量。32K–128K × 并发 4–64 是测试矩阵，不承诺这些组合在每款单卡上均可运行。无法容纳时返回容量限制/调整建议，不能通过 CPU offload 隐瞒真实性能。
+Qwen4 原生上下文为 1,048,576 token；Oryn 的 `max_model_len` 校验上限当前仍是 264K（270,336 token，`CONTEXT_LIMIT`），1M 目前只能由 `auto_fit_context`（argv `--max-model-len -1`，上游 api_server 的自动 fit 约定）按显存决定，固定 1M 配置需另行放开上限。总 token 预算包括 prompt、chat template、图片/视频 token、输出及 speculative 预算；设置 max_model_len 不会创造容量。测试矩阵按 [硬件矩阵](qwen4-hardware-matrix.md) 的容量推算重新确定（4090 48GB / RTX PRO 6000 96GB 为可用官方权重的主力），不承诺这些组合在每款单卡上均可运行。无法容纳时返回容量限制/调整建议，不能通过 CPU offload 隐瞒真实性能。
 
 ## 缓存实现限制
 
@@ -73,13 +74,14 @@ OpenJEV 集成已移除。剩余可选的 decider 默认为关闭，通过 Pytho
 
 ## 已读取的上游依据
 
-vLLM 源码调研快照 commit：`ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。这是文档/实现调研依据，**不是本项目验收的部署版本**。
+vLLM 源码调研快照 commit：`1c6a23c270ec8278efe23a0bdec04487c4718e5a`（2026-12-05，已含 Qwen4 MoE；以 `docs/upstream-lock.json` 为唯一锁定来源）。这是文档/实现调研依据，**不是本项目验收的部署版本**；已发布 tag 仍不含 Qwen4，运行需 main 或官方 `vllm/vllm-openai:qwen4` 镜像。
 
-- [MXFP4 config 和 MoE 实现](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/mxfp4.py)
-- [MXFP8 linear scheme](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_mxfp8.py)
-- [MXFP8 MoE scheme](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w8a8_mxfp8.py)
-- [Speculative decoding](https://github.com/vllm-project/vllm/blob/ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77/docs/features/speculative_decoding/README.md)
+- [MXFP4 config 和 MoE 实现](https://github.com/vllm-project/vllm/blob/1c6a23c270ec8278efe23a0bdec04487c4718e5a/vllm/model_executor/layers/quantization/mxfp4.py)
+- [MXFP8 linear scheme](https://github.com/vllm-project/vllm/blob/1c6a23c270ec8278efe23a0bdec04487c4718e5a/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_mxfp8.py)
+- [MXFP8 MoE scheme](https://github.com/vllm-project/vllm/blob/1c6a23c270ec8278efe23a0bdec04487c4718e5a/vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w8a8_mxfp8.py)
+- [Speculative decoding](https://github.com/vllm-project/vllm/blob/1c6a23c270ec8278efe23a0bdec04487c4718e5a/docs/features/speculative_decoding/README.md)
 - [量化总览](https://github.com/vllm-project/vllm/blob/main/docs/features/quantization/README.md)、[FP8 KV](https://github.com/vllm-project/vllm/blob/main/docs/features/quantization/quantized_kvcache.md)、[前缀缓存](https://github.com/vllm-project/vllm/blob/main/docs/features/automatic_prefix_caching.md)：读取 main 文档，部署前按锁定版本复核。
+- Qwen4 上游实现：`vllm/models/qwen4_exp/`（含 `nvidia/model.py`、`nvidia/qsa.py`、`nvidia/mtp.py`）、`vllm/transformers_utils/config.py` 的 `qwen4_moe` 适配、`vllm/tool_parsers/qwen4_engine_tool_parser.py` 与 `vllm/reasoning/qwen4_engine_reasoning_parser.py`（注册键都是 `qwen4`）；证据与行号见 [vLLM 支持取证](qwen4-vllm-support.md)。
 - [Prompt Guard 2 22M 模型卡](https://github.com/meta-llama/PurpleLlama/blob/d934ea285d124d81c10f7e15a06a1e1f74eff2c3/Llama-Prompt-Guard-2/22M/MODEL_CARD.md)
 
 vLLM 文档站本次访问返回 403，HF 模型卡地址返回 401，已改读公开 GitHub 文档和实现；不存在对私有目标模型仓库的访问或验证。

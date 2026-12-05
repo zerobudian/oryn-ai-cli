@@ -19,7 +19,17 @@ from test_upstream_patches import original_source
 def upstream_method(source, filename='<pinned-av>'):
     cls = next(n for n in ast.parse(source).body if isinstance(n, ast.ClassDef) and n.name == 'AdaptiveVerificationManager')
     node = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'get_num_tokens')
-    namespace = {'np': np}
+    class _TpGroup:
+        # The pinned snapshot broadcasts the draft budget from rank 0; a
+        # single-process fixture keeps the value and records nothing.
+        @staticmethod
+        def broadcast_object(value, src=0):
+            return value
+
+        def broadcast(self, value, src=0):
+            return value
+
+    namespace = {'np': np, 'get_tp_group': _TpGroup}
     exec(compile(ast.Module(body=[node], type_ignores=[]), filename, 'exec'), namespace)
     return namespace['get_num_tokens']
 
@@ -39,7 +49,10 @@ def manager(batch, steps, seed=1):
 class AVCpuTests(unittest.TestCase):
     def test_supervisor_gates_all_devices_and_explicit_switches(self):
         c = Config(mtp_enabled=True)
+        self.assertIsNone(c.mtp_draft_tokens)  # null defers to the engine/profile default
         execution = {'profile': 'blackwell_sm120', 'selected_gpus': [{'compute_capability': '12.0'}]}
+        # The historical single-token assumption applies when the draft count is
+        # left unset; only an explicit multi-token draft disables the fast path.
         self.assertEqual(av_cpu.environment(c, execution)['ORYN_AV_CPU_COST_OPTIMIZATION'], '1')
         for field in ('mtp_enabled', 'mtp_adaptive_verification', 'mtp_cpu_cost_optimization', 'rtx_architecture_optimization'):
             with self.subTest(field=field):

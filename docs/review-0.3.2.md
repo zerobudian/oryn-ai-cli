@@ -8,7 +8,7 @@
 
 人工对照 Budian 的 rtx_policy、rtx_kernels、rtx_vllm_linear、optimization、vllm_quant、worker 与固定 vLLM 快照的 ModelOpt/MXFP4 生命周期、融合输入契约、kernel 优先级及 IPC 权重缓存。抽查 runtime/config/hardware/local_safety 的预检、KV dtype、时限与缓存边界，并运行整个 CPU 回归套件和静态扫描。这不是逐条证明全部业务需求的形式化验证。
 
-上游快照：ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77。当前环境没有 nvidia-smi、nvcc 或可运行的 CUDA/vLLM。数值测试使用既有隔离 CPU PyTorch 环境，未加载私有主模型。
+上游快照：ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77（历史：ecd1e125 时期；当前锁定已升级至 `1c6a23c270ec8278efe23a0bdec04487c4718e5a`）。当前环境没有 nvidia-smi、nvcc 或可运行的 CUDA/vLLM。数值测试使用既有隔离 CPU PyTorch 环境，未加载私有主模型。
 
 ## 已修复发现
 

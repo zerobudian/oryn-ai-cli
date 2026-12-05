@@ -1,7 +1,291 @@
 """Opt-in scheduler policies; vLLM retains authority over actual kernel dispatch."""
 import hashlib
 import json
+from pathlib import Path
 from .rtx_policy import defaults as rtx_defaults, eligible
+from . import model_profile as model_profiles
+
+
+def declared_profile(config):
+    """Declared profile of the configured target, or ``None`` (no weights needed)."""
+    profile = model_profiles.for_repo_id(getattr(config.repository, 'repo_id', ''))
+    if profile is not None:
+        return profile
+    path = getattr(config.repository, 'path', '')
+    if not path:
+        return None
+    try:
+        from .model import json_object
+        return model_profiles.resolve(json_object((Path(path) / 'config.json').read_text()))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+# Qwen4's QSA code accepts NVFP4 KV for device capability major 8, 9 or 10.
+# That code path only avoids an error: Ada/SM89 and Hopper/SM90 have no native
+# FP4 tensor cores, so NVFP4 there is emulated (the upstream recipe's
+# unsupported-hardware variant uses FP8). Oryn therefore auto-selects NVFP4 KV
+# only on the SM100 family (major 10) and falls back to FP8 elsewhere; an
+# explicit user request outside SM100 is preserved and flagged. This host has
+# no GPU, so the selection stays pending_verification until a real run confirms.
+QSA_NVFP4_KV_CAPABILITY_MAJORS = (8, 9, 10)
+QSA_NVFP4_KV_HEAD_DIM = 256
+SM100_COMPUTE_CAPABILITY_MAJOR = "10"
+_NVFP4_POLICY_NOTE = ("QSA accepts capability major 8/9/10 NVFP4 KV without error, but only SM100 "
+                      "has native FP4 support; Ada/SM90 emulation is not adopted by default")
+
+# Qwen4 mounts MegaMoE only when moe_backend is one of the native MegaMoE
+# backends (upstream vllm/config/kernel.py:NATIVE_MEGA_MOE_BACKENDS); the
+# engine's own "auto" never selects it.  These are hardware-adaptive
+# candidates, not measured winners, and an explicit config value always wins.
+QWEN4_MEGA_MOE_BACKEND = "deep_gemm_mega_moe"
+SM12X_FLASHINFER_BACKEND = "flashinfer_b12x"
+SM12X_NATIVE_FP4_BACKEND = "b12x"
+SM12X_COMPUTE_CAPABILITY_MAJOR = 12
+_NVFP4_WEIGHT_QUANTIZATIONS = frozenset({"nvfp4", "nvfp4_per_token", "nvfp4_weight_only"})
+_MXFP4_WEIGHT_QUANTIZATIONS = frozenset({"mxfp4", "mxfp4_hadamard32", "fp4"})
+
+# Explicit backend values whose kernel family rejects some devices outright.
+# These are startup failures, not slow paths: MegaMoE raises unless the GPU is
+# SM90 or SM100 family (vllm/model_executor/layers/fused_moe/
+# deep_gemm_mega_moe.py:216-234); the SM12x FP4 kernels are sm120-specific.
+MOE_BACKEND_CAPABILITY_MAJORS = {
+    QWEN4_MEGA_MOE_BACKEND: (9, 10),
+    SM12X_NATIVE_FP4_BACKEND: (12,),
+    SM12X_FLASHINFER_BACKEND: (12,),
+}
+
+
+def moe_backend_support(backend, capabilities):
+    """False when ``backend`` is known to reject these devices, else None.
+
+    ``None`` means the backend has no declared hardware gate here (for example
+    the engine's own ``auto`` or ``triton``); that is not a support claim.
+    """
+    required = MOE_BACKEND_CAPABILITY_MAJORS.get(backend)
+    if required is None:
+        return None
+    majors = [_capability_major(capability) for capability in capabilities]
+    if not majors or any(major is None for major in majors):
+        return None
+    return all(major in required for major in majors)
+
+
+def _qwen4_target(profile):
+    return bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
+                                        model_profiles.is_qwen4(profile.text_model_type)))
+
+
+def moe_quantization(config, profile):
+    """Declared MoE weight quantization token, used to pick the SM12x backend.
+
+    An explicit ``quantization_override['moe']`` wins; otherwise the
+    checkpoint's declared ``quant_method`` is used.  Unknown stays unknown so
+    the engine's own selection is never guessed at.
+    """
+    override = getattr(config, "quantization_override", None)
+    if isinstance(override, dict):
+        value = override.get("moe")
+        if isinstance(value, str) and value:
+            return value
+    value = getattr(profile, "quantization", None) if profile is not None else None
+    return value if isinstance(value, str) and value else None
+
+
+def adaptive_moe_backend(config, profile, devices):
+    """Choice for ``--moe-backend`` with its provenance.
+
+    An explicit ``config.moe_backend`` always wins and is never overwritten.
+    The declared Qwen4 target gets MegaMoE on the SM100 family; SM12x gets the
+    FP4 backend matching declared 4-bit weights; every other combination keeps
+    the upstream ``auto`` selection.  No choice here is a measured winner.
+    """
+    declared = getattr(config, "moe_backend", "auto")
+    if declared != "auto":
+        capabilities = [gpu.get("compute_capability") for gpu in (devices or [])]
+        support = moe_backend_support(declared, capabilities)
+        choice = {"selected": declared, "source": "config", "reason": "explicit_config",
+                  "backend_supported": support}
+        if support is False:
+            # An explicit value is still the user's choice, but a backend that
+            # raises at startup must never reach it: resolve() turns this into
+            # a preflight problem.
+            choice.update(reason="explicit_backend_hardware_unsupported",
+                          hardware_unsupported=True,
+                          required_capability_majors=list(MOE_BACKEND_CAPABILITY_MAJORS[declared]),
+                          detected_compute_capabilities=[str(c) for c in capabilities if c is not None])
+        return choice
+    if not _qwen4_target(profile):
+        return {"selected": "auto", "source": "default", "reason": "not_qwen4_target"}
+    majors = [_capability_major(gpu.get("compute_capability")) for gpu in (devices or [])]
+    if not majors or any(major is None for major in majors):
+        return {"selected": "auto", "source": "default", "reason": "hardware_not_detected"}
+    if all(major == int(SM100_COMPUTE_CAPABILITY_MAJOR) for major in majors):
+        return {"selected": QWEN4_MEGA_MOE_BACKEND, "source": "hardware_adaptive",
+                "architecture": "blackwell_sm100", "reason": "qwen4_target_sm100_family",
+                "quantization": moe_quantization(config, profile),
+                "verification": "pending_verification"}
+    if all(major == SM12X_COMPUTE_CAPABILITY_MAJOR for major in majors):
+        quantization = moe_quantization(config, profile)
+        if quantization in _NVFP4_WEIGHT_QUANTIZATIONS:
+            # Both SM12x FP4 backends accept NVFP4 (flashinfer_b12x only NVFP4;
+            # b12x also NVFP4/MXFP4 W4A16/W4A8).  Prefer b12x: upstream keeps
+            # flashinfer_b12x out of auto-selection until its SM121 MMA guard is
+            # resolved (docs/qwen4-quantization.md §6), so it is the alternate.
+            return {"selected": SM12X_NATIVE_FP4_BACKEND, "source": "hardware_adaptive",
+                    "architecture": "blackwell_sm12x", "reason": "sm12x_nvfp4_weights",
+                    "quantization": quantization, "alternates": [SM12X_FLASHINFER_BACKEND],
+                    "verification": "pending_verification"}
+        if quantization in _MXFP4_WEIGHT_QUANTIZATIONS:
+            # MXFP4 W4A16/W4A8 exists only on the b12x kernel family.
+            return {"selected": SM12X_NATIVE_FP4_BACKEND, "source": "hardware_adaptive",
+                    "architecture": "blackwell_sm12x", "reason": "sm12x_mxfp4_weights",
+                    "quantization": quantization, "alternates": [],
+                    "verification": "pending_verification"}
+        return {"selected": "auto", "source": "default",
+                "reason": "sm12x_quantization_not_declared", "quantization": quantization}
+    return {"selected": "auto", "source": "default", "reason": "architecture_requires_auto"}
+
+
+def _capability_major(capability):
+    major = str(capability).split(".", 1)[0]
+    return int(major) if major.isdigit() else None
+
+
+def nvfp4_kv_supported(capabilities, head_dim):
+    """Whether the Qwen4 QSA NVFP4 KV path accepts every detected device.
+
+    Mirrors ``vllm/models/qwen4_exp/nvidia/qsa.py:443-451`` (snapshot
+    ``1c6a23c``): ``head_dim == 256`` and each capability major in (8, 9, 10).
+    Ada/SM89 therefore passes the engine gate; SM120 is rejected.  An empty or
+    undecodable capability list is *not* support: unknown hardware is never
+    optimistically accepted.  This is the shared implementation used by both
+    ``hardware`` and ``optimization`` so the two gates cannot drift.
+    """
+    if type(head_dim) is not int or head_dim != QSA_NVFP4_KV_HEAD_DIM:
+        return False
+    majors = [_capability_major(capability) for capability in capabilities]
+    return bool(majors) and all(major in QSA_NVFP4_KV_CAPABILITY_MAJORS for major in majors)
+
+
+def nvfp4_kv_capable(capabilities):
+    """Capability-only view of the QSA gate for a 256-head-dim target."""
+    return nvfp4_kv_supported(capabilities, QSA_NVFP4_KV_HEAD_DIM)
+
+
+def sm100_family(capabilities):
+    """Whether every detected capability belongs to the SM100 family.
+
+    Oryn's product policy auto-mounts the declared NVFP4 KV default only here;
+    the engine-side gate is :func:`nvfp4_kv_supported` and is broader.
+    """
+    majors = [_capability_major(capability) for capability in capabilities]
+    return bool(majors) and all(major == int(SM100_COMPUTE_CAPABILITY_MAJOR) for major in majors)
+
+
+def _sm100_family(capabilities):
+    return sm100_family(capabilities)
+
+
+def effective_kv_dtype(config, profile, devices):
+    """KV cache dtype the argv should mount, with its hardware policy.
+
+    An explicit ``config.kv_cache_dtype`` wins over the target profile's
+    declared default.  Two separate facts stay visible instead of collapsing
+    into one gate: whether the Qwen4 QSA code accepts NVFP4 KV on the detected
+    devices (``nvfp4_kv_supported``; Ada/SM89 passes) and whether Oryn's own
+    product policy selects it by default (SM100 family only).  The declared
+    default falls back to FP8 outside SM100; an explicit request is never
+    silently replaced, only preserved and flagged.  ``bfloat16`` keeps its
+    argv mapping to ``auto`` with ``--dtype bfloat16`` while the declared value
+    stays visible.
+    """
+    requested = config.kv_cache_dtype
+    source = "config"
+    if requested == "auto" and profile is not None and profile.engine is not None and profile.engine.kv_cache_dtype:
+        requested = profile.engine.kv_cache_dtype
+        source = "model_profile"
+    selected = "auto" if requested == "bfloat16" else requested
+    capabilities = {str(gpu.get("compute_capability")) for gpu in (devices or [])}
+    policy = {"requested": requested, "source": source, "selected": selected,
+              "detected_compute_capabilities": sorted(capabilities),
+              "engine_nvfp4_gate": {"capability_majors": list(QSA_NVFP4_KV_CAPABILITY_MAJORS),
+                                    "head_dim": QSA_NVFP4_KV_HEAD_DIM}}
+    if selected != "nvfp4":
+        return selected, policy
+    head_dim = getattr(profile, "head_dim", None) if profile is not None else None
+    policy["head_dim"] = head_dim
+    if not capabilities:
+        policy.update(engine_supported=None, hardware="not_detected",
+                      verification="pending_verification")
+        return selected, policy
+    engine_supported = nvfp4_kv_supported(capabilities, head_dim)
+    policy["engine_supported"] = engine_supported
+    if not engine_supported:
+        majors = sorted(major for major in (_capability_major(c) for c in capabilities)
+                        if major is not None)
+        reason = ("qsa_nvfp4_kv_unsupported_on_sm120" if 12 in majors
+                  else "qsa_nvfp4_kv_unsupported_on_detected_hardware")
+        policy.update(verification="pending_verification", note=_NVFP4_POLICY_NOTE,
+                      oryn_default_selected=False)
+        if source == "model_profile":
+            policy.update(selected="fp8", reason=reason)
+            return "fp8", policy
+        # Never silently replace an explicit user request; keep it and flag it.
+        policy.update(warning="nvfp4_kv_outside_sm100_family_explicit_request",
+                      engine_unsupported_reason=reason)
+        return selected, policy
+    sm100 = _sm100_family(capabilities)
+    policy.update(default_selected=sm100, oryn_default_selected=sm100,
+                  qat_required=True, verification="pending_verification")
+    if not sm100:
+        reason = "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100"
+        policy.update(reason=reason, note=_NVFP4_POLICY_NOTE)
+        if source == "model_profile":
+            policy.update(selected="fp8")
+            return "fp8", policy
+        policy.update(warning="nvfp4_kv_outside_sm100_family_explicit_request")
+        return selected, policy
+    return selected, policy
+
+
+def _kv_signature(config, profile, devices):
+    """Declared KV format for the execution signature; never a measured saving."""
+    dtype, policy = effective_kv_dtype(config, profile, devices)
+    entry = {'declared': policy['requested'], 'selected': policy['selected'],
+             'source': policy['source']}
+    if policy.get('reason') or policy.get('warning'):
+        entry.update({'reason': policy.get('reason') or policy.get('warning'),
+                      'detected_compute_capabilities': policy['detected_compute_capabilities'],
+                      'verification': policy['verification']})
+    elif policy['requested'] == 'nvfp4':
+        entry['verification'] = policy['verification']
+        if policy.get('hardware'):
+            entry['hardware'] = policy['hardware']
+    try:
+        if dtype in {'auto', 'bfloat16', 'fp8', 'fp8_e4m3', 'fp8_e5m2'}:
+            element_bytes = 2 if dtype in {'auto', 'bfloat16'} else 1
+            geometry = profile.kv_geometry(element_bytes)
+            entry.update({'element_bytes': element_bytes,
+                          'bytes_per_token_per_sequence': geometry['kv_bytes_per_token_per_sequence'],
+                          'scope': geometry['scope']})
+        elif dtype == 'nvfp4':
+            # NVFP4 is engine-packed (recipe reports about 1/3.6 of BF16), not
+            # an exact two-byte layout; do not fabricate a per-token byte count.
+            entry.update({'element_bytes': None,
+                          'note': 'engine-packed NVFP4 KV; upstream recipe reports about 1/3.6 of BF16, '
+                                  'not an exact per-token byte count'})
+    except ValueError as e:
+        entry['unavailable'] = str(e)
+    return entry
+
+
+def _declared_signature(config, profile, devices):
+    if profile is None:
+        return {}
+    return {'model_type': profile.model_type or profile.text_model_type,
+            'hybrid_attention': profile.hybrid,
+            'kv_geometry': _kv_signature(config, profile, devices)}
 
 
 def selected_devices(hardware):
@@ -40,6 +324,9 @@ def resolve(config, hardware):
     automatic = next(iter(families)) if len(families) == 1 and len(devices) == config.tensor_parallel_size else "portable"
     requested = config.performance_profile
     profile = automatic if requested == "auto" else requested
+    declared = declared_profile(config)
+    target = bool(declared is not None and (model_profiles.is_qwen4(declared.model_type) or
+                                            model_profiles.is_qwen4(declared.text_model_type)))
     int4 = None
     if requested == 'auto' and profile == 'ada':
         from .int4 import checkpoint
@@ -64,10 +351,22 @@ def resolve(config, hardware):
             options[name] = getattr(config, name)
     if options.get("enforce_eager") is True:
         options.pop("cudagraph_capture_sizes", None)
-    if config.attention_backend:
+    # Qwen4 binds its attention backend inside the model (QSA); an explicit
+    # --attention-backend never applies and must not enter the argv.
+    if config.attention_backend and not target:
         options["attention_backend"] = config.attention_backend
-    if config.moe_backend != "auto":
-        options["moe_backend"] = config.moe_backend
+    moe_backend = adaptive_moe_backend(config, declared, devices)
+    if moe_backend["selected"] != "auto":
+        options["moe_backend"] = moe_backend["selected"]
+    if moe_backend.get("hardware_unsupported"):
+        # A backend that raises during engine startup must block the launch
+        # instead of being mounted anyway; the explicit value is not rewritten.
+        problems.append(
+            "moe backend %s is unsupported on the detected compute capabilities %s; "
+            "it requires capability majors %s and would fail at startup "
+            "(pending_verification)" % (moe_backend["selected"],
+                                        moe_backend["detected_compute_capabilities"],
+                                        moe_backend["required_capability_majors"]))
     batch = options.get("max_num_batched_tokens")
     if batch is not None and batch < config.max_num_seqs:
         problems.append("token batch must cover at least one token per sequence")
@@ -76,19 +375,34 @@ def resolve(config, hardware):
     if config.activation_dtype == "bfloat16" and any(str(g["compute_capability"]).split(".")[0].isdigit() and int(str(g["compute_capability"]).split(".")[0]) < 8 for g in devices):
         problems.append("BF16 activation requires a compatible GPU; select half/auto with a compatible checkpoint")
     signature = {"profile": profile, "options": options, "activation_dtype": config.activation_dtype}
+    if moe_backend["selected"] != "auto":
+        signature["moe_backend_policy"] = moe_backend
+    signature.update(_declared_signature(config, declared, devices))
     if int4 is not None:
         signature['int4_checkpoint'] = int4
     if profile != "portable" and config.rtx_architecture_optimization and eligible(devices):
         signature["rtx_kernel_policy"] = "sm89_marlin_sm120_native_v1"
-    return {**signature, "signature": hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest(),
-            "problems": problems, "selected_gpus": devices,
-            "status": "unmeasured_candidate" if profile != "portable" else "upstream_defaults",
-            "kernel_dispatch": ("rtx_gated_upstream_kernels" if "rtx_kernel_policy" in signature else "upstream_auto") if config.moe_backend == "auto" else "explicit_override_requires_validation",
-            "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"}
+    result = {**signature, "signature": hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest(),
+              "problems": problems, "selected_gpus": devices,
+              "status": "unmeasured_candidate" if profile != "portable" else "upstream_defaults",
+              "kernel_dispatch": (("rtx_gated_upstream_kernels" if "rtx_kernel_policy" in signature else "upstream_auto")
+                                  if moe_backend["selected"] == "auto" else
+                                  "explicit_override_requires_validation" if moe_backend["source"] == "config"
+                                  else "hardware_adaptive_requires_validation"),
+              "note": "No weight conversion, activation quantization or native MX capability is implied by scheduler settings"}
+    if moe_backend["selected"] != "auto":
+        # Only an actual selection enters the result: untouched non-target plans
+        # keep their historical shape for the frozen baseline comparisons.
+        result["moe_backend"] = moe_backend
+    if target and config.attention_backend:
+        result["attention_backend_ignored"] = {"requested": config.attention_backend,
+                                               "reason": "qwen4_qsa_binds_attention_backend"}
+    return result
 
 
 def tuning_grid(config, hardware):
     plan = resolve(config, hardware)
+    declared = declared_profile(config)
     base = {"performance_profile": "portable", "activation_dtype": config.activation_dtype,
             "chunked_prefill": None, "max_num_batched_tokens": None, "enforce_eager": None,
             "attention_backend": None, "moe_backend": "auto"}
@@ -107,5 +421,11 @@ def tuning_grid(config, hardware):
         from .speculation import enabled
         if not (enabled(config) and config.mtp_adaptive_verification):
             variants.append({"id": "eager-control", "settings": {**base, "enforce_eager": True}})
+    if declared is not None and declared.moe and not plan["problems"]:
+        # Larger token batches are search points for the declared MoE target;
+        # none of them is a measured winner.
+        variants += [{"id": f"moe-search-batch-{n}", "search_point": True,
+                      "settings": {**base, "chunked_prefill": True, "max_num_batched_tokens": n}}
+                     for n in (4096, 8192, 16384)]
     return {"status": "requires_real_runs", "profile": plan["profile"], "candidates": variants,
             "acceptance": "identical weights/tokenizer/KV/MTP/context/concurrency; quality pass and no errors; compare TTFT/TPOT/throughput/VRAM with baseline before adoption"}
