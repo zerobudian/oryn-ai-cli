@@ -277,6 +277,7 @@ def inspect_model(directory, full_hash=False, *, include_fingerprint=True):
         "path": str(root), "fingerprint": fingerprint, "full_hash": full_hash,
         "architectures": config.get("architectures", []),
         "model_type": config.get("model_type"), "text_config": text_config,
+        "ple_embedding_dtype": text_config.get("ple_embedding_dtype", config.get("ple_embedding_dtype")),
         "vision_config": config.get("vision_config"), "mtp_config": text_config.get("mtp"),
         "quantization_config": config.get("quantization_config", text_config.get("quantization_config")),
         "native_loading": native_loading(root, config),

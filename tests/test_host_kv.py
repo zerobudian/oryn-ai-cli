@@ -109,6 +109,20 @@ class HostKVTests(unittest.TestCase):
         Config(cpu_kv_cache_gib=None).validate()
         with self.assertRaises(ValueError): Config(retention='kv',cpu_kv_cache_gib=None,verification_mode='verified').validate()
         self.assertFalse(plan(Config())['enabled'])
+
+    def test_cpu_pool_reserves_the_resident_ple_table(self):
+        from budian.model_profile import QWEN4_35B_A3B
+        memory = {'shm_filesystem': 'tmpfs', 'total_bytes': 64 * GIB,
+                  'available_bytes': 50 * GIB, 'shm_free_bytes': 40 * GIB}
+        config = Config(cpu_kv_cache_gib=None)
+        with patch('budian.optimization.declared_profile', return_value=QWEN4_35B_A3B):
+            result = plan(config, memory)
+            expected_ple = QWEN4_35B_A3B.ngram_host_bytes()['host_bytes']
+            self.assertEqual(result['reserved_ple_bytes'], expected_ple)
+            self.assertEqual(result['cpu_bytes'], 50 * GIB - 8 * GIB - expected_ple)
+            config.cpu_kv_cache_gib = 16
+            with self.assertRaises(ValueError):
+                plan(config, memory)
         memory = {'shm_filesystem':'tmpfs','total_bytes': 100*GIB, 'available_bytes': 90*GIB, 'shm_free_bytes': 80*GIB}
         with self.assertRaises(ValueError): plan(Config(retention='kv', cpu_kv_cache_gib=60), memory)
 

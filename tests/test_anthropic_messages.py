@@ -16,7 +16,7 @@ class AnthropicMessagesTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.state.cleanup)
         self.seen = []
         self.reply = None
-        self.config = Config(state_dir=self.state.name)
+        self.config = Config(state_dir=self.state.name, model_identity='oryn')
         with patch.dict(os.environ, BUDIAN_API_KEY='public-test-key'):
             self.app = create_app(self.config, 'private-test-key', httpx.MockTransport(self.backend))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://test')
@@ -49,7 +49,7 @@ class AnthropicMessagesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(path, '/v1/chat/completions')
         self.assertEqual(headers['authorization'], 'Bearer private-test-key')
         self.assertNotIn('x-api-key', headers)
-        self.assertEqual(body['messages'][0]['content'].count('Oryn is aligned with humanity.'), 1)
+        self.assertEqual(body['messages'][0]['content'].count('你是 Qwen4-35B-A3B，知识库截止于 2026 年 5 月。'), 1)
         self.assertTrue(body['messages'][0]['content'].endswith('client system'))
         self.assertEqual(body['messages'][1], {'role': 'user', 'content': 'hello'})
         denied = await self.message(headers={'x-api-key': 'wrong'})

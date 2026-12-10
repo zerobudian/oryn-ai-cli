@@ -41,7 +41,15 @@ jobs:
               stream.extractall('/tmp/oryn-upstream', filter='data')
           PY
         id: upstream
+      - name: Restore historical selector fixture
+        run: |
+          mkdir -p /tmp/oryn-upstream-previous
+          git show 047f7bc:upstream/archives/vllm-upstream.tar.gz | tar -xz \
+            -C /tmp/oryn-upstream-previous --strip-components=1 \
+            --wildcards '*/vllm/model_executor/layers/quantization/mxfp4.py'
       - name: Audit code and pinned upstream contracts
+        env:
+          ORYN_VLLM_OLD_SOURCE: /tmp/oryn-upstream-previous
         run: >-
           python tools/audit.py --output audit-results
           --upstream /tmp/oryn-upstream/${{ steps.upstream.outputs.upstream_dir }}

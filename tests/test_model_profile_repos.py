@@ -10,7 +10,7 @@ import json
 import unittest
 
 from budian.model_profile import (
-    QWEN4_35B_A3B, REPO_REGISTRY, TARGET_MODEL, describe, for_model_type,
+    REPO_REGISTRY, TARGET_MODEL, describe, for_model_type,
     for_repo_id)
 
 

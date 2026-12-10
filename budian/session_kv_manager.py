@@ -125,6 +125,7 @@ class SessionAwareManager:
         self._skip_groups = frozenset(groups)
         self._native_has_touch = callable(getattr(native, 'touch', None))
         self._native_store_trigger = _accepts_keyword(native.prepare_store, 'trigger')
+        self._native_store_drain = _accepts_keyword(native.prepare_store, 'drain')
         self._native_complete_trigger = _accepts_keyword(native.complete_store, 'trigger')
         self._native_complete_success = _accepts_keyword(native.complete_store, 'success')
         self._pending = {}
@@ -348,7 +349,7 @@ class SessionAwareManager:
         self._record_load(keys, req_context)
         return result
 
-    def prepare_store(self, keys, req_context, *, trigger=None):
+    def prepare_store(self, keys, req_context, *, trigger=None, drain=False):
         """Forward the new keyword-only ``trigger: StoreTrigger``.
 
         vLLM ``1c6a23c`` always passes it as a keyword
@@ -356,9 +357,14 @@ class SessionAwareManager:
         signature, which is why the forward is conditional on introspection.
         """
         keys = tuple(keys)
+        kwargs = {}
         if self._native_store_trigger:
-            return self._native.prepare_store(keys, req_context, trigger=trigger)
-        return self._native.prepare_store(keys, req_context)
+            kwargs['trigger'] = trigger
+        if self._native_store_drain:
+            kwargs['drain'] = drain
+        elif drain:
+            raise ValueError('native offloading manager does not support draining stores')
+        return self._native.prepare_store(keys, req_context, **kwargs)
 
     def complete_store(self, keys, req_context, *, trigger=None, success=True):
         keys = tuple(keys)

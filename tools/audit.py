@@ -140,6 +140,7 @@ def main():
         env = dict(os.environ)
         if label == 'tests' and args.upstream:
             env['ORYN_VLLM_SOURCE'] = str(Path(args.upstream).resolve())
+            env['VLLM_NEW_SNAPSHOT'] = str(Path(args.upstream).resolve())
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=300, env=env)
         (output / (label + (".json" if label != "tests" else ".txt"))).write_text(result.stdout if label != "tests" else result.stdout + result.stderr)
         if label != "bandit":
@@ -160,7 +161,14 @@ def main():
                                  "--upstream", args.upstream, "--output", str(output / "adaptive-cpu.json")],
                                 cwd=root, capture_output=True, text=True, timeout=120)
         (output / "adaptive-cpu.txt").write_text(result.stdout + result.stderr)
-        checks["upstream_adaptive_cpu_math"] = result.returncode == 0
+        adaptive_file = output / 'adaptive-cpu.json'
+        adaptive = json.loads(adaptive_file.read_text()) if adaptive_file.is_file() else {}
+        pending = adaptive.get('pending_verification', [])
+        cpu_checks = set(adaptive.get('checks', []))
+        gpu_only = (result.returncode == 3 and adaptive.get('status') == 'pending_verification'
+                    and {'graph-padded cost table', 'measured-cost budget selection'} <= cpu_checks
+                    and pending and all(item.get('reason') == 'triton_launcher_requires_gpu' for item in pending))
+        checks["upstream_adaptive_cpu_math"] = result.returncode == 0 or bool(gpu_only)
         result = subprocess.run([args.test_python, str(root / "tools/validate_cache_cpu.py"),
                                  "--upstream", args.upstream, "--output", str(output / "cache-cpu.json")],
                                 cwd=root, capture_output=True, text=True, timeout=30)

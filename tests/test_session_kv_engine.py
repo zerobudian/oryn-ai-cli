@@ -143,10 +143,10 @@ class EngineContractTests(unittest.TestCase):
         self.engine.step()
         self.assertEqual(self.gpu_calls, [{10, 11}])
         self.assertEqual(self.registry.get(self.digest()).phase, 'cpu')
-        self.clock.set(1799)
+        self.clock.set(2399)
         self.engine.step()
         self.assertEqual(self.cpu_calls, [])
-        self.clock.set(1800)
+        self.clock.set(2400)
         self.engine.step()
         self.assertEqual(self.cpu_calls, [(b'k1', b'k2')])
         self.assertEqual(self.registry.get(self.digest()).phase, 'expired')
@@ -175,7 +175,7 @@ class EngineContractTests(unittest.TestCase):
         self.clock.set(1100)
         self.engine.step()
         self.assertEqual(self.gpu_calls, [{10, 11}])
-        self.assertEqual(self.registry.get(self.digest()).cpu_deadline, 2300)
+        self.assertEqual(self.registry.get(self.digest()).cpu_deadline, 2900)
 
     def test_two_concurrent_requests_keep_the_session_busy(self):
         first = self.engine.admit('r1', 's1', [10], [b'k1'])

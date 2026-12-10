@@ -1,6 +1,6 @@
 --- a/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py
 +++ b/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py
-@@ -307,7 +307,10 @@
+@@ -434,7 +434,10 @@
              count=num_reqs,
          )
          stale_confidences = self._stale_confidences[self._stale_idx].np[slots]
@@ -12,12 +12,12 @@
          steps = np.arange(self.num_speculative_steps)
          valid = steps[None, :] < scheduled_drafts[:, None]
          scores = np.sort(survival_probability[valid])[::-1]
-@@ -347,7 +350,7 @@
+@@ -476,7 +479,7 @@
              num_non_draft_tokens_per_req,
              draft_budget,
          )
 -        return sum(num_non_draft_tokens_per_req.values()) + draft_budget
 +        return num_non_draft_tokens_total + draft_budget
  
-     def compact_batch(
+     def refill_draft_budget(
          self,

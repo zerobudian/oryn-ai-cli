@@ -7,10 +7,8 @@ from pathlib import Path
 import tempfile
 from .constitutional_prompt import DEFAULT_SYSTEM_PROMPT, UTC_SLOT
 
-CONTEXT_LIMIT = 264 * 1024
-# Absolute ceiling accepted for an explicit max_model_len.  The default
-# auto-fit target stays CONTEXT_LIMIT; a declared target (Qwen4) raises the
-# auto-fit target to its native context instead (model_profile.native_context).
+CONTEXT_LIMIT = 384 * 1024
+# The native ceiling is available through an explicit max_model_len.
 NATIVE_CONTEXT_CEILING = 1_048_576
 
 # Values accepted inside quantization_override.  They are the upstream online
@@ -70,6 +68,7 @@ class Config:
     dashboard_port: int | None = 8008
     dashboard_host: str = '127.0.0.1'
     served_model_name: str = "budian"
+    model_identity: str = "custom"
     system_prompt_enabled: bool = True
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     api_compatibility: str = "compatible"
@@ -167,6 +166,8 @@ class Config:
     safety_deny_threshold: float = 0.8
 
     def validate(self):
+        if not isinstance(self.model_identity, str) or self.model_identity not in {'oryn', 'custom'}:
+            raise ValueError('model_identity must be oryn or custom')
         if type(self.system_prompt_enabled) is not bool or not isinstance(self.system_prompt, str):
             raise ValueError('system prompt settings require a boolean switch and text')
         try:

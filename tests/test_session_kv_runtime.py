@@ -205,7 +205,7 @@ class ExecutorTests(unittest.TestCase):
         executor = self.executor()
         executor.sweep(now=601)
         self.assertEqual(self.registry.get('a').phase, 'cpu')
-        executor.sweep(now=1801)
+        executor.sweep(now=2401)
         self.assertEqual(self.cpu_calls, [('k1', 'k2')])
         self.assertEqual(self.registry.get('a').phase, 'expired')
 
@@ -214,10 +214,10 @@ class ExecutorTests(unittest.TestCase):
         executor = self.executor()
         executor.sweep(now=601)
         self.fail_cpu = True
-        self.assertEqual(executor.sweep(now=1801)['failed'], 1)
+        self.assertEqual(executor.sweep(now=2401)['failed'], 1)
         self.assertEqual(self.registry.get('a').phase, 'cpu')
         self.fail_cpu = False
-        self.assertEqual(executor.sweep(now=1801)['executed'], 1)
+        self.assertEqual(executor.sweep(now=2401)['executed'], 1)
         self.assertEqual(self.registry.get('a').phase, 'expired')
 
     def test_the_batch_limit_is_respected(self):

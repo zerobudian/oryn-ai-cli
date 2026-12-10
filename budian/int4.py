@@ -355,7 +355,7 @@ def four_bit_route(metadata, capability, *, tensor_parallel_size=1, expert_paral
             flags = _online_flags(metadata, "mxfp4")
         else:
             flags = []
-        flags += ["--moe-backend", "b12x", "--kv-cache-dtype", "fp8"]
+        flags += ["--moe-backend", "b12x", "--kv-cache-dtype", "nvfp4" if fmt == "NVFP4" else "fp8"]
         return _route_result(True, "qwen4_b12x_w4a16_w4a8_candidate_unverified", flags,
                              pending=True, route="b12x", fmt=fmt, capability=capability)
     if family == "sm90":
@@ -372,9 +372,9 @@ def four_bit_route(metadata, capability, *, tensor_parallel_size=1, expert_paral
                              route="standard_fusedmoe", fmt=fmt, capability=capability)
     # sm100
     if fmt == "NVFP4":
-        flags = ["--moe-backend", "deep_gemm_mega_moe", "--kv-cache-dtype", "nvfp4"]
-        return _route_result(True, "qwen4_megamoe_nvfp4_candidate_unverified", flags,
-                             pending=True, route="mega_moe", fmt=fmt, capability=capability)
+        flags = ["--kv-cache-dtype", "nvfp4"]
+        return _route_result(True, "qwen4_nvfp4_native_auto_candidate_unverified", flags,
+                             pending=True, route="nvfp4_auto", fmt=fmt, capability=capability)
     if fmt == "MXFP4":
         flags = _online_flags(metadata, "mxfp4")
         flags += ["--moe-backend", "deep_gemm_mega_moe", "--kv-cache-dtype", "nvfp4"]

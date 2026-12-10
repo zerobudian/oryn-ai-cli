@@ -185,15 +185,14 @@ class Qwen4CommandTests(unittest.TestCase):
             fixed_argv = command(fixed, {}, {"options": {}, "selected_gpus": []})
             self.assertEqual(value_after(fixed_argv, "--max-model-len"), "32768")
 
-    def test_declared_nvfp4_kv_is_auto_selected_only_on_the_sm100_family(self):
+    def test_declared_nvfp4_kv_is_auto_selected_on_blackwell(self):
         from test_optimization import gpu
         from budian.optimization import effective_kv_dtype
         with tempfile.TemporaryDirectory() as directory:
             config = qwen4_service_config(Path(directory) / "model", auto_fit_context=True)
             profile = model_profile(config)
-            # SM100 (major 10) is the only family where NVFP4 KV is adopted by
-            # default; its engine and Oryn-default gates both pass there.
-            for capability in ("10.0", "10.1", "10.3"):
+            # Blackwell SM10x and SM12x use NVFP4 by default.
+            for capability in ("10.0", "10.1", "10.3", "12.0", "12.1"):
                 with self.subTest(capability=capability):
                     argv = command(config, {}, {"options": {},
                                                 "selected_gpus": [gpu(0, capability)]})
@@ -203,13 +202,9 @@ class Qwen4CommandTests(unittest.TestCase):
                     self.assertTrue(policy["engine_supported"])
                     self.assertTrue(policy["oryn_default_selected"])
             for capability, reason, engine_supported in (
-                    # Ada/SM89 and Hopper/SM90 pass QSA's gate (head_dim=256,
-                    # major 8/9/10) but are outside Oryn's SM100-only default.
+                    # Ada and Hopper are outside the Blackwell default.
                     ("8.9", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True),
-                    ("9.0", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True),
-                    # SM120 is rejected by the QSA code itself.
-                    ("12.0", "qsa_nvfp4_kv_unsupported_on_sm120", False),
-                    ("12.1", "qsa_nvfp4_kv_unsupported_on_sm120", False)):
+                    ("9.0", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True)):
                 with self.subTest(capability=capability):
                     argv = command(config, {}, {"options": {},
                                                 "selected_gpus": [gpu(0, capability)]})
@@ -230,12 +225,9 @@ class Qwen4CommandTests(unittest.TestCase):
             dtype, policy = effective_kv_dtype(explicit, explicit_profile, [gpu(0, "12.0")])
             self.assertEqual(dtype, "nvfp4")
             self.assertEqual(policy["source"], "config")
-            self.assertEqual(policy["warning"],
-                             "nvfp4_kv_outside_sm100_family_explicit_request")
             self.assertEqual(policy["verification"], "pending_verification")
             # The policy distinguishes engine support from our default choice.
-            self.assertFalse(policy["engine_supported"])
-            self.assertEqual(policy["engine_unsupported_reason"], "qsa_nvfp4_kv_unsupported_on_sm120")
+            self.assertTrue(policy["engine_supported"])
             # Undetected hardware keeps the declared default; it stays pending.
             argv = command(config, {}, {"options": {}, "selected_gpus": []})
             self.assertEqual(value_after(argv, "--kv-cache-dtype"), "nvfp4")
@@ -457,6 +449,37 @@ class Qwen4HostNgramTests(unittest.TestCase):
 
 
 class Qwen4PreflightBindingTests(unittest.TestCase):
+    def test_unbound_session_enforcement_is_rejected_before_launch(self):
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            config = Config(cpu_kv_cache_gib=8, session_kv_mode='enforce',
+                            evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '8.9', 48000)], 'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan', return_value={'enabled': False, 'engine_options': {}}):
+                result = preflight(config)
+            self.assertTrue(any('session KV enforcement is unavailable' in problem for problem in result['problems']))
+            self.assertFalse(result['ready'])
+
+    def test_sm12_engine_probe_requires_qsa_dispatch_and_kernel(self):
+        from budian.runtime import installed_qsa_sm12_nvfp4_support
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / 'models/qwen4_exp/nvidia'
+            (base / 'ops').mkdir(parents=True)
+            (base / 'qsa.py').write_text('has_device_capability(110)\nqsa_nvfp4_triton()\n')
+            self.assertFalse(installed_qsa_sm12_nvfp4_support(directory))
+            (base / 'ops/qsa_nvfp4_triton.py').write_text('# kernel\n')
+            self.assertTrue(installed_qsa_sm12_nvfp4_support(directory))
+            (base / 'qsa.py').write_text('# old engine\n')
+            self.assertFalse(installed_qsa_sm12_nvfp4_support(directory))
     def test_effective_nvfp4_kv_is_bound_into_evidence_and_verification_checks(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
@@ -486,7 +509,7 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
                              {"cpu_offload": True})
 
 
-    def test_preflight_reports_the_nvfp4_fallback_as_a_warning_on_sm120(self):
+    def test_preflight_requires_sm12_nvfp4_engine_support(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -504,22 +527,18 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
                         "cuda_runtime": {"available": True}, "cuda_visible_devices": None}
             with patch("budian.runtime.detect", return_value=hardware):
                 result = preflight(config)
-            self.assertEqual(result["expected_environment"]["kv_cache_dtype"], "fp8")
-            policy = result["expected_environment"]["kv_cache_dtype_policy"]
-            self.assertEqual(policy["requested"], "nvfp4")
-            self.assertEqual(policy["selected"], "fp8")
-            self.assertFalse(any("NVFP4" in problem for problem in result["problems"]))
-            self.assertTrue(any("fell back" in warning for warning in result["warnings"]))
-            argv = result["command"]
-            self.assertEqual(argv[argv.index("--kv-cache-dtype") + 1], "fp8")
-            # An explicit request is preserved and reported, never silently swapped.
-            config.kv_cache_dtype = "nvfp4"
-            with patch("budian.runtime.detect", return_value=hardware):
-                explicit = preflight(config)
-            self.assertEqual(explicit["expected_environment"]["kv_cache_dtype"], "nvfp4")
-            self.assertEqual(explicit["expected_environment"]["kv_cache_dtype_policy"]["warning"],
-                             "nvfp4_kv_outside_sm100_family_explicit_request")
-            self.assertTrue(any("explicit request" in warning for warning in explicit["warnings"]))
+            self.assertEqual(result["expected_environment"]["kv_cache_dtype"], "nvfp4")
+            self.assertTrue(any("lacks the Qwen4 SM12x NVFP4" in p for p in result["problems"]))
+            with patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.installed_qsa_sm12_nvfp4_support", return_value=True):
+                compatible = preflight(config)
+            self.assertFalse(any("lacks the Qwen4 SM12x NVFP4" in p for p in compatible["problems"]))
+            self.assertEqual(value_after(compatible["command"], "--kv-cache-dtype"), "nvfp4")
+            config.activation_dtype = 'half'
+            with patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.installed_qsa_sm12_nvfp4_support", return_value=True):
+                wrong_dtype = preflight(config)
+            self.assertTrue(any('requires bfloat16' in p for p in wrong_dtype['problems']))
 
 
     def test_explicit_engram_config_without_declared_layers_warns_and_is_skipped(self):
@@ -603,6 +622,18 @@ class Qwen4AdaptiveEngineTests(unittest.TestCase):
             argv = command(config, {}, plan)
             self.assertEqual(value_after(argv, "--moe-backend"), "deep_gemm_mega_moe")
 
+    def test_sm100_nvfp4_keeps_native_oracle_auto(self):
+        from budian.optimization import adaptive_moe_backend
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            config = qwen4_service_config(Path(directory) / 'model',
+                                          quantization_override={'moe': 'nvfp4_per_token'})
+            plan = self.plan(config, '10.0')
+            selection = adaptive_moe_backend(config, model_profile(config), [gpu(0, '10.0')])
+            self.assertEqual(selection['selected'], 'auto')
+            self.assertEqual(selection['reason'], 'sm100_nvfp4_native_auto')
+            self.assertNotIn('moe_backend', plan['options'])
+
     def test_sm12x_selects_the_fp4_backend_matching_declared_weights(self):
         from test_optimization import gpu
         with tempfile.TemporaryDirectory() as directory:
@@ -685,7 +716,7 @@ class Qwen4ContextCeilingTests(unittest.TestCase):
             argv = command(config, {}, {"options": {}, "selected_gpus": []})
             self.assertEqual(value_after(argv, "--max-model-len"), str(NATIVE_CONTEXT_CEILING))
 
-    def test_auto_fit_keeps_minus_one_and_reports_the_native_target(self):
+    def test_auto_fit_keeps_minus_one_and_reports_configured_target(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -700,7 +731,7 @@ class Qwen4ContextCeilingTests(unittest.TestCase):
             with patch("budian.runtime.detect", return_value=hardware):
                 result = preflight(config)
             plan = result["context_plan"]
-            self.assertEqual(plan["target_tokens"], 1048576)
+            self.assertEqual(plan["target_tokens"], config.max_model_len)
             self.assertEqual(plan["native_context_tokens"], 1048576)
             self.assertEqual(plan["ceiling_tokens"], NATIVE_CONTEXT_CEILING)
             self.assertEqual(plan["mode"], "vllm_kv_auto_fit")
@@ -785,14 +816,13 @@ class Qwen4CapabilityWarningTests(unittest.TestCase):
             result = self.run_preflight(config, hardware)
             warnings = [w for w in result["warnings"] if w.startswith("context_exceeds_estimated_kv_budget")]
             self.assertEqual(len(warnings), 1)
-            self.assertIn("1048576 tokens", warnings[0])
+            self.assertIn(f"{config.max_model_len} tokens", warnings[0])
             self.assertIn(f"max_num_seqs={config.max_num_seqs}", warnings[0])
             self.assertIn("B/token/sequence", warnings[0])
-            self.assertEqual(result["expected_environment"]["context_target"]["tokens"], 1048576)
+            self.assertEqual(result["expected_environment"]["context_target"]["tokens"], config.max_model_len)
 
-    def test_context_budget_warning_uses_the_effective_dtype_after_fallback(self):
-        # On SM120 the declared NVFP4 KV default falls back to FP8 before the
-        # argv is built; the context-budget estimate must follow the effective
+    def test_context_budget_warning_uses_the_effective_dtype(self):
+        # The context-budget estimate must follow the effective
         # dtype instead of the declared NVFP4 byte count.
         from test_optimization import gpu
         with tempfile.TemporaryDirectory() as directory:
@@ -809,7 +839,7 @@ class Qwen4CapabilityWarningTests(unittest.TestCase):
             warnings = [w for w in result["warnings"]
                         if w.startswith("context_exceeds_estimated_kv_budget")]
             self.assertEqual(len(warnings), 1)
-            self.assertIn("10240 B/token/sequence", warnings[0])
+            self.assertIn("5689 B/token/sequence", warnings[0])
 
     def test_preflight_blocks_a_moe_backend_that_cannot_start(self):
         from test_optimization import gpu
@@ -860,10 +890,10 @@ class Qwen4CapabilityWarningTests(unittest.TestCase):
 
 
 class Qwen4AutoFitCliTests(unittest.TestCase):
-    def run_fresh_serve(self, model_path):
+    def run_fresh_serve(self, model_path, *extra_args):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "service.json"
-            argv = ["oryn", "serve", str(model_path), "--config", str(path)]
+            argv = ["oryn", "serve", str(model_path), "--config", str(path), *extra_args]
             fake = {"ready": True, "verification_status": "unverified", "warnings": []}
             with patch("sys.argv", argv), patch("budian.cli.selected", return_value="vllm"), \
                  patch("budian.cli.preflight", return_value=fake), \
@@ -873,7 +903,7 @@ class Qwen4AutoFitCliTests(unittest.TestCase):
                 main()
             return json.loads(path.read_text())
 
-    def test_fresh_serve_targets_the_declared_native_context(self):
+    def test_fresh_serve_targets_default_ceiling(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model"
@@ -881,9 +911,19 @@ class Qwen4AutoFitCliTests(unittest.TestCase):
             fixture(model)
             saved = self.run_fresh_serve(qwen4_config(model))
             self.assertTrue(saved["auto_fit_context"])
+            self.assertEqual(saved["max_model_len"], CONTEXT_LIMIT)
+
+    def test_explicit_native_context_is_opt_in(self):
+        from test_core import fixture
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model"
+            model.mkdir()
+            fixture(model)
+            saved = self.run_fresh_serve(qwen4_config(model), "--max-model-len", "1048576")
+            self.assertFalse(saved["auto_fit_context"])
             self.assertEqual(saved["max_model_len"], 1048576)
 
-    def test_old_checkpoints_keep_the_historical_264k_auto_fit_target(self):
+    def test_other_checkpoints_use_default_auto_fit_ceiling(self):
         from test_core import fixture
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model"
@@ -935,6 +975,8 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
             with patch("budian.runtime.detect", return_value=self.hardware("12.0")):
                 result = preflight(config)
             route = result["quantization_route"]
+            self.assertEqual(value_after(result["command"], "--moe-backend"), "b12x")
+            self.assertEqual(value_after(result["command"], "--dtype"), "bfloat16")
             self.assertEqual(route["format"], "NVFP4")
             self.assertTrue(route["supported"])
             # Never a verified claim: the route matrix only states code facts.
@@ -942,7 +984,7 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
             self.assertEqual(route["route"], "b12x")
             flags = route["engine_flags"]
             self.assertEqual(flags[flags.index("--moe-backend") + 1], "b12x")
-            self.assertEqual(flags[flags.index("--kv-cache-dtype") + 1], "fp8")
+            self.assertEqual(flags[flags.index("--kv-cache-dtype") + 1], "nvfp4")
             self.assertEqual(result["expected_environment"]["quantization_route"], route)
             self.assertTrue(any("quantization_route_pending_verification" in warning
                                 for warning in result["warnings"]))
@@ -962,3 +1004,18 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
             self.assertTrue(route["pending_verification"])
             self.assertTrue(any("declared_quantization_route_unavailable" in warning
                                 for warning in result["warnings"]))
+
+    def test_int4_ple_and_ada_int4_kv_preset_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.quantized_model(root, {"quant_method": "awq", "bits": 4})
+            document = json.loads((model / 'config.json').read_text())
+            document['text_config'].pop('ple_embedding_dtype', None)
+            document['ple_embedding_dtype'] = 'int4'
+            (model / 'config.json').write_text(json.dumps(document))
+            config = Config(evidence_path=str(root / 'missing-evidence.json'))
+            config.repository.path = str(model)
+            with patch('budian.runtime.detect', return_value=self.hardware('8.9')):
+                result = preflight(config)
+            self.assertTrue(any('PLE loader does not support' in item for item in result['problems']))
+            self.assertTrue(any('INT4 preset requires' in item for item in result['problems']))

@@ -170,11 +170,9 @@ def _capability_major(capability):
 def _nvfp4_kv_policy(profile, hardware):
     """QSA's real NVFP4 KV gate plus Oryn's stricter default-selection policy.
 
-    The engine condition mirrors ``qsa.py:443-451``: ``head_dim == 256`` and
-    capability major in (8, 9, 10).  Ada/SM89 is therefore *engine-supported*
-    (QAT checkpoint required, unverified) while SM120 is rejected outright.
-    Oryn's own default only selects NVFP4 KV on the SM100 family; the two
-    facts are reported separately in ``policy`` and as distinct warnings.
+    The pinned QSA accepts head_dim 256 and capabilities SM89 through SM12x.
+    Oryn defaults to NVFP4 on Blackwell; the installed engine still needs
+    to be checked before launch and no GPU validation is implied.
     """
     capabilities = [str(gpu.get("compute_capability")) for gpu in hardware.get("gpus", [])
                     if gpu.get("compute_capability") is not None]
@@ -184,7 +182,7 @@ def _nvfp4_kv_policy(profile, hardware):
                               "head_dim": QSA_NVFP4_KV_HEAD_DIM},
               "head_dim": head_dim,
               "detected_compute_capabilities": capabilities,
-              "oryn_default": "nvfp4_selected_only_on_sm100_family",
+              "oryn_default": "nvfp4_selected_on_blackwell",
               "qat_required": True, "verification": "pending_verification"}
     tokens = []
     if not capabilities:
@@ -198,18 +196,16 @@ def _nvfp4_kv_policy(profile, hardware):
         else:
             reason = "qsa_nvfp4_kv_unsupported_on_detected_hardware"
         policy.update(reason=reason, oryn_default_selected=False,
-                      note=("Qwen4 QSA rejects NVFP4 KV unless head_dim==256 and the "
-                            "capability major is 8, 9 or 10"))
+                      note=("Pinned Qwen4 QSA requires head_dim 256 and capability SM89 through SM12x"))
         tokens.append(reason)
         return policy, tokens
-    sm100 = all(major == 10 for major in majors)
-    policy["oryn_default_selected"] = sm100
-    if not sm100:
+    blackwell = all(major in (10, 12) for major in majors)
+    policy["oryn_default_selected"] = blackwell
+    if not blackwell:
         reason = "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100"
         policy.update(reason=reason, note=(
-            "QSA accepts NVFP4 KV on Ada/Hopper (major 8/9) but only SM100 has "
-            "native FP4 tensor cores; it needs a QAT NVFP4 checkpoint and is not "
-            "verified on this hardware. Oryn's default keeps FP8 KV outside SM100"))
+            "Pinned QSA accepts NVFP4 KV on this device; Oryn defaults to "
+            "NVFP4 KV on Blackwell and this combination remains unverified"))
         tokens.append(reason)
     return policy, tokens
 

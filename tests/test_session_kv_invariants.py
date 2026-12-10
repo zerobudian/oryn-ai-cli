@@ -108,8 +108,8 @@ class InvariantTests(unittest.TestCase):
             registry.finish(f's{index}', clock[0])
         for plan in registry.expire(clock[0] + 11):
             registry.complete(plan, True, clock[0] + 11)
-        for plan in registry.expire(clock[0] + 31):
-            registry.complete(plan, True, clock[0] + 31)
-        self.assertEqual(registry.expire(clock[0] + 32), [])
+        for plan in registry.expire(clock[0] + 41):
+            registry.complete(plan, True, clock[0] + 41)
+        self.assertEqual(registry.expire(clock[0] + 42), [])
         self.assertEqual(registry.stats()['records'], 0)
-        self.assertEqual(registry.expire(clock[0] + 33), [])
+        self.assertEqual(registry.expire(clock[0] + 43), [])

@@ -319,6 +319,7 @@ class SessionKVRegistry:
                         continue
                     record.phase = 'cpu'
                     record.gpu_deadline = now
+                    record.cpu_deadline = now + self._host_seconds
                     continue
                 due.append(EvictionPlan(digest=record.digest, layer='gpu',
                                         generation=self._generation, block_ids=ids,
@@ -390,6 +391,10 @@ class SessionKVRegistry:
             record.phase = 'cpu'
             record.claims = {}
             record.gpu_deadline = now
+            # Host retention starts when the GPU phase actually ends, not at
+            # the last hit. Delayed/pressure evictions therefore get a full
+            # host window measured from their successful transition.
+            record.cpu_deadline = now + self._host_seconds
             self._counters['gpu_evictions'] += 1
             self._advance(record)
         else:

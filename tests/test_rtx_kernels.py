@@ -168,9 +168,12 @@ class RtxKernelTests(unittest.TestCase):
         self.assertIsNone(select(moe))
 
     def test_symbol_probe_matches_old_and_new_upstream_text(self):
-        old_file = (Path(os.environ.get('ORYN_VLLM_OLD_SOURCE', '/root/workspace/vllm-diff/old/vllm'))
+        def package_root(value):
+            root = Path(value)
+            return root / 'vllm' if (root / 'vllm').is_dir() else root
+        old_file = (package_root(os.environ.get('ORYN_VLLM_OLD_SOURCE', '/nonexistent'))
                     / 'model_executor/layers/quantization/mxfp4.py')
-        new_file = (Path(os.environ.get('ORYN_VLLM_SOURCE', '/root/workspace/vllm-diff/new/vllm'))
+        new_file = (package_root(os.environ.get('ORYN_VLLM_SOURCE', '/nonexistent'))
                     / 'model_executor/layers/quantization/mxfp4.py')
         if not (old_file.is_file() and new_file.is_file()):
             self.skipTest('old/new upstream snapshot text unavailable')

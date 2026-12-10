@@ -44,7 +44,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(saved['gpu_memory_utilization'],.8)
             self.assertFalse(saved['system_prompt_enabled'])
 
-    def test_new_vllm_config_targets_264k_and_fixed_override_still_wins(self):
+    def test_new_vllm_config_targets_384k_and_fixed_override_still_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config.json'
             with patch('sys.argv', ['oryn', '--config', str(path), 'init']), \
@@ -61,6 +61,29 @@ class CliTests(unittest.TestCase):
             saved = json.loads(path.read_text())
             self.assertFalse(saved['auto_fit_context'])
             self.assertEqual(saved['max_model_len'], 8192)
+
+    def test_replacing_oryn_model_defaults_back_to_custom(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            path = root / 'config.json'
+            Config(model_identity='oryn').save(path)
+            argv = ['oryn', '--config', str(path), 'serve', str(model)]
+            with patch('sys.argv', argv), patch.dict(os.environ, BUDIAN_API_KEY='fixture-key'), \
+                 patch('budian.cli.preflight', return_value={'ready': True, 'verification_status': 'unverified', 'warnings': []}), \
+                 patch('budian.worker.run', new_callable=AsyncMock), patch('builtins.print'):
+                main()
+            self.assertEqual(json.loads(path.read_text())['model_identity'], 'custom')
+
+    def test_config_set_model_path_clears_oryn_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            Config(model_identity='oryn').save(path)
+            with patch('sys.argv', ['oryn', '--config', str(path), 'config', 'set',
+                                    'repository.path', '/tmp/other-model']), patch('builtins.print'):
+                main()
+            self.assertEqual(json.loads(path.read_text())['model_identity'], 'custom')
 
     def test_apple_init_uses_native_defaults_without_loading_cuda(self):
         with tempfile.TemporaryDirectory() as directory:

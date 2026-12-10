@@ -20,7 +20,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.env = patch.dict(os.environ, {"BUDIAN_API_KEY": "test-key"})
         self.env.start()
         # Preserve the old static path as an explicit compatibility baseline.
-        self.config = Config(state_dir=self.temp.name, adaptive_admission=False, system_prompt_enabled=False)
+        self.config = Config(state_dir=self.temp.name, adaptive_admission=False, system_prompt_enabled=False, model_identity='oryn')
         self.seen = []
         async def handler(request):
             self.seen.append(request)
@@ -78,13 +78,13 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
         self.assertEqual(response.status_code, 200)
         messages = json.loads(self.seen[-1].content)['messages']
-        self.assertRegex(messages[0]['content'], r'^Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nserver instructions\n\nclient instructions$')
+        self.assertEqual(messages[0]['content'], 'server instructions\n\nclient instructions')
         self.assertEqual(messages[1], client_messages[1])
         response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
         system = json.loads(self.seen[-1].content)['messages'][0]
         self.assertEqual(system['role'], 'system')
-        self.assertTrue(system['content'].endswith('\n\nserver instructions'))
+        self.assertEqual(system['content'], 'server instructions')
         response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
         self.assertEqual(response.status_code, 200)
         raw = json.loads(self.seen[-1].content)
@@ -100,7 +100,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             {'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
         content = json.loads(self.seen[-1].content)['messages'][0]['content']
-        self.assertTrue(content[0]['text'].endswith('\n\nserver'))
+        self.assertEqual(content[0]['text'], 'server')
         self.assertEqual(content[1], {'type': 'text', 'text': 'client'})
 
     async def test_injected_prompt_is_included_in_backend_token_budget(self):

@@ -94,6 +94,19 @@ def installed_engine_root():
     return None
 
 
+def installed_qsa_sm12_nvfp4_support(root):
+    """Probe the installed source for the Qwen4 SM12x NVFP4 QSA path."""
+    if not root:
+        return False
+    base = Path(root) / 'models' / 'qwen4_exp' / 'nvidia'
+    try:
+        qsa = (base / 'qsa.py').read_text(encoding='utf-8')
+        kernel = base / 'ops' / 'qsa_nvfp4_triton.py'
+        return kernel.is_file() and 'qsa_nvfp4_triton(' in qsa and 'has_device_capability(110)' in qsa
+    except OSError:
+        return False
+
+
 def engine_environment(config, report=None):
     """Backend environment declared by the target's upstream recipe.
 
@@ -282,12 +295,17 @@ def preflight(config):
     kv_dtype, kv_policy = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
     visible = selected_devices(hardware)
     problems = list(execution["problems"])
-    # Auto-fit targets the declared native context; the argv stays -1 and the
-    # engine sizes KV itself.  Without a declared target, the historical
-    # CONTEXT_LIMIT default is unchanged.
-    context_target = (declared.native_context
-                      if (config.auto_fit_context and declared is not None and declared.native_context)
-                      else config.max_model_len)
+    if config.session_kv_mode == 'enforce':
+        problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
+    if qwen4_target and config.activation_dtype != 'bfloat16':
+        problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
+    ple_dtype = (report.get('ple_embedding_dtype') or report.get('text_config', {}).get('ple_embedding_dtype') or
+                 (report.get('native_loading') or {}).get('ple_embedding_dtype'))
+    if qwen4_target and ple_dtype not in (None, 'nvfp4', 'float8_e4m3fn'):
+        problems.append(f'installed Qwen4 PLE loader does not support declared format {ple_dtype!r}; refusing an incompatible load')
+    # The engine fits available KV capacity; the configured policy ceiling is
+    # enforced by the worker before the service becomes ready.
+    context_target = config.max_model_len
     capability_warnings = []
     if execution.get("attention_backend_ignored"):
         # Qwen4's QSA layers bind their own attention backend, so the flag never
@@ -311,6 +329,10 @@ def preflight(config):
         capability = gpus[0].get("compute_capability") if gpus else None
         quantization_route = four_bit_route(
             metadata, capability, tensor_parallel_size=config.tensor_parallel_size)
+        if (config.kv_cache_dtype == 'auto' and isinstance(metadata, dict)
+                and metadata.get('format') in ('INT4', 'W4A16')
+                and any(str(gpu.get('compute_capability')) == '8.9' for gpu in gpus)):
+            problems.append('Ada INT4 preset requires Qwen4 QSA INT4 KV support, which the pinned engine does not provide; choose a supported KV dtype explicitly')
         if quantization_route["supported"]:
             capability_warnings.append(
                 "quantization_route_pending_verification: declared %s on capability %s maps to %s "
@@ -390,6 +412,11 @@ def preflight(config):
                         "other checkpoints need their own engine evidence")
     if not hardware["packages"]["vllm"]:
         problems.append("vLLM not installed")
+    elif (qwen4_target and kv_dtype == 'nvfp4' and any(
+            str(gpu.get('compute_capability', '')).startswith('12.')
+            for gpu in execution.get('selected_gpus', []))
+            and not installed_qsa_sm12_nvfp4_support(installed_engine_root())):
+        problems.append('installed vLLM lacks the Qwen4 SM12x NVFP4 QSA path; install the pinned source or a compatible build')
     if not hardware["packages"].get("torch") or not (hardware.get("cuda_runtime") or {}).get("available"):
         problems.append("CUDA-enabled PyTorch runtime unavailable or unverified")
     if importlib.util.find_spec('flashinfer') is not None and shutil.which('ninja') is None:

@@ -499,6 +499,21 @@ class StepProtocolTests(unittest.TestCase):
                          'prepare_store-result')
         self.assertEqual(self.native.calls[-1], ('prepare_store', ((b'k1',), ctx, 'ON_COMPUTE')))
 
+    def test_drain_is_forwarded_only_when_supported(self):
+        ctx = context()
+        with self.assertRaisesRegex(ValueError, 'does not support draining'):
+            self.manager.prepare_store((b'k1',), ctx, trigger='ON_COMPUTE', drain=True)
+
+        class DrainNative(FakeStepNative):
+            def prepare_store(self, keys, context, *, trigger, drain=False):
+                self.calls.append(('prepare_store', (tuple(keys), context, trigger, drain)))
+                return 'drained'
+
+        native = DrainNative()
+        manager = SessionAwareManager(native, self.tracker, self.executor, self.clock, mode='observe')
+        self.assertEqual(manager.prepare_store((b'k1',), ctx, trigger='ON_COMPUTE', drain=True), 'drained')
+        self.assertEqual(native.calls[-1], ('prepare_store', ((b'k1',), ctx, 'ON_COMPUTE', True)))
+
     def test_complete_store_forwards_trigger_and_success(self):
         ctx = context()
         self.manager.complete_store((b'k1',), ctx, trigger='ON_HANDOFF', success=False)
@@ -707,9 +722,11 @@ class UpstreamSignatureContractTests(unittest.TestCase):
         calls = {}
         for call in (node for node in ast.walk(scheduler) if isinstance(node, ast.Call)):
             function = call.func
-            if not isinstance(function, ast.Attribute) or not isinstance(function.value, ast.Attribute):
+            if not isinstance(function, ast.Attribute):
                 continue
-            if function.value.attr != 'manager':
+            owner = function.value
+            if not ((isinstance(owner, ast.Attribute) and owner.attr == 'manager') or
+                    (isinstance(owner, ast.Name) and owner.id == 'manager')):
                 continue
             calls.setdefault(function.attr, []).append(call)
         self.assertIn('commit_hits', calls)
@@ -723,6 +740,7 @@ class UpstreamSignatureContractTests(unittest.TestCase):
     def test_our_wrapper_signatures_accept_the_new_protocol(self):
         prepare = inspect.signature(SessionAwareManager.prepare_store)
         self.assertEqual(prepare.parameters['trigger'].kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertEqual(prepare.parameters['drain'].kind, inspect.Parameter.KEYWORD_ONLY)
         complete = inspect.signature(SessionAwareManager.complete_store)
         self.assertEqual(complete.parameters['trigger'].kind, inspect.Parameter.KEYWORD_ONLY)
         self.assertEqual(complete.parameters['success'].kind, inspect.Parameter.KEYWORD_ONLY)

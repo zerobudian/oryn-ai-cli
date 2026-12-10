@@ -16,7 +16,7 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
         def handler(request):
             seen.append(json.loads(request.content))
             return httpx.Response(200, json={'choices': [{'message': {'content': 'ok'}, 'finish_reason': 'stop'}]})
-        config = Config(system_prompt_enabled=True, system_prompt='server', adaptive_admission=False)
+        config = Config(system_prompt_enabled=True, system_prompt='server', adaptive_admission=False, model_identity='oryn')
         with patch.dict(os.environ, {'BUDIAN_API_KEY': 'test'}):
             app = create_app(config, 'private', httpx.MockTransport(handler))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 np = None  # Bound to the inspected upstream NumPy module only when enabled.
+get_tp_group = None  # Bound to the same collective used by the inspected engine.
 
 
 def environment(config, execution):
@@ -26,7 +27,7 @@ def environment(config, execution):
 
 
 def install():
-    global np
+    global np, get_tp_group
     if (os.environ.get('ORYN_AV_CPU_COST_OPTIMIZATION') != '1' or
             os.environ.get('BUDIAN_RTX_COHORT_CAPABILITY') != '12.0' or
             os.environ.get('BUDIAN_RTX_OPTIMIZATION') == 'off'):
@@ -49,9 +50,11 @@ def install():
     if digest not in {spec['original_sha256'], spec['patched_sha256'], mtp['patched_sha256']}:
         return {'enabled': False, 'reason': 'unknown_upstream_hash', 'sha256': digest}
     cls = getattr(module, 'AdaptiveVerificationManager', None)
-    if cls is None or not callable(getattr(cls, 'get_num_tokens', None)) or not hasattr(module, 'np'):
+    if (cls is None or not callable(getattr(cls, 'get_num_tokens', None)) or not hasattr(module, 'np')
+            or not callable(getattr(module, 'get_tp_group', None))):
         return {'enabled': False, 'reason': 'upstream_api_changed'}
     np = module.np
+    get_tp_group = module.get_tp_group
     if digest == spec['patched_sha256']:
         return {'enabled': True, 'reason': 'matching_patched_source', 'gpu_speedup_measured': False}
     if cls.get_num_tokens is get_num_tokens_cpu:
@@ -133,6 +136,7 @@ def get_num_tokens_cpu(
         for req_id, num_tokens in zip(req_ids, num_non_draft_tokens, strict=True)
     }
     draft_budget = int(np.argmax(num_tokens_to_estimated_accepted_tokens / costs))
+    draft_budget = get_tp_group().broadcast_object(draft_budget, src=0)
     self._batch_budget = (
         num_drafts_per_req,
         num_non_draft_tokens_per_req,

@@ -2,14 +2,14 @@
   "sources": [
     {
       "repository": "https://github.com/vllm-project/vllm",
-      "commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
+      "commit": "e6cb0014d5d6295c3cd09dc73208b024e8937d7e",
       "archive": "archives/vllm-upstream.tar.gz",
-      "bytes": 55347100,
-      "sha256": "46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3",
+      "bytes": 56594755,
+      "sha256": "c4f2c204dec81f771da72f34fd710b9da500f787f180b5f43f8f8977e75c62c1",
       "modified": false,
-      "previous_commit": "ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77",
-      "previous_sha256": "3f2d06f90277e4f512bf12b7ef49702a7d58ded9583544dbe8a7100c623bd435",
-      "previous_bytes": 46479884
+      "previous_commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
+      "previous_sha256": "46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3",
+      "previous_bytes": 55347100
     },
     {
       "repository": "https://github.com/IamBusy/OpenJev-Vision",
@@ -37,6 +37,14 @@
       "archive": "archives/vllm-upstream.tar.gz (before 2026-12-05 lock upgrade; content now superseded, recoverable from Git history)",
       "superseded_by": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
       "note": "Historical record only; not hash-verified by tools/audit.py because the working-tree archive now carries the new snapshot."
+    },
+    {
+      "repository": "https://github.com/vllm-project/vllm",
+      "commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
+      "sha256": "46b8237fa0babb6ddf73cd8ae6f67ee1196b942cf900a3379fc64bc2672641e3",
+      "bytes": 55347100,
+      "archive": "archives/vllm-upstream.tar.gz (superseded; recoverable from Git history)",
+      "superseded_by": "e6cb0014d5d6295c3cd09dc73208b024e8937d7e"
     }
   ]
 }

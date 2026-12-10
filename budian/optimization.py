@@ -21,18 +21,13 @@ def declared_profile(config):
         return None
 
 
-# Qwen4's QSA code accepts NVFP4 KV for device capability major 8, 9 or 10.
-# That code path only avoids an error: Ada/SM89 and Hopper/SM90 have no native
-# FP4 tensor cores, so NVFP4 there is emulated (the upstream recipe's
-# unsupported-hardware variant uses FP8). Oryn therefore auto-selects NVFP4 KV
-# only on the SM100 family (major 10) and falls back to FP8 elsewhere; an
-# explicit user request outside SM100 is preserved and flagged. This host has
-# no GPU, so the selection stays pending_verification until a real run confirms.
-QSA_NVFP4_KV_CAPABILITY_MAJORS = (8, 9, 10)
+# Pinned Qwen4 QSA supports SM89 through SM12x; the SM11x/12x path was added
+# by vLLM #72087. Selection remains subject to installed-engine preflight.
+QSA_NVFP4_KV_CAPABILITY_MAJORS = (8, 9, 10, 11, 12)
 QSA_NVFP4_KV_HEAD_DIM = 256
 SM100_COMPUTE_CAPABILITY_MAJOR = "10"
-_NVFP4_POLICY_NOTE = ("QSA accepts capability major 8/9/10 NVFP4 KV without error, but only SM100 "
-                      "has native FP4 support; Ada/SM90 emulation is not adopted by default")
+_NVFP4_POLICY_NOTE = ("Qwen4 QSA supports NVFP4 KV on SM89 through SM12x; "
+                      "the Blackwell default still requires a compatible installed engine")
 
 # Qwen4 mounts MegaMoE only when moe_backend is one of the native MegaMoE
 # backends (upstream vllm/config/kernel.py:NATIVE_MEGA_MOE_BACKENDS); the
@@ -88,6 +83,15 @@ def moe_quantization(config, profile):
         value = override.get("moe")
         if isinstance(value, str) and value:
             return value
+    path = getattr(getattr(config, 'repository', None), 'path', '')
+    if path:
+        from .model import native_loading
+        try:
+            declared = native_loading(path)
+        except (OSError, ValueError, TypeError):
+            declared = None
+        if declared and declared.get('supported') and declared.get('format') in ('NVFP4', 'MXFP4'):
+            return declared['format'].lower()
     value = getattr(profile, "quantization", None) if profile is not None else None
     return value if isinstance(value, str) and value else None
 
@@ -121,6 +125,13 @@ def adaptive_moe_backend(config, profile, devices):
     if not majors or any(major is None for major in majors):
         return {"selected": "auto", "source": "default", "reason": "hardware_not_detected"}
     if all(major == int(SM100_COMPUTE_CAPABILITY_MAJOR) for major in majors):
+        quantization = moe_quantization(config, profile)
+        if quantization in _NVFP4_WEIGHT_QUANTIZATIONS:
+            # The NVFP4 oracle has its own native backend selection. DeepGEMM
+            # MegaMoE is not an NVFP4 oracle backend and would reject it.
+            return {"selected": "auto", "source": "hardware_adaptive",
+                    "architecture": "blackwell_sm100", "reason": "sm100_nvfp4_native_auto",
+                    "quantization": quantization, "verification": "pending_verification"}
         return {"selected": QWEN4_MEGA_MOE_BACKEND, "source": "hardware_adaptive",
                 "architecture": "blackwell_sm100", "reason": "qwen4_target_sm100_family",
                 "quantization": moe_quantization(config, profile),
@@ -155,17 +166,19 @@ def _capability_major(capability):
 def nvfp4_kv_supported(capabilities, head_dim):
     """Whether the Qwen4 QSA NVFP4 KV path accepts every detected device.
 
-    Mirrors ``vllm/models/qwen4_exp/nvidia/qsa.py:443-451`` (snapshot
-    ``1c6a23c``): ``head_dim == 256`` and each capability major in (8, 9, 10).
-    Ada/SM89 therefore passes the engine gate; SM120 is rejected.  An empty or
+    Mirrors pinned QSA: ``head_dim == 256`` and capability 8.9 through 12.x.
+    An empty or
     undecodable capability list is *not* support: unknown hardware is never
     optimistically accepted.  This is the shared implementation used by both
     ``hardware`` and ``optimization`` so the two gates cannot drift.
     """
     if type(head_dim) is not int or head_dim != QSA_NVFP4_KV_HEAD_DIM:
         return False
-    majors = [_capability_major(capability) for capability in capabilities]
-    return bool(majors) and all(major in QSA_NVFP4_KV_CAPABILITY_MAJORS for major in majors)
+    def supported(capability):
+        parts = str(capability).split('.')
+        return (len(parts) == 2 and all(part.isdigit() for part in parts)
+                and (8, 9) <= (int(parts[0]), int(parts[1])) < (13, 0))
+    return bool(capabilities) and all(supported(capability) for capability in capabilities)
 
 
 def nvfp4_kv_capable(capabilities):
@@ -191,11 +204,9 @@ def effective_kv_dtype(config, profile, devices):
     """KV cache dtype the argv should mount, with its hardware policy.
 
     An explicit ``config.kv_cache_dtype`` wins over the target profile's
-    declared default.  Two separate facts stay visible instead of collapsing
-    into one gate: whether the Qwen4 QSA code accepts NVFP4 KV on the detected
-    devices (``nvfp4_kv_supported``; Ada/SM89 passes) and whether Oryn's own
-    product policy selects it by default (SM100 family only).  The declared
-    default falls back to FP8 outside SM100; an explicit request is never
+    declared default.  The pinned QSA capability gate and Oryn's Blackwell
+    default are reported separately. The declared default falls back to FP8
+    outside Blackwell; an explicit request is never
     silently replaced, only preserved and flagged.  ``bfloat16`` keeps its
     argv mapping to ``auto`` with ``--dtype bfloat16`` while the declared value
     stays visible.
@@ -235,10 +246,10 @@ def effective_kv_dtype(config, profile, devices):
         policy.update(warning="nvfp4_kv_outside_sm100_family_explicit_request",
                       engine_unsupported_reason=reason)
         return selected, policy
-    sm100 = _sm100_family(capabilities)
-    policy.update(default_selected=sm100, oryn_default_selected=sm100,
+    blackwell = all(_capability_major(capability) in (10, 12) for capability in capabilities)
+    policy.update(default_selected=blackwell, oryn_default_selected=blackwell,
                   qat_required=True, verification="pending_verification")
-    if not sm100:
+    if not blackwell:
         reason = "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100"
         policy.update(reason=reason, note=_NVFP4_POLICY_NOTE)
         if source == "model_profile":

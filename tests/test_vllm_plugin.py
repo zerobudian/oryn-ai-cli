@@ -169,7 +169,7 @@ class FourBitRouteTests(unittest.TestCase):
         self.assertEqual(value["route"], "b12x")
         self.assertIn("--moe-backend", value["engine_flags"])
         self.assertEqual(value["engine_flags"][value["engine_flags"].index("--moe-backend") + 1], "b12x")
-        self.assertEqual(value["engine_flags"][-2:], ["--kv-cache-dtype", "fp8"])
+        self.assertEqual(value["engine_flags"][-2:], ["--kv-cache-dtype", "nvfp4"])
         for kwargs in ({"tensor_parallel_size": 2}, {"expert_parallel": True}):
             rejected = self.route("NVFP4", "12.0", method="modelopt", **kwargs)
             self.assertFalse(rejected["supported"])
@@ -187,7 +187,8 @@ class FourBitRouteTests(unittest.TestCase):
         self.assertEqual(no_nvfp4["reason"], "mega_moe_sm90_supports_mxfp4_and_block_fp8_only")
         sm100 = self.route("NVFP4", "10.0", method="modelopt")
         self.assertTrue(sm100["supported"])
-        self.assertIn("deep_gemm_mega_moe", sm100["engine_flags"])
+        self.assertEqual(sm100["route"], "nvfp4_auto")
+        self.assertNotIn("deep_gemm_mega_moe", sm100["engine_flags"])
         self.assertIn("nvfp4", sm100["engine_flags"])
 
     def test_unavailable_or_unsupported_routes_are_named_not_guessed(self):

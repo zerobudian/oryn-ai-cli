@@ -628,7 +628,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
-        if config.system_prompt_enabled:
+        if config.system_prompt_enabled and config.model_identity == 'oryn':
             server_prompt = render_system_prompt(config.system_prompt)
             if backend_path == '/v1/chat/completions':
                 inject_system_prompt(body['messages'], server_prompt)
@@ -921,7 +921,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
             return anthropic_error('token counting requires automatic tool choice', 400)
         if estimated_prompt(body, config.max_model_len).source.startswith('visual'):
             return anthropic_error('token counting supports text only', 400)
-        if config.system_prompt_enabled:
+        if config.system_prompt_enabled and config.model_identity == 'oryn':
             inject_system_prompt(body['messages'], render_system_prompt(config.system_prompt))
         result = await backend_token_count(body, client, config.admission_tokenize_timeout_seconds)
         if result is None:

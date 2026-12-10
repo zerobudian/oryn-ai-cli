@@ -6,7 +6,11 @@ GPU path depends on: the new step protocol's recurrent-state group detection
 and the explicit non-support declaration for hybrid Mamba state.
 """
 import ast
+import logging
+import os
 from pathlib import Path
+import time
+from types import SimpleNamespace
 import unittest
 
 SPEC_PATH = Path(__file__).resolve().parents[1] / 'budian' / 'session_kv_spec.py'
@@ -39,6 +43,27 @@ def _callee(call):
 
 
 class SpecSourceTests(unittest.TestCase):
+    def test_enforce_failure_is_not_silently_downgraded(self):
+        native = object()
+        class Base:
+            def get_manager(self):
+                return native
+        def fail(*args, **kwargs):
+            raise ValueError('missing evictors')
+        namespace = {'CPUOffloadingSpec': Base, 'resolve_skip_groups': lambda *args: (),
+                     'build_session_manager': fail, 'logger': logging.getLogger(__name__),
+                     'os': os, 'time': time}
+        code = ast.Module(body=[_class(_spec_tree(), 'SessionKVOffloadingSpec')], type_ignores=[])
+        exec(compile(code, str(SPEC_PATH), 'exec'), namespace)
+        instance = namespace['SessionKVOffloadingSpec']()
+        instance.config = SimpleNamespace(groups=())
+        instance.extra_config = {'session_kv_mode': 'enforce'}
+        with self.assertLogs(__name__, level='ERROR'):
+            with self.assertRaisesRegex(ValueError, 'missing evictors'):
+                instance.get_manager()
+            instance.extra_config = {'session_kv_mode': 'observe'}
+            self.assertIs(instance.get_manager(), native)
+
     def test_spec_subclasses_the_cpu_offloading_spec(self):
         tree = _spec_tree()
         cls = _class(tree, 'SessionKVOffloadingSpec')

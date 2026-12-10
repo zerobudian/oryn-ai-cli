@@ -1,5 +1,7 @@
 # 逐会话 KV 生命周期：设计与实施边界（2026-11-21）
 
+> 2026-12-10 更新：CPU 状态机现在从 GPU 阶段实际结束时起算完整的 1800 秒 host 窗口；无压力、准时回收时为 T0+600 秒进入 host 阶段、T0+2400 秒到期。`enforce` 缺少真实 GPU/CPU 回收器时会拒绝启动。真实逐会话块归属、设备迁移和 GPU 实测仍未完成，默认全局代次策略并不提供这一合同。新锁定 vLLM `e6cb0014` 含 SM12x QSA NVFP4 KV 路径，取代下文历史版本对 SM12x 的否定判断。
+
 > **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
 
 > 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
@@ -49,7 +51,7 @@
 T0  请求命中/写入 S 的 prefix → GPU 阶段计时重置
 T0+600s（GPU 空闲）→ 计划移除 S 的 GPU prefix hash；CPU 副本保留
    └ 命中 CPU 副本并回载 GPU → 回到 GPU 阶段，计时重置
-T0+1800s（CPU 空闲）→ 计划释放 S 的 CPU chunk
+T0+2400s（GPU 阶段结束后 CPU 空闲 1800s）→ 计划释放 S 的 CPU chunk
 压力事件 → 在安全点优先回收最旧的安全会话（可早于 TTL）
 ```
 
@@ -241,7 +243,7 @@ oryn_session_kv_sweep_seconds
 CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 1. 600s 边界：599 不回收，600 只出 GPU 计划。
-2. 1800s 边界：CPU 计划只在 GPU 阶段完成后产生。
+2. host 阶段满 1800s 后才生成 CPU 计划；准时回收时为 T0+2400s。
 3. 命中重置：一次成功命中后，两个 deadline 都重新开始。
 4. 活跃保护：`active_refs > 0` 与 `prepare_load` 保护窗内不出计划。
 5. 代次失效：旧 generation 的 claim 不产生任何上游调用。
