@@ -487,6 +487,49 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
             self.assertTrue(any('session KV enforcement is unavailable' in problem for problem in result['problems']))
             self.assertFalse(result['ready'])
 
+    def test_qwen4_cpu_kv_offload_fails_preflight_in_all_modes(self):
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            config = Config(cpu_kv_cache_gib=8, evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '8.9', 48000)], 'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan', return_value={'enabled': False, 'engine_options': {}}):
+                for mode in ('off', 'observe', 'enforce'):
+                    with self.subTest(mode=mode):
+                        config.session_kv_mode = mode
+                        result = preflight(config)
+                        self.assertTrue(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
+                                            for p in result['problems']))
+                        self.assertFalse(result['ready'])
+                config.cpu_kv_cache_gib = 0
+                config.session_kv_mode = 'off'
+                result = preflight(config)
+                self.assertFalse(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
+                                     for p in result['problems']))
+
+    def test_pinned_qsa_source_declares_connector_unsupported(self):
+        import ast
+        source = Path(os.environ.get('VLLM_NEW_SNAPSHOT', '/root/workspace/vllm-diff/new')) / (
+            'vllm/models/qwen4_exp/nvidia/qsa.py')
+        if not source.is_file():
+            self.skipTest('pinned vLLM source snapshot is unavailable')
+        tree = ast.parse(source.read_text())
+        backend = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                       and node.name == 'Qwen4ExpQSABackend')
+        method = next(node for node in backend.body if isinstance(node, ast.FunctionDef)
+                      and node.name == 'supports_kv_connector')
+        self.assertEqual(len(method.body), 1)
+        self.assertIsInstance(method.body[0], ast.Return)
+        self.assertIs(method.body[0].value.value, False)
+
     def test_sm12_engine_probe_requires_qsa_dispatch_and_kernel(self):
         from budian.runtime import installed_qsa_sm12_nvfp4_support
         with tempfile.TemporaryDirectory() as directory:
@@ -1085,6 +1128,24 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
                 result = preflight(config)
             self.assertTrue(any('PLE loader does not support' in item for item in result['problems']))
             self.assertTrue(any('INT4 preset requires' in item for item in result['problems']))
+
+    def test_ada_w4a4_and_online_int4_cannot_silently_use_fp8_kv(self):
+        quantizations = (
+            {'quant_method': 'compressed-tensors', 'config_groups': {
+                'experts': {'weights': {'type': 'int', 'num_bits': 4, 'strategy': 'group', 'group_size': 128},
+                            'input_activations': {'type': 'int', 'num_bits': 4}}}},
+            {'quant_method': 'online', 'moe': {'weight': 'int4_per_group_32'}},
+        )
+        for quantization in quantizations:
+            with self.subTest(quantization=quantization), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                model = self.quantized_model(root, quantization)
+                config = Config(evidence_path=str(root / 'missing-evidence.json'))
+                config.repository.path = str(model)
+                with patch('budian.runtime.detect', return_value=self.hardware('8.9')):
+                    result = preflight(config)
+                self.assertTrue(any('INT4 preset requires' in p for p in result['problems']))
+                self.assertFalse(result['ready'])
 
     def test_oryn_rejects_sm12_qsa_fp16_arithmetic(self):
         with tempfile.TemporaryDirectory() as directory:

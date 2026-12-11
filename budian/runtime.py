@@ -299,6 +299,8 @@ def preflight(config):
     problems = list(execution["problems"])
     if config.session_kv_mode == 'enforce':
         problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
+    if qwen4_target and config.cpu_kv_cache_gib != 0:
+        problems.append('Qwen4 QSA CPU KV connector compatibility is unverified: the pinned QSA backend declares KV connector support unavailable; refusing offload until validated')
     if qwen4_target and config.activation_dtype != 'bfloat16':
         problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
     if qwen4_target and config.model_identity == 'oryn':
@@ -338,7 +340,7 @@ def preflight(config):
         quantization_route = four_bit_route(
             metadata, capability, tensor_parallel_size=config.tensor_parallel_size)
         if ((config.kv_cache_dtype == 'auto' or config.model_identity == 'oryn') and isinstance(metadata, dict)
-                and metadata.get('format') in ('INT4', 'W4A16')
+                and metadata.get('format') in ('INT4', 'INT4_ONLINE', 'W4A16', 'W4A4')
                 and any(str(gpu.get('compute_capability')) == '8.9' for gpu in gpus)):
             problems.append('Ada INT4 preset requires Qwen4 QSA INT4 KV support, which the pinned engine does not provide')
         if (config.model_identity == 'oryn' and isinstance(metadata, dict)
