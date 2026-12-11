@@ -247,6 +247,54 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(lock.entries, ['enter'])
         self.assertEqual(lock.exit_count, 1)
 
+    def test_reactivated_session_invalidates_plan_before_lock(self):
+        self.seed()
+        registry = self.registry
+
+        class ReactivatingLock:
+            def __enter__(self):
+                # Simulate a whole request between planning and lock acquisition,
+                # including a same-timestamp hit with the same block IDs.
+                registry.begin('a', now=601)
+                registry.hit('a', [claim(7), claim(8)], now=601)
+                registry.finish('a', now=601)
+
+            def __exit__(self, *_args):
+                return False
+
+        result = self.executor(lock=ReactivatingLock()).sweep(now=601)
+        self.assertEqual(result['skipped'], 1)
+        self.assertEqual(self.gpu_calls, [])
+        self.assertEqual(self.registry.get('a').phase, 'gpu')
+        self.assertEqual(self.registry.get('a').gpu_deadline, 1201)
+
+    def test_recreated_session_invalidates_old_plan(self):
+        self.seed()
+        old_plan, = self.registry.expire(601)
+        self.registry.forget('a')
+        self.seed()
+        self.assertFalse(self.registry.plan_is_current(old_plan))
+
+    def test_cpu_plan_is_skipped_after_new_activity(self):
+        self.seed(keys=('k1',))
+        self.executor().sweep(now=601)
+        registry = self.registry
+
+        class ReactivatingLock:
+            def __enter__(self):
+                registry.begin('a', now=2401)
+                registry.finish('a', now=2401)
+
+            def __exit__(self, *_args):
+                return False
+
+        result = self.executor(lock=ReactivatingLock()).sweep(now=2401)
+        self.assertEqual(result['skipped'], 1)
+        self.assertEqual(self.cpu_calls, [])
+        self.assertEqual(self.registry.get('a').phase, 'cpu')
+        self.assertEqual(self.registry.get('a').cpu_deadline, 4201)
+        self.assertEqual(self.executor().sweep(now=2402)['executed'], 0)
+
     def test_a_skipped_plan_does_not_enter_the_destructive_section(self):
         self.seed()
         self.active.add(7)

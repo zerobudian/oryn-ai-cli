@@ -62,6 +62,17 @@ class SessionKVRegistryTests(unittest.TestCase):
         self.assertEqual(self.registry.expire(2599), [])
         self.assertEqual(self.registry.expire(2600)[0].layer, 'cpu')
 
+    def test_stale_completion_does_not_change_reactivated_session(self):
+        self.registry.begin('a', now=0)
+        self.registry.hit('a', [claim(1)], now=0)
+        self.registry.finish('a', now=0)
+        plan, = self.registry.expire(600)
+        self.registry.begin('a', now=600)
+        self.registry.finish('a', now=600)
+        self.registry.complete(plan, True, now=600)
+        self.assertEqual(self.registry.get('a').phase, 'gpu')
+        self.assertEqual(self.registry.get('a').gpu_deadline, 1200)
+
     def test_a_hit_restarts_both_clocks(self):
         self.registry.begin('a', now=0)
         self.registry.hit('a', [claim(1)], now=0)

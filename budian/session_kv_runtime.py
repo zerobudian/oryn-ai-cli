@@ -189,6 +189,10 @@ class SessionEvictionExecutor:
         return self._is_active is not None and any(self._is_active(block_id) for block_id in block_ids)
 
     def _run(self, plan, now):
+        # Planning happens before acquiring the optional scheduler lock. A
+        # request may have started, finished or hit the cache in between.
+        if not self._registry.plan_is_current(plan):
+            return 'skipped'
         if plan.layer == 'gpu':
             if self._active(plan.block_ids):
                 return 'skipped'
