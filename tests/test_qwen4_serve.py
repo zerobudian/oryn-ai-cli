@@ -804,6 +804,25 @@ class Qwen4CapabilityWarningTests(unittest.TestCase):
             self.assertFalse(any("host_ram_below_ngram_table_requirement" in w
                                  for w in self.run_preflight(legacy, low)["warnings"]))
 
+    def test_non_ram_ple_has_no_resident_ram_requirement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = Config(evidence_path=str(root / 'missing-evidence.json'))
+            config.repository.path = str(self.qwen4_model(root))
+            low = {'gpus': [], 'packages': {'vllm': None, 'torch': None},
+                   'host_memory': {'total_bytes': 8 * 2**30, 'available_bytes': 6 * 2**30}}
+            for options, storage in (({'cpu_offload': False}, 'gpu'),
+                                     ({'cpu_offload': True, 'disk_offload': True}, 'disk')):
+                with self.subTest(storage=storage):
+                    config.engram_config = options
+                    result = self.run_preflight(config, low)
+                    self.assertFalse(any(w.startswith('host_ram_below_ngram_table_requirement')
+                                         for w in result['warnings']))
+                    self.assertNotIn('host_ngram_requirement', result['expected_environment'])
+                    policy = result['expected_environment']['engram_config_policy']
+                    self.assertEqual(policy['storage'], storage)
+                    self.assertFalse(policy['cpu_offload'])
+
     def test_kv_budget_warning_reuses_recommendations_concurrency_numbers(self):
         from test_optimization import gpu
         with tempfile.TemporaryDirectory() as directory:

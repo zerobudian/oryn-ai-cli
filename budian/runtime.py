@@ -156,13 +156,15 @@ def engram_config_value(config, profile):
     if explicit is not None:
         value = dict(explicit)
         if declared and target:
+            storage = ('disk' if value.get('disk_offload', False) else
+                       'ram' if value.get('cpu_offload', True) else 'gpu')
             return value, {"source": "config", "value": value,
-                           "cpu_offload": value.get("cpu_offload", True)}
+                           "cpu_offload": storage == 'ram', "storage": storage}
         return None, {"source": "config", "value": value, "ignored": True,
                       "reason": "engram_config_ignored_without_declared_ngram_layers"}
     if declared and target:
         value = {"cpu_offload": True}
-        return value, {"source": "model_profile", "value": value, "cpu_offload": True,
+        return value, {"source": "model_profile", "value": value, "cpu_offload": True, "storage": "ram",
                        "note": "explicit host offload; upstream defaults cpu_offload to True but Oryn "
                                "does not rely on that default"}
     return None, None
@@ -353,7 +355,11 @@ def preflight(config):
             capability_warnings.append(
                 "declared_quantization_route_unavailable: %s (%s)"
                 % (quantization_route["format"], quantization_route["reason"]))
-    host_requirement = host_ngram_requirement(declared, hardware)
+    engram, engram_policy = engram_config_value(config, declared)
+    # Disk offload takes precedence over cpu_offload in the upstream engine.
+    # An explicitly GPU- or disk-resident table is not a resident RAM table.
+    host_requirement = (None if engram_policy and engram_policy.get('storage') in ('disk', 'gpu')
+                        else host_ngram_requirement(declared, hardware))
     if host_requirement is not None and host_requirement.get("below_requirement"):
         # Declared host n-gram table plus reserve; surfaced, never silently ignored.
         # Only an actual shortfall warns: an 80 GB host holding the 41 GB BF16
@@ -365,7 +371,6 @@ def preflight(config):
             f"{host_requirement['host_ngram_bytes']} bytes + {host_requirement['reserve_bytes']} bytes "
             f"reserve = {host_requirement['required_bytes']} bytes; detected MemAvailable "
             f"{host_requirement['available_bytes']} bytes (MemTotal {host_requirement['total_bytes']} bytes)")
-    engram, engram_policy = engram_config_value(config, declared)
     if engram_policy is not None and engram_policy.get("ignored"):
         capability_warnings.append(
             "engram_config_ignored_without_declared_ngram_layers: --engram-config is only forwarded "
