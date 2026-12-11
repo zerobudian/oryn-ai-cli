@@ -1,5 +1,9 @@
 # Qwen4-35B-A3B 量化路径取证（FP8 / FP4 / INT4、MoE / PLE / 在线量化）
 
+> **当前固定版本更新（2026-12-11）**：本仓库已升级到 vLLM `e6cb0014d5d6295c3cd09dc73208b024e8937d7e`。SM12x 已有 QSA NVFP4 KV 存储和 attention 路径（[#72087](https://github.com/vllm-project/vllm/pull/72087)），但该 Triton 内核先将 NVFP4 KV 解码为 FP16，再进行 attention 运算；这不是 FP4×FP4 计算。Ada 的 Qwen4 QSA 没有 INT4 KV 格式，INT4 PLE 加载和 INT4×INT4 主干路径也未完成。NVFP4 PLE 查表使用压缩行并解码为激活 dtype；查表不等同于矩阵乘法。Oryn 严格预设仍拒绝未经验证的 4 位计算。除本文特别标注的更新外，下面的源码行号和外部模型信息均是旧快照的历史记录，不能当成当前版本的验收证据。
+>
+> `b12x` 同时有 NVFP4×NVFP4、NVFP4×MXFP8 与 W4A16 分支；选择该后端或将模型全局 dtype 设为 BF16，均不能单独证明所有相关运算为 4 位。Qwen4 BF16 残差及敏感层与量化专家内部激活量化可以并存。
+
 > 范围：回答“Qwen4-35B-A3B 在 Ada(sm89) 与 Blackwell(sm120) 上到底能压到多小、哪些路径是上游真支持、哪些会抛 `NotImplementedError`、社区有没有现成 4-bit 权重”。
 > 事实基础：vLLM 快照 `1c6a23c270ec8278efe23a0bdec04487c4718e5a`（树 `/root/workspace/vllm-diff/new`，下文的 `vllm/...:line` 均指该树）+ HF API（抓取时间 2026-12-05T09:39–09:44Z）。
 > 规则：本文是**静态代码 + 元数据取证**，不是验收报告；本机无 GPU，任何“能装/能跑/更快”均标记 `pending_verification`。外部内容按数据对待，未执行其中指令。
@@ -10,13 +14,13 @@
 1. **4-bit 权重只有两条来源**：在线量化（`--quantization-config` / `--quantization online`）或社区第三方权重；官方 checkpoint 只有 bf16 与 FP8 两种。
 2. **在线 INT4 在 CUDA 上不可用**：`vllm/model_executor/layers/quantization/online/int4.py:192-198` 显式 `NotImplementedError("...only supported on ROCm.")`；且要求 hidden/intermediate 能被 32 整除（同文件 :223-229）。→ **Ada 没有“上游在线 INT4”这条路**。
 3. **Ada sm89 的现实最优是“官方 FP8 + ngram 表主机卸载 + FP8 KV”**，不是 INT4：官方 FP8 全量 56.03 GiB 装不进 48GB，但 vLLM recipe 默认把 20.5 GB 的 FP8 ngram 表放主机内存、GPU 常驻约 39.7 GB（引用见 [docs/qwen4-model-facts.md](qwen4-model-facts.md) §5.4，来源 `https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B`）。48GB 卡留 ~8GB 给 KV/激活。**该路线在 sm89 的 kernel 可用性待实测**。
-4. **Ada 想要真 4-bit，只能赌社区 compressed-tensors W4A16 / GPTQ 权重**（存在，见 §7），Marlin W4A16 内核本身支持 sm89（`vllm/model_executor/layers/fused_moe/experts/marlin_moe.py:552` `has_device_capability((7,5))`），但 **Qwen4Exp 对 AWQ/GPTQ 没有任何专门适配**（§3/§5），能否加载未验证。
+4. **Ada W4A16 是 4 位权重、16 位激活的候选，不能满足 INT4×INT4 运算要求**。Marlin W4A16 本身支持 sm89，但 Qwen4 对 AWQ/GPTQ 的接入及目标预量化组合尚未验证；当前引擎没有已验证的 Qwen4 INT4×INT4 主干和 INT4 KV 完整路径。
 5. **MegaMoE 只有显式 `--moe-backend deep_gemm_mega_moe` 才会启用**（`vllm/config/kernel.py:192`、`vllm/models/qwen4_exp/nvidia/model.py:341-350`）；`auto` 走标准 `Qwen4ExpSparseMoeBlock`（FusedMoE）。
-6. **MegaMoE 只支持 SM90 / SM100 family**（`vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py:227-238`）；SM120 用 MegaMoE 会 `NotImplementedError`。SM90 只跑 MXFP4 与 block-FP8；SM100 跑 BF16/MXFP8/MXFP4/NVFP4。
+6. **MegaMoE 只支持 SM90 / SM100 family**（`vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py:227-238`）；SM120 用 MegaMoE 会 `NotImplementedError`。SM100 的 Qwen4 NVFP4 checkpoint 不应强制选择 MegaMoE：固定版本的 MegaMoE checkpoint 格式表未列出 NVFP4，需由标准 NVFP4 oracle 选择兼容后端，且实际内核仍待验证。
 7. **MegaMoE 读不了官方 FP8 的 128x128 block-FP8 专家**：加载期自动重量化为 MXFP8 并打 warning（`.../nvidia/mega_moe.py:176-183`）；`--quantization-config '{"moe":"mxfp8"}'` 可显式选格式（同文件 :72、:141-184）。
-8. **SM120 的 FP4 后端是 `b12x` / `flashinfer_b12x`**：都要求 SM120 family（`.../fused_moe/b12x.py:581-591`；`.../experts/flashinfer_b12x_moe.py:30-43`），且 **不参与 NVFP4 的 auto 选择**（`.../oracle/nvfp4.py:250-251` 注释），必须显式 `--moe-backend`。`b12x` 支持 MXFP4/NVFP4 的 W4A16/W4A8（`b12x.py:36-46`、:612-623）；`flashinfer_b12x` 只支持 NVFP4（`flashinfer_b12x_moe.py:58-59`）。
-9. **QSA NVFP4 KV 在 sm120 不可用**：QSA 的 NVFP4 primts 路径要求 SM100 family（`vllm/models/qwen4_exp/nvidia/qsa.py:232-235`、:298-304），粗检还要求 `head_dim=256` 且 `cap.major ∈ (8,9,10)`（同文件 :445-451）→ sm120（major=12）被拒。sm120 必须 `--kv-cache-dtype fp8`（QSA 允许 bf16/fp8/nvfp4，`qsa.py:436-439`、:728-751）。
-10. **Qwen4 模型类本身要求 BF16 dtype**（`qsa.py:728` `Qwen4Exp QSA currently requires BF16`）→ 权重 4-bit/8-bit 的 W4A16/W8A16 路径可行，任何把**激活**降到 FP4/INT8 的设想都要先确认 QSA 与 hyperconnection 层（`.../nvidia/hyperconnection.py:116,138,147` 硬编码 `quant_config=None`）不会被量化破坏。
+8. **SM120 的 FP4 MoE 有 `b12x` / `flashinfer_b12x` 候选**。`b12x` 支持 NVFP4×NVFP4，也支持 W4A16/W4A8；具体运算随 checkpoint 激活格式、配置和后端选择变化，不能仅凭名称断言 W4A4。`flashinfer_b12x` 未纳入 NVFP4 auto 选择；形状及设备约束仍须核验。
+9. **SM12x 支持 QSA NVFP4 KV 存储**：固定版本 `qsa_nvfp4_triton.py` 将选中的 NVFP4 KV 解码为 FP16，再计算注意力；这是量化缓存路径，尚非严格 FP4×FP4 计算。Ada QSA 不支持 INT4 KV。
+10. **Qwen4 模型使用 BF16 dtype**；这限定残差及需保留精度的层，不排除专家算子内部将 BF16 输入量化为 FP4。实际算子精度必须逐路径验证。
 
 ## 1. 结论表：格式 × 硬件 × 支持度
 
@@ -28,9 +32,9 @@
 | 官方 FP8（128x128 block） | **候选**：标准 FusedMoE + FP8 oracle（TRITON/MARLIN 等候选，`:vllm/.../oracle/fp8.py:105-116`）；显存靠 ngram 主机卸载压到 ~39.7GB | **支持**：标准路径或 MegaMoE（block-FP8 会自动重量化 MXFP8） | **候选**：FP8 标准路径 + `--kv-cache-dtype fp8` | §4、§6 |
 | 在线 MXFP8 `{"moe":"mxfp8"}` | 候选（docs 称非 SM100 走 w8a16 回退，`docs/features/quantization/online.md:65`） | 支持（MegaMoE SM100 可跑；w8a8） | 候选（w8a16 回退） | `docs/.../online.md:61-69` |
 | 在线 MXFP4 `{"moe":"mxfp4"}` | **候选**：默认 activation=mxfp4，Ada 无对应后端；显式 `activation:null` 才可能落到 Marlin W4A16（`online/mxfp4.py:155-197`、`oracle/mxfp4.py:505-517`） | 支持（MegaMoE MXFP4） | **候选**：显式 `--moe-backend b12x` 走 W4A16/W4A8 | §2、§6 |
-| 在线 NVFP4 `{"moe":"nvfp4"}` | 候选：Marlin W4A16 路径存在（`oracle/nvfp4.py` MARLIN，`marlin_moe.py:608-610`） | 支持（MegaMoE 需 NVFP4 checkpoint，在线配置只允许 mxfp8/mxfp4，`mega_moe.py:72`） | **推荐**：`b12x` + NVFP4 权重 | §6 |
+| 在线 NVFP4 `{"moe":"nvfp4"}` | 候选：Marlin W4A16 路径存在（`oracle/nvfp4.py` MARLIN，`marlin_moe.py:608-610`） | 候选：标准 NVFP4 oracle，具体后端及激活精度待实测 | 候选：`b12x` + NVFP4 权重，具体激活精度待核验 | §6 |
 | 在线 INT4 `int4_per_group_32` | **不可行**（CUDA 直接 NotImplementedError，`online/int4.py:192-198`） | 不可行 | 不可行 | §5 |
-| 社区 ModelOpt NVFP4 | 未验证（ModelOpt 方法 + Marlin 可能，但 Qwen4 组合未测） | 候选（MegaMoE NVFP4 可吃） | **首选数据源**：`--moe-backend b12x` | §7 |
+| 社区 ModelOpt NVFP4 | 未验证（ModelOpt 方法 + Marlin 可能，但 Qwen4 组合未测） | 候选（标准 NVFP4 oracle；不能强制 MegaMoE） | 候选：`--moe-backend b12x`，仍需 GPU 验证 | §7 |
 | 社区 compressed-tensors W4A16 | **唯一现实 4-bit 候选**（Marlin W4A16 支持 sm89；Qwen4 未验证） | 候选 | 候选（b12x W4A16） | §5、§7 |
 | 社区 GPTQ / AWQ | 未验证/高概率不可行（qwen4_exp 无专门代码，§3） | 未验证 | 未验证 | §3、§7 |
 | GGUF | vLLM 不支持 GGUF 加载（llama.cpp 生态） | — | — | 上游 vLLM 无 GGUF 权重加载器 |
@@ -70,7 +74,7 @@
 
 | 模块 | 支持的量化/格式 | 关键 file:line | 备注 |
 |---|---|---|---|
-| 路由专家（MegaMoE 路径） | BF16 / 128x128 block-FP8 / MXFP8 / MXFP4（SM100 另有 NVFP4）；在线可强制 mxfp8/mxfp4 | `nvidia/mega_moe.py:62-72`、`:108-138`、`:141-184` | block-FP8 不能直接跑，加载期重量化 MXFP8（warning，`:176-183`）；SM90 只支持 MXFP4 + block-FP8（`deep_gemm_mega_moe.py:227-238`） |
+| 路由专家（MegaMoE 路径） | BF16 / 128x128 block-FP8 / MXFP8 / MXFP4；在线可强制 mxfp8/mxfp4 | `nvidia/mega_moe.py` 的 `_SHARD_TENSORS`、`_ONLINE_FORMATS` | 固定版本的 Qwen4 MegaMoE checkpoint 格式表未列出 NVFP4；block-FP8 会在加载期重量化 MXFP8 |
 | 路由专家（标准 FusedMoE 路径） | 由 `vllm_config.quant_config` 决定，MegaMoE 之外一切走 FusedMoE 通用 oracle（FP8/MXFP4/NVFP4/WNA16…） | `nvidia/model.py:341-350`；`fused_moe/oracle/*.py` | 这是 `auto` 默认路径；Qwen4 未对任何量化格式做额外拒绝 |
 | 共享专家 | 不融合时是独立 BF16 MLP；融合时（EPLB/FSE）在线只有 MXFP4 量化器 | `mega_moe.py:9-11`；`online/base.py:138-142` | 官方 FP8 也不量化 shared_expert（`modules_to_not_convert`） |
 | QSA 注意力 | 模型 dtype 必须 BF16（`:728`）；KV 白名单 auto/bf16/fp8/fp8_e4m3/nvfp4（`:436-439`、`:728-751`）；qkv_proj 用 `without_modelopt_fp4(quant_config)`，o_proj 用原 quant_config | `nvidia/qsa.py:728-763`、`:798-812`；`nvidia/model.py:107-113` | `without_modelopt_fp4()` 只把 `modelopt_fp4` 变成 None，其它配置原样传入；QSA 有独立 FP8/NVFP4 权重路径（`nvidia/ops/qsa_fp8.py`、`qsa_nvfp4.py`） |
@@ -85,7 +89,7 @@
 | | MegaMoE 路径 | 标准 FusedMoE 路径 |
 |---|---|---|
 | 触发条件 | `vllm_config.kernel_config.moe_backend in NATIVE_MEGA_MOE_BACKENDS`（=`{"deep_gemm_mega_moe"}`，`vllm/config/kernel.py:192`；分派 `vllm/models/qwen4_exp/nvidia/model.py:341-350`） | 其余所有取值（含默认 `"auto"`，`config/kernel.py:350`） |
-| 设备门槛 | SM90 或 SM100 family（`vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py:227-238`）；SM90 仅 MXFP4 + block-FP8，SM100 支持 BF16/MXFP8/MXFP4/NVFP4（`config/kernel.py:359-360`） | 由 FusedMoE oracle 按权重/激活与设备选后端（marlin/b12x/triton/cutlass/flashinfer…） |
+| 设备门槛 | SM90 或 SM100 family（`vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py`）；固定版本 Qwen4 MegaMoE checkpoint 格式表未列出 NVFP4 | 由 FusedMoE oracle 按权重/激活与设备选后端（marlin/b12x/triton/cutlass/flashinfer…） |
 | 支持的专家格式 | `_SHARD_TENSORS = {bf16, fp8_block, mxfp8, mxfp4}`（`mega_moe.py:66-71`）；其它配置抛 `NotImplementedError`（`:108-138`） | 取决于 quant_config + oracle；Qwen4 代码不再额外限制 |
 | 在线量化 | 只接受 mxfp8 / mxfp4（`mega_moe.py:72`、`:141-184`）；block-FP8 自动重化 MXFP8（`:176-183`） | 在线 MoE 方法清单（`online/base.py:123-133`） |
 | Qwen4 额外约束 | 共享专家不融合、独立 aux stream（`mega_moe.py:9-11`）；MTP 不吃在线配置（`:9-10`） | QSA/linear_attn/hyperconnection 等自定义模块另算（§3） |
@@ -110,8 +114,8 @@
 - **设备**：`b12x` 要求 `current_platform.is_cuda() and is_device_capability_family(120)`（`vllm/model_executor/layers/fused_moe/b12x.py:581-591`）；`flashinfer_b12x` 文档写明 SM120/SM121（RTX Pro 6000 / DGX Spark，`.../experts/flashinfer_b12x_moe.py:30-43`）。
 - **b12x 权重/激活组合**（`b12x.py:612-623`）：`(MXFP4, MXFP8)`、`(MXFP4, None)`、`(NVFP4, NVFP4)`、`(NVFP4, MXFP8)`、`(NVFP4, None)`；模式表见 `:36-46`（W4A16/W4A8/NVFP4）。形状约束：`mxfp4` 要求每 rank intermediate 能被 32 整除（`:554-559`）；W4A8 要求 hidden 能被 256 整除、intermediate 能被 32 整除，且激活仅 SiLU/SiTU（`:560-576`）；不支持专家 bias（`:531`）；输入输出 dtype 仅 fp16/bf16（`:533`）；**不支持 EP/all2all，TP=1**（`:634-643`）。
 - **flashinfer_b12x**：只支持 NVFP4（`flashinfer_b12x_moe.py:43`、`:58-59`），BF16 hidden 在 kernel 内量化（`:36-37`），激活支持 SILU/GELU_TANH/RELU2_NO_MUL（`:46-50`）；**NVFP4 的 auto 选择里被排除**，需显式 `--moe-backend flashinfer_b12x`（`oracle/nvfp4.py:250-251` 注释）。
-- **Qwen4 能否接上**：能——标准路径就是 FusedMoE（`nvidia/model.py:341-350`），Qwen4 代码没有阻止 `moe_backend=b12x`；但 `auto` 不会替你选 b12x（MXFP4 的 auto 列表只有 flashinfer_trtllm/deep_gemm/marlin/batched_marlin/humming，`oracle/mxfp4.py:505-517`；b12x 仅作为显式映射存在，`:407`）。
-- **KV 必须回落 FP8**：QSA 的 NVFP4 KV 要求 SM100 family（`qsa.py:232-235`、`:298-304`），且 `cap.major ∈ (8,9,10)`（`:449-451`）→ sm120 的 major=12 直接 `NotImplementedError`。因此 sm120 只能 `--kv-cache-dtype fp8`（或 bf16）。
+- **Qwen4 能否接上**：标准路径使用 FusedMoE，`moe_backend=b12x` 是候选；实际加载、算子分派和数值正确性尚未在本项目 GPU 上验证。
+- **NVFP4 KV 的存储与计算**：固定版本中的 SM12x Triton QSA 支持 NVFP4 KV 存储，读取后解码为 FP16 再计算注意力。安装的 vLLM 必须包含相应实现；这一存储路径不能作为 FP4×FP4 attention 的证明。
 - **显存**：官方 FP8 56.03GiB 在 5090 32GB 上不可行（即使 ngram 卸载，GPU 仍约 39.7GB）；RTX PRO 6000（大显存）可考虑 FP8。5090 要靠社区 NVFP4 checkpoint（ngram nvfp4≈10.2GB + 4bit LM≈18.5GB 的估算）或进一步主机卸载。
 
 ## 7. 社区权重（HF API 快照 2026-12-05T09:39–09:44Z）
@@ -133,7 +137,9 @@
 - 检索计数：`-NVFP4` 50（上限）、`-INT4` 14、`-GPTQ` 10、`-W4A16` 30、`-AWQ` 2、`-FP8` 32；`-FP4` 与 `-MXFP4` 两次查询均连接超时 → **pending**。
 - 所有社区权重均为第三方，非 Qwen 官方；结合 §5，**不得默认 Oryn 能加载**，需按仓库 README 的 vLLM/transformers 兼容声明逐项实测。
 
-## 8. 推荐 argv 草案（全部 pending_verification）
+## 8. 历史 argv 草案（全部 pending_verification）
+
+以下命令是旧快照的研究记录，包含 FP8 KV、在线重量化等组合，不是本项目要求的 Ada INT4 / Blackwell NVFP4 严格预设。请以项目自检与本文顶部的当前版本更新为准。
 
 **sm100 B200/B300（官方 FP8 + MegaMoE MXFP8）**
 ```bash
@@ -168,7 +174,9 @@ vllm serve Qwen/Qwen4-35B-A3B-FP8 --trust-remote-code \
 
 **Ada 32GB（4080）**：FP8 39.7GB 不可行；只能 4-bit（社区 W4A16，未验证）或 ngram nvfp4 + 4-bit LM（无现成官方权重）→ 实验性质。
 
-## 9. Oryn 现状对照（file:line）
+## 9. Oryn 历史对照（旧版 file:line）
+
+下表记录取证时的历史代码，不代表当前工作分支。当前 `budian/int4.py` 已扩展为声明格式识别和候选路径报告；所有候选仍需要实际引擎与 GPU 验证。
 
 | 位置 | 现状 | 对 Qwen4 的结论 |
 |---|---|---|
@@ -188,7 +196,7 @@ vllm serve Qwen/Qwen4-35B-A3B-FP8 --trust-remote-code \
 2. Ada 48GB 上 FP8 + ngram 主机卸载的真实显存/上下文上限，以及 host-offload 的启用开关名与带宽成本。
 3. 社区 compressed-tensors W4A16 / GPTQ 权重能否被 vLLM qwen4_exp 加载（张量名映射、QSA/linear_attn 覆盖）。
 4. sm120 上 `b12x` + 社区 ModelOpt NVFP4 的端到端加载；`flashinfer_b12x` 的 FlashInfer 版本依赖。
-5. sm120 上 NVFP4 KV 的替代路径（当前 qsa.py 已拒 sm120）。
+5. sm120 上 NVFP4 KV 的实际内核运行及精度；当前实现的 attention 使用解码后的 FP16，并不满足严格 FP4×FP4 计算要求。
 6. Ada 上在线 mxfp4（显式 `activation:null`）落到 Marlin W4A16 的可行性。
 7. `ple_embedding_dtype=nvfp4` 的设置入口（`--hf-overrides text_config.ple_embedding_dtype`？）与 PLE 权重的实际来源。
 8. FP4/MXFP4 社区检索（HF API 超时）补充。
