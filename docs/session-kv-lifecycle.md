@@ -2,6 +2,10 @@
 
 > 2026-12-10 更新：CPU 状态机现在从 GPU 阶段实际结束时起算完整的 1800 秒 host 窗口；无压力、准时回收时为 T0+600 秒进入 host 阶段、T0+2400 秒到期。`enforce` 缺少真实 GPU/CPU 回收器时会拒绝启动。真实逐会话块归属、设备迁移和 GPU 实测仍未完成，默认全局代次策略并不提供这一合同。新锁定 vLLM `e6cb0014` 含 SM12x QSA NVFP4 KV 路径，取代下文历史版本对 SM12x 的否定判断。
 
+> 2026-12-11 更新：新增未接线的 CPU 逐键失效原语 `budian/session_kv_cpu.py`。它只接受固定哈希的原生 manager/LRU、调用方提供的独占归属判断，以及空闲、已就绪、无租约的块；调用方必须已持有原生锁。测试执行了从固定源码提取的 `_invalidate` 函数，但其 policy、chunk 和锁环境均为测试替身。这不代表真实 manager 集成、GPU 回收或空闲 sweep 已完成。
+
+> 同轮增加未接线的 `budian/session_kv_gpu.py`：对 GPU 块校验完整别名快照、引用、未物化状态和调用方提供的独占归属/CPU 副本/传输保护判断，再调用固定哈希的 `BlockPool.evict_blocks`。测试使用上游方法主体和合成块，不能证明实际调度与传输时序；块归属采集、回收器绑定和空闲 sweep 仍未实现。
+
 > **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
 
 > 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
