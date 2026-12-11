@@ -1019,3 +1019,39 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
                 result = preflight(config)
             self.assertTrue(any('PLE loader does not support' in item for item in result['problems']))
             self.assertTrue(any('INT4 preset requires' in item for item in result['problems']))
+
+    def test_oryn_rejects_sm12_qsa_fp16_arithmetic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.quantized_model(root, {
+                'quant_method': 'modelopt', 'quantization': {'quant_algo': 'NVFP4'}})
+            config = Config(evidence_path=str(root / 'missing-evidence.json'), model_identity='oryn')
+            config.repository.path = str(model)
+            with patch('budian.runtime.detect', return_value=self.hardware('12.0')):
+                result = preflight(config)
+            self.assertTrue(any('decodes NVFP4 KV to FP16' in p for p in result['problems']))
+            self.assertFalse(result['ready'])
+
+    def test_oryn_rejects_w4a16_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.quantized_model(root, {'quant_method': 'awq', 'bits': 4})
+            config = Config(evidence_path=str(root / 'missing-evidence.json'), model_identity='oryn')
+            config.repository.path = str(model)
+            with patch('budian.runtime.detect', return_value=self.hardware('8.9')):
+                result = preflight(config)
+            self.assertTrue(any('W4A16 checkpoint' in p for p in result['problems']))
+            self.assertFalse(result['ready'])
+
+    def test_oryn_rejects_unverified_sm100_arithmetic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.quantized_model(root, {
+                'quant_method': 'modelopt', 'quantization': {'quant_algo': 'NVFP4'}})
+            config = Config(evidence_path=str(root / 'missing-evidence.json'), model_identity='oryn')
+            config.repository.path = str(model)
+            with patch('budian.runtime.detect', return_value=self.hardware('10.0')):
+                result = preflight(config)
+            self.assertTrue(any('4-bit trunk and KV arithmetic is not verified' in p
+                                for p in result['problems']))
+            self.assertFalse(result['ready'])

@@ -88,8 +88,12 @@ def _components(quant):
     algo = algo.upper() if isinstance(algo, str) else None
     if algo:
         bits = 4 if "4" in algo else (8 if "8" in algo else None)
+        # NVFP4 alone describes the recipe, not the arithmetic selected by a
+        # mixed-precision per-layer dispatcher or a particular kernel.
+        activation_bits = 16 if 'W4A16' in algo else None
         return {"quant_algo": algo, "bits": bits, "strategy": None, "group_size": None,
-                "activation_bits": None, "format": str(recipe.get("quant_format") or quant.get("format") or "")}
+                "activation_bits": activation_bits,
+                "format": str(recipe.get("quant_format") or quant.get("format") or "")}
     groups = quant.get("config_groups")
     weights = activations = None
     strategy = group_size = None
@@ -176,6 +180,8 @@ def _classify(quant):
     bits = 4 if fmt in ("INT4", "W4A16", "W4A4", "NVFP4", "MXFP4", "FP4", "INT4_ONLINE") else 8
     return {"format": fmt, "method": method or "unknown", "bits": bits,
             "group_size": components["group_size"], "strategy": components["strategy"],
+            "activation_bits": (16 if method in ('awq', 'gptq') or fmt == 'W4A16'
+                                else components['activation_bits']),
             "online": method == "online" or fmt == "INT4_ONLINE"}
 
 
@@ -199,6 +205,7 @@ def declared(config):
     result = {
         "format": classified["format"], "method": classified["method"],
         "bits": classified["bits"], "group_size": classified["group_size"],
+        "activation_bits": classified["activation_bits"],
         "kernel_selection": "native_vllm_mixed_precision_dispatch",
         "verified": False,
         "note": "declared format only; vLLM must validate shapes, packing, scales, "

@@ -55,7 +55,7 @@ oryn serve /path/to/model --model-identity oryn --served-model-name budian --aut
 | 像 vLLM 一样启动 | `oryn serve`；监听、上下文、并发、显存均可配置，也支持后台生命周期 |
 | 接入已有客户端 | OpenAI Chat/Responses、Anthropic Messages，处理常见 SDK 字段差异 |
 | 使用自己的权重 | 本地或远程仓库、下载前连通性探测、LoRA 映射合并与转换 |
-| 选择精度 | Blackwell 可选原生 NVFP4 权重与 NVFP4 KV；Ada 的 INT4 KV / PLE 仍待接入；支持按模型声明选择其他格式 |
+| 选择精度 | Blackwell 可选择 NVFP4 权重与 NVFP4 KV；Ada 的 INT4 KV / PLE 仍待接入；量化存储不代表运算一定使用 4 位，见下方限制 |
 | 消费级 GPU | 针对 Ada / Blackwell 选择引擎路径，实际加载和吞吐仍需对应硬件和权重验证。见 [硬件矩阵](docs/qwen4-hardware-matrix.md) |
 | 数据留存 | 默认 ZDR；`data_retention` 才写请求日志，内存 KV 可单独关闭 |
 | 本地前置判断 | 可选 decider，不调用分类 API；超时默认放行 |
@@ -102,6 +102,8 @@ Anthropic SDK 的 base URL 填 `http://127.0.0.1:6006`，OpenAI SDK 填 `http://
 ## 缓存、MTP 与决策
 
 - Qwen4 的 PLE 表默认通过 vLLM `engram_config.cpu_offload` 驻留主机 RAM，主干不启用权重 CPU offload。CPU KV 池在启用时会预留 PLE 表所需内存；实际容量取决于权重格式、可用 RAM 和 `/dev/shm`。
+- 固定 vLLM 的 SM12x QSA 路径会将 NVFP4 KV 解码为 FP16 后计算 attention；NVFP4 MoE 也可能选择不同的激活精度或回退内核。Oryn 严格预设会拒绝已知不满足 4 位计算要求的路径，不能仅凭权重或 KV 格式声称原生 4 位运算已验证。PLE 是查表操作，固定引擎会将选中行解码为激活精度。
+- 其他引擎已有相关合并实现，例如 [LeanSonic QSA prefill](https://github.com/tjm8874/LeanSonic/pull/743) 的 FP8×FP4 Q·K 和 FP16 P·V，以及 [qwengine INT4 PLE](https://github.com/satellitedown/qwengine/pull/15) 的 INT4 表和 BF16 解码；这些内核尚未接入本项目固定的 vLLM。
 - 默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 才落请求日志，`--no-kv-retention` 关闭 KV 保留。
 - 逐会话 KV 三态为 `off / observe / enforce`；`observe` 只记录计划，`enforce` 因缺少 GPU 块归属与 CPU 逐 key 回收而拒绝启动。CPU 状态机的目标为 GPU 空闲 10 分钟后进入 RAM 阶段，再保留 30 分钟；真实迁移尚未实现，默认全局周期回收不提供逐会话保证。CPU KV 池默认关闭，需显式设置 `cpu_kv_cache_gib` 才能使用主机缓存。
 - MTP 按模型结构、权重组和已装 vLLM 的加载器能力自动选择。Qwen4 使用固定深度 MTP：声明 1 层，默认 `num_speculative_tokens=3` 且 `index_share_for_mtp_iteration=true`（来自官方 recipe）；**Qwen4/QSA 默认不参与 adaptive verification**，原因 `qsa_pending_verification`，实机验证前不开启。hybrid/GDN 的其他模型同样固定深度。见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)。

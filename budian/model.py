@@ -131,6 +131,7 @@ def native_loading(directory, config=None):
     elif fmt == "NVFP4" and method == "compressed-tensors":
         loader = "compressed-tensors"
     accepted = {"format": fmt, "loader": loader,
+                "activation_bits": classified['activation_bits'],
                 "explicit_loader_required": loader is not None and not embedded,
                 "supported": True, "reason": "declared_native_format_pending_gpu_validation",
                 "status": "reserved_unverified"}

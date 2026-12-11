@@ -299,6 +299,12 @@ def preflight(config):
         problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
     if qwen4_target and config.activation_dtype != 'bfloat16':
         problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
+    if qwen4_target and config.model_identity == 'oryn':
+        problems.append('strict Oryn native 4-bit trunk and KV arithmetic is not verified in the pinned engine')
+    if (qwen4_target and config.model_identity == 'oryn' and kv_dtype == 'nvfp4'
+            and any(str(gpu.get('compute_capability', '')).startswith('12.')
+                    for gpu in execution.get('selected_gpus', []))):
+        problems.append('strict Oryn native FP4 compute is unavailable: the pinned SM12x QSA kernel decodes NVFP4 KV to FP16 before attention arithmetic')
     ple_dtype = (report.get('ple_embedding_dtype') or report.get('text_config', {}).get('ple_embedding_dtype') or
                  (report.get('native_loading') or {}).get('ple_embedding_dtype'))
     if qwen4_target and ple_dtype not in (None, 'nvfp4', 'float8_e4m3fn'):
@@ -329,10 +335,13 @@ def preflight(config):
         capability = gpus[0].get("compute_capability") if gpus else None
         quantization_route = four_bit_route(
             metadata, capability, tensor_parallel_size=config.tensor_parallel_size)
-        if (config.kv_cache_dtype == 'auto' and isinstance(metadata, dict)
+        if ((config.kv_cache_dtype == 'auto' or config.model_identity == 'oryn') and isinstance(metadata, dict)
                 and metadata.get('format') in ('INT4', 'W4A16')
                 and any(str(gpu.get('compute_capability')) == '8.9' for gpu in gpus)):
-            problems.append('Ada INT4 preset requires Qwen4 QSA INT4 KV support, which the pinned engine does not provide; choose a supported KV dtype explicitly')
+            problems.append('Ada INT4 preset requires Qwen4 QSA INT4 KV support, which the pinned engine does not provide')
+        if (config.model_identity == 'oryn' and isinstance(metadata, dict)
+                and metadata.get('bits') == 4 and metadata.get('activation_bits') == 16):
+            problems.append('strict Oryn native 4-bit compute is unavailable for this W4A16 checkpoint: its activations use 16-bit arithmetic')
         if quantization_route["supported"]:
             capability_warnings.append(
                 "quantization_route_pending_verification: declared %s on capability %s maps to %s "
