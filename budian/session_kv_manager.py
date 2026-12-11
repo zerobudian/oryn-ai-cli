@@ -35,6 +35,7 @@ chunk, and this module does not claim session support for Mamba state.
 import inspect
 import logging
 import math
+from collections import deque
 
 from .session_kv import SESSION_KEY
 from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
@@ -130,6 +131,9 @@ class SessionAwareManager:
         self._native_complete_success = _accepts_keyword(native.complete_store, 'success')
         self._pending = {}
         self._finished = {}
+        # Loads can finish after on_request_finished. Keep their exact record
+        # until completion, independently of the bounded finished-ID cache.
+        self._load_pins = {}
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
@@ -189,6 +193,8 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if not isinstance(req_id, str) or not req_id:
             raise ValueError('req_context must carry a request id')
+        if req_id in self._load_pins:
+            raise ValueError('request id cannot be reused while a load is in flight')
         self._finished.pop(req_id, None)
         self._tracker.start(req_id, self.session(req_context), self._clock())
         return self._native.on_new_request(req_context)
@@ -266,13 +272,24 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if req_id is None:
             return
-        # A completed load always releases the pin, even when the transfer
-        # failed; only a successful load proves the keys are resident.
-        self._tracker.unpin(req_id)
+        pending = self._load_pins.get(req_id)
+        if not pending:
+            return
+        digest, record = pending.popleft()
+        if not pending:
+            del self._load_pins[req_id]
         self._counters['completed_loads'] += 1
+        # A rotation or explicit forget may have replaced the record. Never
+        # unpin or claim keys for a newer session with a reused request ID.
+        if digest is None or self._tracker.registry.get(digest) is not record:
+            return
+        self._tracker.registry.unpin(digest, self._clock())
         if success:
-            self._buffer(req_id, keys)
-            self._flush(req_id)
+            owned = self._owned_keys(keys)
+            if owned:
+                self._tracker.registry.touch(digest, keys=owned, now=self._clock())
+                if self._tracker.digest_for(req_id) != digest:
+                    self._counters['late_completions'] += 1
 
     def _record_store(self, keys, req_context):
         req_id = getattr(req_context, 'req_id', None)
@@ -332,14 +349,19 @@ class SessionAwareManager:
         if self._mode == 'off':
             return self._native.prepare_load(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
+        digest = self._tracker.digest_for(req_id) if req_id is not None else None
+        record = self._tracker.registry.get(digest) if digest is not None else None
         if req_id is not None:
             self._tracker.pin(req_id)
         try:
-            return self._native.prepare_load(keys, req_context)
+            result = self._native.prepare_load(keys, req_context)
         except BaseException:
             if req_id is not None:
                 self._tracker.unpin(req_id)
             raise
+        if req_id is not None:
+            self._load_pins.setdefault(req_id, deque()).append((digest, record))
+        return result
 
     def complete_load(self, keys, req_context):
         keys = tuple(keys)

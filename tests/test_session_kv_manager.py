@@ -772,6 +772,47 @@ class LateCompletionTests(unittest.TestCase):
         self.assertEqual(tuple(self.registry.get(digest).offload_keys), (b'late',))
         self.assertEqual(self.manager.stats()['late_completions'], 1)
 
+    def test_load_after_finish_releases_original_record_pin(self):
+        ctx = context()
+        self.manager.on_new_request(ctx)
+        digest = self.tracker.digest('s1')
+        self.manager.prepare_load((b'load',), ctx)
+        self.manager.on_request_finished(ctx)
+        self.manager.on_step_end(SimpleNamespace(transfers=(completed((b'load',), ctx),)))
+        self.assertEqual(self.registry.get(digest).pins, 0)
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), (b'load',))
+
+    def test_request_id_cannot_be_reused_until_late_load_finishes(self):
+        old = context(session='s1')
+        self.manager.on_new_request(old)
+        self.manager.prepare_load((b'old',), old)
+        self.manager.on_request_finished(old)
+        new = context(session='s2')
+        with self.assertRaisesRegex(ValueError, 'load is in flight'):
+            self.manager.on_new_request(new)
+        self.manager.on_step_end(SimpleNamespace(transfers=(completed((b'old',), old),)))
+        old_record = self.registry.get(self.tracker.digest('s1'))
+        self.manager.on_new_request(new)
+        self.manager.prepare_load((b'new',), new)
+        new_record = self.registry.get(self.tracker.digest('s2'))
+        self.assertEqual(old_record.pins, 0)
+        self.assertEqual(tuple(old_record.offload_keys), (b'old',))
+        self.assertEqual(new_record.pins, 1)
+        self.assertEqual(tuple(new_record.offload_keys), ())
+
+    def test_late_load_does_not_touch_recreated_session_record(self):
+        ctx = context()
+        self.manager.on_new_request(ctx)
+        digest = self.tracker.digest('s1')
+        self.manager.prepare_load((b'old',), ctx)
+        self.manager.on_request_finished(ctx)
+        self.registry.forget(digest)
+        self.registry.begin(digest, now=1)
+        self.registry.pin(digest)
+        self.manager.on_step_end(SimpleNamespace(transfers=(completed((b'old',), ctx),)))
+        self.assertEqual(self.registry.get(digest).pins, 1)
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), ())
+
     def test_a_late_completion_for_an_unknown_session_is_ignored(self):
         ctx = context(session=None)  # isolated request: no session record exists
         self.manager.on_new_request(ctx)
