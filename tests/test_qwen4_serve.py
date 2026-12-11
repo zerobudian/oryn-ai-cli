@@ -890,6 +890,35 @@ class Qwen4CapabilityWarningTests(unittest.TestCase):
 
 
 class Qwen4AutoFitCliTests(unittest.TestCase):
+    def test_failed_first_serve_keeps_adaptive_default_for_retry(self):
+        from test_core import fixture
+        from budian.cli import main
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            path = root / 'service.json'
+            argv = ['oryn', 'serve', str(model), '--config', str(path)]
+            with patch('sys.argv', argv), patch('budian.cli.selected', return_value='vllm'), \
+                 patch('budian.cli.preflight', return_value={'ready': False}), \
+                 patch('builtins.print'):
+                with self.assertRaises(SystemExit):
+                    main()
+            initial = json.loads(path.read_text())
+            self.assertTrue(initial['auto_fit_context'])
+            self.assertEqual(initial['max_model_len'], CONTEXT_LIMIT)
+            fake = {'ready': True, 'verification_status': 'unverified', 'warnings': []}
+            with patch('sys.argv', argv), patch('budian.cli.selected', return_value='vllm'), \
+                 patch('budian.cli.preflight', return_value=fake), \
+                 patch('budian.worker.run', new_callable=AsyncMock), \
+                 patch('builtins.print'), patch.dict(os.environ, {'BUDIAN_API_KEY': 'fixture-key'}):
+                main()
+            retried = json.loads(path.read_text())
+            self.assertTrue(retried['auto_fit_context'])
+            self.assertEqual(retried['max_model_len'], CONTEXT_LIMIT)
+
     def run_fresh_serve(self, model_path, *extra_args):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "service.json"

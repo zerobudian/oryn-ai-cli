@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import httpx
 
-from budian.config import Config
+from budian.config import Config, NATIVE_CONTEXT_CEILING
 from budian.model_profile import TARGET_MODEL
 from budian.service_profile import profile
 
@@ -49,6 +49,16 @@ def qwen4_checkpoint_config():
 
 
 class ServiceProfileTests(unittest.IsolatedAsyncioTestCase):
+    def test_context_policy_reports_explicit_native_ceiling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'config.json').write_text(json.dumps({'model_type': 'synthetic'}))
+            config = Config(max_model_len=NATIVE_CONTEXT_CEILING)
+            config.repository.path = directory
+            context = profile(config)['context']
+            self.assertEqual(context['target_tokens'], NATIVE_CONTEXT_CEILING)
+            self.assertEqual(context['policy_ceiling_tokens'], NATIVE_CONTEXT_CEILING)
+
     @unittest.skipIf(create_app is None, 'gateway stack unavailable: %s' % _GATEWAY_IMPORT_ERROR)
     async def test_startup_summary_and_api_are_content_free_and_not_read_per_request(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, BUDIAN_API_KEY='test-key'):

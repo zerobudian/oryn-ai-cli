@@ -30,7 +30,16 @@ def serve(args):
     fresh = not path.exists()
     if fresh:
         path.parent.mkdir(parents=True, exist_ok=True)
-        Config().save(path)
+        initial = Config()
+        # Persist fresh vLLM defaults before any fetch or preflight can fail.
+        # Otherwise the retry sees an existing file and silently falls back to
+        # the dataclass's legacy fixed 32K context instead of adaptive 384K.
+        requested_backend = args.backend or initial.inference_backend
+        initial.inference_backend = requested_backend
+        if selected(initial) == 'vllm':
+            initial.max_model_len, initial.auto_fit_context = CONTEXT_LIMIT, True
+        initial.inference_backend = 'auto'
+        initial.save(path)
     config = load(path)
     for argument, field in (("host", "host"), ("port", "port"), ("backend_port", "backend_port"),
                             ("served_model_name", "served_model_name"), ("dtype", "activation_dtype"),
