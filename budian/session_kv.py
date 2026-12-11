@@ -8,7 +8,8 @@ Invariants (see docs/session-kv-lifecycle.md):
   * active references and load/store windows are never planned for eviction;
   * claims from an older generation are dropped, never acted on;
   * a failed eviction keeps the record due instead of advancing its clock;
-  * no plaintext session value, token or content hash is stored.
+  * no plaintext session value or token is stored; optional prefix-hash alias
+    snapshots are memory-only and excluded from repr, metrics and logs.
 """
 from dataclasses import dataclass, field
 import math
@@ -31,17 +32,20 @@ def _finite(name, value):
 class BlockClaim:
     """A physical block reported by the connector.
 
-    The pinned ``BlockPool.evict_blocks`` removes every alias of a block id,
-    so no per-alias bookkeeping is needed here.
+    The optional snapshot captures all aliases at observation time. It is
+    retained only in memory and must never be emitted in logs or metrics.
     """
     block_id: int
     generation: int
+    aliases: frozenset = field(default_factory=frozenset, repr=False)
 
     def __post_init__(self):
         if type(self.block_id) is not int or self.block_id < 0:
             raise ValueError('block_id must be a non-negative integer')
         if type(self.generation) is not int or self.generation < 0:
             raise ValueError('generation must be a non-negative integer')
+        if not isinstance(self.aliases, frozenset):
+            raise ValueError('aliases must be an immutable snapshot')
 
 
 @dataclass
@@ -159,6 +163,12 @@ class SessionKVRegistry:
 
     def get(self, digest):
         return self._records.get(digest)
+
+    def remaining_claim_capacity(self, limit):
+        """Bound all sessions' in-memory GPU alias snapshots together."""
+        if type(limit) is not int or limit < 0:
+            raise ValueError('claim capacity must be a non-negative integer')
+        return max(0, limit - sum(len(record.claims) for record in self._records.values()))
 
     def begin(self, digest, now=None):
         """Start a request. Returns the record so callers can read deadlines."""

@@ -149,6 +149,11 @@ class SessionRequestTracker:
         """Distinguish an isolated active request from an unknown request."""
         return req_id in self._requests
 
+    def invalidate_all(self):
+        """Forget request bindings after the native cache generation resets."""
+        self._requests.clear()
+        self._started.clear()
+
     def stats(self):
         return {'active_requests': len(self._requests), **dict(self._counters)}
 

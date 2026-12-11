@@ -129,6 +129,9 @@ class HostKVTests(unittest.TestCase):
     def test_session_kv_mode_selects_the_out_of_tree_spec(self):
         memory = {'shm_filesystem': 'tmpfs', 'total_bytes': 100 * GIB, 'available_bytes': 90 * GIB, 'shm_free_bytes': 80 * GIB}
         config = Config(retention='kv', cpu_kv_cache_gib=8, session_kv_mode='observe').validate()
+        transfer = plan(config, memory)['engine_options']['kv_transfer_config']
+        self.assertEqual(transfer['kv_connector'], 'SessionKVObservingConnector')
+        self.assertEqual(transfer['kv_connector_module_path'], 'budian.session_kv_connector')
         extra = plan(config, memory)['engine_options']['kv_transfer_config']['kv_connector_extra_config']
         self.assertEqual(extra['spec_name'], 'SessionKVOffloadingSpec')
         self.assertEqual(extra['spec_module_path'], 'budian.session_kv_spec')

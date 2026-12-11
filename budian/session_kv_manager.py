@@ -496,6 +496,36 @@ class SessionAwareManager:
                     while len(self._finished) > FINISHED_DIGEST_LIMIT:
                         self._finished.pop(next(iter(self._finished)))
 
+    def observe_finished_blocks(self, req_id, kv_manager, block_groups):
+        """Observe still-bound GPU blocks; caller holds the native lock.
+
+        This is only an alias snapshot, not proof of exclusive ownership or
+        completed CPU transfer. It must never enable enforce by itself.
+        """
+        if self._mode != 'observe':
+            return 0
+        digest = self._tracker.digest_for(req_id) or self._finished.get(req_id)
+        record = self._tracker.registry.get(digest) if digest is not None else None
+        if record is None:
+            return 0
+        from .session_kv_capture import MAX_CLAIMS, capture_finished_blocks
+        capacity = self._tracker.registry.remaining_claim_capacity(MAX_CLAIMS)
+        claims = capture_finished_blocks(kv_manager, block_groups, self._skip_groups,
+                                         self._tracker.registry.generation, max_claims=capacity)
+        if claims:
+            self._tracker.registry.touch(digest, claims=claims, now=self._clock())
+        return len(claims)
+
+    def reset_cache(self):
+        """Invalidate observed claims whenever native cache reset is attempted."""
+        try:
+            return self._native.reset_cache()
+        finally:
+            self._tracker.registry.rotate(self._tracker.registry.generation + 1)
+            self._tracker.invalidate_all()
+            self._pending.clear()
+            self._finished.clear()
+
     def on_schedule_end(self, context):
         result = self._native.on_schedule_end(context)
         if self._mode == 'off':

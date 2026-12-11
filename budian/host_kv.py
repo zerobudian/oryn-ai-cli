@@ -137,10 +137,14 @@ def plan(config, memory=None):
     budget = cap if config.cpu_kv_cache_gib is None else gib_bytes(config.cpu_kv_cache_gib)
     if budget < GIB or budget > cap:
         raise ValueError('CPU KV pool must fit RAM/cgroup and /dev/shm with reserve, minimum 1 GiB; enlarge shm or reduce the budget')
+    connector = {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
+                 'kv_connector_extra_config': _connector_config(config, budget)}
+    if config.session_kv_mode == 'observe':
+        connector.update(kv_connector='SessionKVObservingConnector',
+                         kv_connector_module_path='budian.session_kv_connector')
     return {'enabled': True, 'cpu_bytes': budget, 'reserved_ple_bytes': ple_bytes,
             'storage_medium': 'ram_backed_shm' if memory.get('shm_filesystem') in ('tmpfs', 'ramfs') else 'shm_unverified',
-            'engine_options': {'kv_transfer_config': {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
-                'kv_connector_extra_config': _connector_config(config, budget)}},
+            'engine_options': {'kv_transfer_config': connector},
             'gpu_cycle_seconds': config.gpu_kv_cycle_seconds, 'host_cycle_seconds': config.host_kv_cycle_seconds,
             'semantics': 'native block offload/load and LRU, bounded pool with global generation cleanup'}
 
