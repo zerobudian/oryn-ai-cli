@@ -122,6 +122,13 @@ class ManagerTests(unittest.TestCase):
         self.assertIsNone(self.tracker.digest_for('r1'))
         self.assertEqual(self.registry.stats()['records'], 0)
 
+    def test_native_new_request_failure_releases_session_reference(self):
+        self.native.raise_on = 'on_new_request'
+        with self.assertRaises(OSError):
+            self.manager.on_new_request(context())
+        self.assertEqual(self.tracker.stats()['active_requests'], 0)
+        self.assertFalse(self.registry.get(self.tracker.digest('s1')).busy)
+
     def test_lookup_hits_touch_the_session_and_misses_do_not(self):
         self.manager.on_new_request(context())
         self.manager.lookup('k1', context())
@@ -433,6 +440,7 @@ class FakeStepNative:
         self.lock = threading.Lock()
         self.commit_result = {b'k1': SimpleNamespace(name='HOST')}
         self.step_result = SimpleNamespace(pending=False, events=[], stats=None)
+        self.store_result = 'prepare_store-result'
 
     def on_new_request(self, context):
         self.calls.append(('on_new_request', (context,)))
@@ -450,7 +458,7 @@ class FakeStepNative:
 
     def prepare_store(self, keys, context, *, trigger):
         self.calls.append(('prepare_store', (tuple(keys), context, trigger)))
-        return 'prepare_store-result'
+        return self.store_result
 
     def complete_store(self, keys, context, *, trigger, success=True):
         self.calls.append(('complete_store', (tuple(keys), context, trigger, success)))
@@ -538,6 +546,10 @@ class StepProtocolTests(unittest.TestCase):
         digest = self.tracker.digest('s1')
         self.manager.prepare_load((b'load',), ctx)
         self.assertEqual(self.registry.get(digest).pins, 1)
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'store'])
+        self.manager.prepare_store((b'store',), ctx, trigger='ON_COMPUTE')
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'failed'])
+        self.manager.prepare_store((b'failed',), ctx, trigger='ON_HANDOFF')
         step_context = SimpleNamespace(transfers=(
             completed((b'load',), ctx),
             completed((b'store',), ctx, trigger='ON_COMPUTE'),
@@ -549,7 +561,7 @@ class StepProtocolTests(unittest.TestCase):
         self.assertEqual(record.pins, 0)
         self.assertEqual(tuple(record.offload_keys), (b'load', b'store'))
         self.assertEqual(self.manager.stats()['completed_loads'], 1)
-        self.assertEqual(self.manager.stats()['completed_stores'], 1)
+        self.assertEqual(self.manager.stats()['completed_stores'], 2)
 
     def test_a_failed_load_releases_the_pin_without_claiming_the_keys(self):
         ctx = context()
@@ -764,6 +776,8 @@ class LateCompletionTests(unittest.TestCase):
         ctx = context()
         self.manager.on_new_request(ctx)
         digest = self.tracker.digest('s1')
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'late'])
+        self.manager.prepare_store((b'late',), ctx, trigger='ON_COMPUTE')
         self.manager.on_request_finished(ctx)
         self.assertIsNone(self.tracker.digest_for('r1'))
         self.manager.on_step_end(SimpleNamespace(transfers=(
@@ -771,6 +785,58 @@ class LateCompletionTests(unittest.TestCase):
         )))
         self.assertEqual(tuple(self.registry.get(digest).offload_keys), (b'late',))
         self.assertEqual(self.manager.stats()['late_completions'], 1)
+
+    def test_out_of_order_and_failed_stores_release_only_their_own_pins(self):
+        ctx = context()
+        self.manager.on_new_request(ctx)
+        digest = self.tracker.digest('s1')
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'a'])
+        self.manager.prepare_store((b'a',), ctx, trigger='ON_COMPUTE')
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'b'])
+        self.manager.prepare_store((b'b',), ctx, trigger='ON_COMPUTE')
+        self.manager.on_request_finished(ctx)
+        self.assertEqual(self.registry.get(digest).pins, 2)
+        self.manager.on_step_end(SimpleNamespace(transfers=(
+            completed((b'b',), ctx, trigger='ON_COMPUTE', success=False),)))
+        self.assertEqual(self.registry.get(digest).pins, 1)
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), ())
+        self.manager.on_step_end(SimpleNamespace(transfers=(
+            completed((b'a',), ctx, trigger='ON_COMPUTE'),)))
+        self.assertEqual(self.registry.get(digest).pins, 0)
+        self.assertEqual(tuple(self.registry.get(digest).offload_keys), (b'a',))
+
+    def test_duplicate_old_store_cannot_unpin_reused_request_id(self):
+        old = context(session='s1')
+        self.manager.on_new_request(old)
+        self.native.store_result = SimpleNamespace(keys_to_store=[b'same'])
+        self.manager.prepare_store((b'same',), old, trigger='ON_COMPUTE')
+        self.manager.on_request_finished(old)
+        new = context(session='s2')
+        with self.assertRaisesRegex(ValueError, 'transfer is in flight'):
+            self.manager.on_new_request(new)
+        old_completion = completed((b'same',), old, trigger='ON_COMPUTE')
+        self.manager.on_step_end(SimpleNamespace(transfers=(old_completion,)))
+        self.manager.on_new_request(new)
+        self.manager.prepare_store((b'same',), new, trigger='ON_COMPUTE')
+        self.manager.on_step_end(SimpleNamespace(transfers=(old_completion,)))
+        new_record = self.registry.get(self.tracker.digest('s2'))
+        self.assertEqual(new_record.pins, 1)
+        self.assertEqual(tuple(new_record.offload_keys), ())
+
+    def test_duplicate_old_load_cannot_unpin_reused_request_id(self):
+        old = context(session='s1')
+        self.manager.on_new_request(old)
+        self.manager.prepare_load((b'same',), old)
+        self.manager.on_request_finished(old)
+        old_completion = completed((b'same',), old)
+        self.manager.on_step_end(SimpleNamespace(transfers=(old_completion,)))
+        new = context(session='s2')
+        self.manager.on_new_request(new)
+        self.manager.prepare_load((b'same',), new)
+        self.manager.on_step_end(SimpleNamespace(transfers=(old_completion,)))
+        new_record = self.registry.get(self.tracker.digest('s2'))
+        self.assertEqual(new_record.pins, 1)
+        self.assertEqual(tuple(new_record.offload_keys), ())
 
     def test_load_after_finish_releases_original_record_pin(self):
         ctx = context()
@@ -788,7 +854,7 @@ class LateCompletionTests(unittest.TestCase):
         self.manager.prepare_load((b'old',), old)
         self.manager.on_request_finished(old)
         new = context(session='s2')
-        with self.assertRaisesRegex(ValueError, 'load is in flight'):
+        with self.assertRaisesRegex(ValueError, 'transfer is in flight'):
             self.manager.on_new_request(new)
         self.manager.on_step_end(SimpleNamespace(transfers=(completed((b'old',), old),)))
         old_record = self.registry.get(self.tracker.digest('s1'))

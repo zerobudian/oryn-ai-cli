@@ -134,6 +134,9 @@ class SessionAwareManager:
         # Loads can finish after on_request_finished. Keep their exact record
         # until completion, independently of the bounded finished-ID cache.
         self._load_pins = {}
+        # Store jobs may finish out of order. The scheduler completes the
+        # deduplicated accepted key set and trigger returned by prepare_store.
+        self._store_pins = {}
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
@@ -193,11 +196,18 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if not isinstance(req_id, str) or not req_id:
             raise ValueError('req_context must carry a request id')
-        if req_id in self._load_pins:
-            raise ValueError('request id cannot be reused while a load is in flight')
+        if (any(key[0] == req_id for key in self._load_pins)
+                or any(key[0] == req_id for key in self._store_pins)):
+            raise ValueError('request id cannot be reused while a transfer is in flight')
         self._finished.pop(req_id, None)
+        already_active = self._tracker.is_active(req_id)
         self._tracker.start(req_id, self.session(req_context), self._clock())
-        return self._native.on_new_request(req_context)
+        try:
+            return self._native.on_new_request(req_context)
+        except BaseException:
+            if not already_active:
+                self._tracker.finish(req_id, self._clock())
+            raise
 
     def _owned_keys(self, keys):
         """Drop keys of groups whose chunks are not session-owned token KV.
@@ -272,12 +282,13 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if req_id is None:
             return
-        pending = self._load_pins.get(req_id)
+        job = self._load_job(req_context)
+        pending = self._load_pins.get(job)
         if not pending:
             return
-        digest, record = pending.popleft()
+        digest, record, _context = pending.popleft()
         if not pending:
-            del self._load_pins[req_id]
+            del self._load_pins[job]
         self._counters['completed_loads'] += 1
         # A rotation or explicit forget may have replaced the record. Never
         # unpin or claim keys for a newer session with a reused request ID.
@@ -291,13 +302,42 @@ class SessionAwareManager:
                 if self._tracker.digest_for(req_id) != digest:
                     self._counters['late_completions'] += 1
 
-    def _record_store(self, keys, req_context):
+    @staticmethod
+    def _store_job(req_context, keys, trigger):
+        # The pinned scheduler carries the same ReqContext object to the
+        # completion. Its identity prevents a duplicate late completion from
+        # consuming an identically named newer request's transfer.
+        return req_context.req_id, id(req_context), trigger, frozenset(keys)
+
+    def _load_job(self, req_context):
+        return req_context.req_id, id(req_context) if self._step_protocol else None
+
+    def _record_store(self, keys, req_context, *, trigger=None, success=True):
         req_id = getattr(req_context, 'req_id', None)
         if req_id is None:
             return
         self._counters['completed_stores'] += 1
-        self._buffer(req_id, keys)
-        self._flush(req_id)
+        job = self._store_job(req_context, keys, trigger)
+        pending = self._store_pins.get(job)
+        if pending:
+            digest, record, _context = pending.popleft()
+            if not pending:
+                del self._store_pins[job]
+            if digest is None or self._tracker.registry.get(digest) is not record:
+                return
+            self._tracker.registry.unpin(digest, self._clock())
+            if success:
+                owned = self._owned_keys(keys)
+                if owned:
+                    self._tracker.registry.touch(digest, keys=owned, now=self._clock())
+                    if self._tracker.digest_for(req_id) != digest:
+                        self._counters['late_completions'] += 1
+            return
+        # Old manager versions and synthetic wrappers may not expose accepted
+        # keys at prepare time. Never invent ownership for unmatched v1 jobs.
+        if success and not self._step_protocol:
+            self._buffer(req_id, keys)
+            self._flush(req_id)
 
     def lookup(self, key, req_context):
         result = self._native.lookup(key, req_context)
@@ -360,7 +400,8 @@ class SessionAwareManager:
                 self._tracker.unpin(req_id)
             raise
         if req_id is not None:
-            self._load_pins.setdefault(req_id, deque()).append((digest, record))
+            job = self._load_job(req_context)
+            self._load_pins.setdefault(job, deque()).append((digest, record, req_context))
         return result
 
     def complete_load(self, keys, req_context):
@@ -386,7 +427,19 @@ class SessionAwareManager:
             kwargs['drain'] = drain
         elif drain:
             raise ValueError('native offloading manager does not support draining stores')
-        return self._native.prepare_store(keys, req_context, **kwargs)
+        result = self._native.prepare_store(keys, req_context, **kwargs)
+        if self._mode != 'off' and result is not None:
+            accepted = getattr(result, 'keys_to_store', None)
+            req_id = getattr(req_context, 'req_id', None)
+            if accepted and req_id is not None:
+                accepted = tuple(dict.fromkeys(accepted))
+                digest = self._tracker.digest_for(req_id)
+                record = self._tracker.registry.get(digest) if digest is not None else None
+                if digest is not None:
+                    self._tracker.registry.pin(digest)
+                job = self._store_job(req_context, accepted, trigger)
+                self._store_pins.setdefault(job, deque()).append((digest, record, req_context))
+        return result
 
     def complete_store(self, keys, req_context, *, trigger=None, success=True):
         keys = tuple(keys)
@@ -401,8 +454,7 @@ class SessionAwareManager:
             result = self._native.complete_store(keys, req_context)
         if self._mode == 'off':
             return result
-        if success:
-            self._record_store(keys, req_context)
+        self._record_store(keys, req_context, trigger=trigger, success=success)
         return result
 
     def on_step_end(self, context):
@@ -423,8 +475,9 @@ class SessionAwareManager:
             keys = tuple(getattr(transfer, 'keys', ()) or ())
             if getattr(transfer, 'trigger', None) is None:
                 self._record_load(keys, req_context, success=getattr(transfer, 'success', True))
-            elif getattr(transfer, 'success', True):
-                self._record_store(keys, req_context)
+            else:
+                self._record_store(keys, req_context, trigger=transfer.trigger,
+                                   success=getattr(transfer, 'success', True))
         return result
 
     def on_request_finished(self, req_context):

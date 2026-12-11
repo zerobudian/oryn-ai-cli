@@ -145,6 +145,10 @@ class SessionRequestTracker:
     def digest_for(self, req_id):
         return self._requests.get(req_id)
 
+    def is_active(self, req_id):
+        """Distinguish an isolated active request from an unknown request."""
+        return req_id in self._requests
+
     def stats(self):
         return {'active_requests': len(self._requests), **dict(self._counters)}
 
