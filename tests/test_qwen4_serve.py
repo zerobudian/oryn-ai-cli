@@ -400,6 +400,24 @@ class Qwen4OptimizationTests(unittest.TestCase):
 
 
 class Qwen4HostNgramTests(unittest.TestCase):
+    def test_pinned_vllm_ple_disk_offload_takes_precedence_over_cpu(self):
+        import ast
+        source = Path(os.environ.get('VLLM_NEW_SNAPSHOT', '/root/workspace/vllm-diff/new')) / (
+            'vllm/models/qwen4_exp/nvidia/ngram_embedding.py')
+        if not source.is_file():
+            self.skipTest('pinned vLLM source snapshot is unavailable')
+        tree = ast.parse(source.read_text())
+        assignment = next(node for node in ast.walk(tree) if isinstance(node, ast.AnnAssign)
+                          and isinstance(node.target, ast.Name) and node.target.id == 'embedding_cls')
+        # With no peer group, the next conditional checks disk first. Its
+        # branch returns the disk class before the later cpu_offload branch.
+        disk = assignment.value.orelse
+        self.assertEqual(ast.unparse(disk.test), 'engram_config is not None and engram_config.disk_offload')
+        self.assertEqual(disk.body.id, 'Qwen4ExpPLEDiskOffloadEmbedding')
+        cpu = disk.orelse.orelse
+        self.assertEqual(ast.unparse(cpu.test), 'engram_config is not None and engram_config.cpu_offload')
+        self.assertEqual(cpu.body.id, 'Qwen4ExpPLEPinnedHostEmbedding')
+
     def profile(self, directory, text_overrides=None):
         config = qwen4_service_config(Path(directory) / "model")
         if text_overrides:
