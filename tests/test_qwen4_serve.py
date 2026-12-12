@@ -202,10 +202,18 @@ class Qwen4CommandTests(unittest.TestCase):
                     self.assertEqual(dtype, "nvfp4")
                     self.assertTrue(policy["engine_supported"])
                     self.assertTrue(policy["oryn_default_selected"])
+            from budian.hardware import kv_dtype_accounting
+            self.assertEqual(kv_dtype_accounting(profile, config, ["12.0"])["kv_cache_dtype"], "nvfp4")
+            dtype, policy = effective_kv_dtype(config, profile, [gpu(0, "8.9")])
+            self.assertIsNone(dtype)
+            self.assertEqual(policy["requested"], "int4")
+            self.assertFalse(policy["engine_supported"])
+            self.assertIsNone(kv_dtype_accounting(profile, config, ["8.9"])["element_bytes"])
+            ada = resolve(config, {"gpus": [gpu(0, "8.9")]})
+            self.assertTrue(any("INT4 KV" in problem for problem in ada["problems"]))
+            self.assertNotIn("--kv-cache-dtype", command(config, {}, ada))
             for capability, reason, engine_supported in (
-                    # Ada and Hopper are outside the Blackwell default.
-                    ("8.9", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True),
-                    ("9.0", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True)):
+                    ("9.0", "nvfp4_kv_engine_supported_not_oryn_default_outside_sm100", True),):
                 with self.subTest(capability=capability):
                     argv = command(config, {}, {"options": {},
                                                 "selected_gpus": [gpu(0, capability)]})

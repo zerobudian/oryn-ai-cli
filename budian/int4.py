@@ -90,7 +90,27 @@ def _components(quant):
         bits = 4 if "4" in algo else (8 if "8" in algo else None)
         # NVFP4 alone describes the recipe, not the arithmetic selected by a
         # mixed-precision per-layer dispatcher or a particular kernel.
-        activation_bits = 16 if 'W4A16' in algo else None
+        activation_bits = (16 if 'W4A16' in algo else 8 if 'W4A8' in algo else
+                           4 if algo == 'NVFP4' else None)
+        # ModelOptNvFp4Config treats all-null activation groups as W4A16
+        # even when the global algorithm says NVFP4. Mixed widths cannot
+        # establish a uniform W4A4 route.
+        groups = quant.get("config_groups", recipe.get("config_groups"))
+        if algo == "NVFP4" and groups:
+            widths = set()
+            for group in groups.values() if isinstance(groups, dict) else ():
+                if not isinstance(group, dict):
+                    widths.add(None)
+                    continue
+                act = group.get("input_activations")
+                if act is None:
+                    widths.add(16)
+                elif (isinstance(act, dict) and act.get("type") == "float"
+                      and type(act.get("num_bits")) is int):
+                    widths.add(act["num_bits"])
+                else:
+                    widths.add(None)
+            activation_bits = next(iter(widths)) if len(widths) == 1 else None
         return {"quant_algo": algo, "bits": bits, "strategy": None, "group_size": None,
                 "activation_bits": activation_bits,
                 "format": str(recipe.get("quant_format") or quant.get("format") or "")}
@@ -210,6 +230,8 @@ def _classify(quant):
     return {"format": fmt, "method": method or "unknown", "bits": bits,
             "group_size": components["group_size"], "strategy": components["strategy"],
             "activation_bits": (16 if method in ('awq', 'gptq') or fmt == 'W4A16'
+                                else None if method == 'compressed-tensors' and fmt == 'NVFP4'
+                                and components['activation_bits'] == 4 and components['activation_type'] != 'float'
                                 else components['activation_bits']),
             "online": method == "online" or fmt == "INT4_ONLINE"}
 

@@ -18,3 +18,26 @@
 - `--dtype bfloat16` 控制模型默认 dtype；敏感层是否保持 BF16 还取决于实际 checkpoint 的逐层量化声明与加载路径。不能据此推断所有 experts 也以 BF16 执行。
 - 项目默认策略目前在 `budian/optimization.py:99` 和 `:205` 分别选择 MoE 与 KV；模型/架构条件、显式覆盖和证据均应同时核对。`budian/runtime.py` 的当前 Oryn 严格检查会对未验证的 4 位运算拒绝启动；这是一项项目门禁，并非上游没有相关内核的证明。
 - 对每一候选记录实际 kernel、设备、权重/激活/KV dtype，验证数值、显存、prefill 和 decode 吞吐；源码支持与测试中的候选不等于实际分派成功。已知 GPU 接手步骤见 [qwen4-native-gpu-handoff.md](qwen4-native-gpu-handoff.md)。
+
+## 正式版复用的十项上游改动
+
+GitHub 的合并记录与固定快照分别核对。正式架构 `Qwen4MoeForConditionalGeneration` 在 `vllm/model_executor/models/registry.py` 注册到 `vllm.models.qwen4_exp.Qwen4ExpForConditionalGeneration`。下表中的 common 和 nvidia 均相对 `vllm/models/qwen4_exp/`。这些实现随引擎分派，无需重复应用 PR 补丁。
+
+| 已合并 PR | 固定版入口 | 生效范围 |
+|---|---|---|
+| [#56273](https://github.com/vllm-project/vllm/pull/56273) | common/ngram_embedding.py 的 from_quant_config | 显式 NVFP4 或混合量化逐层选中后使用压缩行，查表后解码 |
+| [#54371](https://github.com/vllm-project/vllm/pull/54371) | nvidia/ngram_embedding.py 与 common/ngram_embedding.py 的 PinnedHostEmbedding | cpu_offload 选择主机表，UVA 可用性与 Engram 分片配置决定取行方式 |
+| [#54517](https://github.com/vllm-project/vllm/pull/54517) | nvidia/model.py 的 ple.kv_proj 映射及 nvidia/ple_layer.py | 从分开的 key_proj、value_proj 加载到合并投影，沿用上游融合条件 |
+| [#55309](https://github.com/vllm-project/vllm/pull/55309) | nvidia/ple_layer.py 的 _short_conv 和 nvidia/qsa.py 的 output_gate | 短卷积按分片布局处理残差，QSA 按具体 attention 后端处理门控 |
+| [#55054](https://github.com/vllm-project/vllm/pull/55054) | nvidia/ple_layer.py 的 get_attn_backend 转入 vllm/v1/attention/backends/short_conv_attn.py:395 | 推测解码时异步传输并复用请求索引 |
+| [#60142](https://github.com/vllm-project/vllm/pull/60142) | common/ngram_embedding.py:298,664 | 按行字节数读取固定主机内存，解决旧卡 FP8 编译兼容性，不提供 INT4 解码 |
+| [#60023](https://github.com/vllm-project/vllm/pull/60023) | nvidia/qsa.py:856 调用 common/qsa_indexer.py:993 | 跳过列表中的层使用 auto，仍受 QSA 全局 dtype 白名单约束 |
+| [#61601](https://github.com/vllm-project/vllm/pull/61601) | nvidia/ple_layer.py 的 get_cache_checkpoint_alignment 和 _checkpoint_exporter.export | 有 checkpoint 元数据时导出短卷积预填充状态 |
+| [#59533](https://github.com/vllm-project/vllm/pull/59533) | nvidia/qsa.py:936 的 fuse_indexer_projection | 无 LoRA 且量化方法兼容时合并 QKV 与索引投影 |
+| [#57097](https://github.com/vllm-project/vllm/pull/57097) | nvidia/qsa.py:924 的 use_fused_qsa_prepare | 依赖 QK 归一化、RoPE、门控和预索引路径同时可用，uint8 写入另有 SM89 门槛 |
+
+### 激活精度与启动条件
+
+`vllm/model_executor/layers/quantization/modelopt.py:181,860` 将 NVFP4 映射为 W4A4，但全部配置组缺少输入激活时改走 W4A16。自动预设拒绝此类权重以及 W4A8 和无法确认激活格式的配置。混合配置按专家和 PLE 分别检查。激活位宽是配方声明，实际内核仍取决于分派。QSA 的 BF16 输入约束和 SM12x 内部 FP16 计算单独记录。
+
+Ada 自动预设在 QSA INT4 不可用时返回无可选 KV 格式，阻止启动并省略无效的 KV 容量估算。Blackwell 使用同一选择函数生成启动参数与容量估算。通用 Triton attention 的 INT4 入口没有被接入 Qwen4 的稀疏索引路径。

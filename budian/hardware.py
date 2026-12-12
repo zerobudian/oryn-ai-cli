@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from . import model_profile
-from .optimization import (architecture, nvfp4_kv_supported, sm100_family,
+from .optimization import (architecture, nvfp4_kv_supported, effective_kv_dtype, declared_profile,
                            QSA_NVFP4_KV_CAPABILITY_MAJORS, QSA_NVFP4_KV_HEAD_DIM)
 from .modes import gpu_target
 
@@ -249,11 +249,8 @@ def kv_dtype_accounting(profile, config, capabilities=None):
     """Effective K/V element size for the configured dtype, with provenance.
 
     ``auto`` resolves to the profile's declared engine default (the Qwen4
-    recipe: ``nvfp4``); an explicit server value wins.  A declared NVFP4
-    default is auto-mounted only on the SM100 family, so on other detected
-    hardware the accounting falls back to FP8 exactly like the argv does
-    (``optimization.effective_kv_dtype``); an explicit server value is never
-    silently replaced here.  NVFP4 has no integer element size, so it is
+    recipe: ``nvfp4``); an explicit server value wins.  Follow the launch policy on both Blackwell families.
+    Unsupported automatic routes have no usable capacity estimate.  NVFP4 has no integer element size, so it is
     reported as the recipe's ~1/3.6-of-BF16 ratio.
     """
     configured = getattr(config, "kv_cache_dtype", "auto")
@@ -269,21 +266,16 @@ def kv_dtype_accounting(profile, config, capabilities=None):
             source = "activation_dtype_default"
     else:
         dtype, source = configured, "server_config"
-    if (dtype == "nvfp4" and source == "engine_recipe_default"
-            and capabilities and not sm100_family(capabilities)):
-        # The argv falls back to FP8 off the SM100 family; the capacity
-        # estimate must follow it, or sm120 cards report ~1.8x the KV room
-        # they will actually get.
-        dtype = "fp8"
-        source = "engine_recipe_default_sm100_only"
-        accounting = {"kv_cache_dtype": dtype, "source": source,
-                      "declared_kv_cache_dtype": "nvfp4",
-                      "fallback_reason": "nvfp4_kv_requires_sm100_family",
-                      "element_bytes": _KV_BYTES_PER_ELEMENT.get(dtype),
-                      "compression_from_bf16": None,
-                      "recipe": engine.source if engine is not None else None,
-                      "verification": "pending_verification"}
-        return accounting
+    if dtype == "nvfp4" and source == "engine_recipe_default" and capabilities:
+        selected, policy = effective_kv_dtype(config, profile, [
+            {"compute_capability": capability} for capability in capabilities])
+        if selected != dtype:
+            return {"kv_cache_dtype": selected, "source": policy["source"],
+                    "declared_kv_cache_dtype": policy["requested"],
+                    "fallback_reason": policy["reason"],
+                    "element_bytes": _KV_BYTES_PER_ELEMENT.get(selected),
+                    "compression_from_bf16": None, "recipe": engine.source,
+                    "verification": policy["verification"]}
     accounting = {"kv_cache_dtype": dtype, "source": source,
                   "element_bytes": _KV_BYTES_PER_ELEMENT.get(dtype),
                   "compression_from_bf16": None,
@@ -344,7 +336,7 @@ def _profile_summary(profile):
 def recommend(report, hardware, config):
     t = report["text_config"]
     positive = lambda n: type(n) is int and n > 0
-    profile = model_profile.resolve(report)
+    profile = declared_profile(config, report)
     warnings = []
     weight_baseline = report["weight_bytes"]
     if profile is None:
@@ -429,9 +421,7 @@ def recommend(report, hardware, config):
             "note": ("linear-attention recurrent state shares the KV cache pool and is "
                      "deducted once per concurrency slot")}
         if accounting["kv_cache_dtype"] == "nvfp4" or accounting.get("declared_kv_cache_dtype") == "nvfp4":
-            # Unified QSA gate: engine support (head_dim==256 and major 8/9/10)
-            # and Oryn's stricter SM100-only default are reported separately,
-            # including when the capacity estimate fell back to FP8 off SM100.
+            # Report the engine gate separately from the Blackwell default.
             nvfp4_policy, nvfp4_warnings = _nvfp4_kv_policy(profile, hardware)
             result["nvfp4_kv_policy"] = nvfp4_policy
             if geometry is not None:

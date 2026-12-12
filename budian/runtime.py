@@ -15,7 +15,7 @@ import time
 
 from .hardware import detect, host_ngram_requirement, recommend
 from .model import inspect_model, native_loading
-from .optimization import resolve, selected_devices, effective_kv_dtype
+from .optimization import declared_profile, resolve, selected_devices, effective_kv_dtype
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
@@ -54,27 +54,7 @@ def write_metadata(path, value, *, durable=False):
 
 
 def model_profile(config, report=None):
-    """Declared serving profile for the configured target, or ``None``.
-
-    Uses the inspected report when available, then the repository id of a
-    declared target (before weights exist), then the local checkpoint's own
-    ``config.json``.  Never imports vLLM and never invents a profile.
-    """
-    if isinstance(report, dict):
-        profile = model_profiles.resolve(report)
-        if profile is not None:
-            return profile
-    profile = model_profiles.for_repo_id(getattr(config.repository, "repo_id", ""))
-    if profile is not None:
-        return profile
-    path = getattr(config.repository, "path", "")
-    if not path:
-        return None
-    try:
-        from .model import json_object
-        return model_profiles.resolve(json_object((Path(path) / "config.json").read_text()))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return None
+    return declared_profile(config, report)
 
 
 def installed_engine_root():
@@ -213,7 +193,7 @@ def command(config, report, execution=None, host=None, config_path=None):
            "--dtype", config.activation_dtype, "--max-model-len", max_model_len,
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(utilization),
-           "--kv-cache-dtype", kv_cache_dtype,
+           *(["--kv-cache-dtype", kv_cache_dtype] if kv_cache_dtype else []),
            "--no-enable-log-requests"]
     # Upstream recipe base args / accelerator switches declared by the target.
     trust_remote_code = config.trust_remote_code
@@ -412,10 +392,10 @@ def preflight(config):
         capability_warnings.append(
             f"max_model_len_above_profile_native_context: requested {config.max_model_len}, declared "
             f"native context {declared.native_context}; the engine may refuse or clamp it (pending_verification)")
-    if qwen4_target and hardware.get("gpus"):
+    if qwen4_target and kv_dtype is not None and hardware.get("gpus"):
         # Reuse the recommendation's declared KV geometry and GPU budget (it
         # already uses config.max_num_seqs); no concurrency number is invented here.
-        # The effective dtype (after the QSA gate / SM100-only default fallback)
+        # The effective dtype (after the QSA hardware gate)
         # is what the argv mounts, so the budget warning must not estimate the
         # declared NVFP4 bytes on hardware that will run FP8 KV.
         try:
@@ -576,7 +556,7 @@ def preflight(config):
     if awq_experiment:
         checks += ['awq_chunked_installed_source', 'awq_chunked_cuda_bitwise',
                    'awq_chunked_loading_stability', 'awq_chunked_memory_benchmark']
-    if kv_dtype != "auto":
+    if kv_dtype not in (None, "auto"):
         checks += ["kv_scale_quality"]
     if memory_kv_enabled(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
@@ -604,7 +584,7 @@ def preflight(config):
     if config.verification_mode == "verified":
         problems.extend(evidence_problems)
     warnings = evidence_problems if config.verification_mode == "standard" else []
-    if kv_policy.get("reason"):
+    if kv_dtype is not None and kv_policy.get("reason"):
         # Capability fallbacks are reported, never silently applied to evidence.
         if kv_policy.get("engine_supported") is False:
             message = ("KV cache dtype fell back from %s to %s because the Qwen4 QSA "
@@ -613,7 +593,7 @@ def preflight(config):
         else:
             message = ("KV cache dtype fell back from %s to %s: %s (NVFP4 KV is "
                        "engine-supported there but Oryn's default selects it only on "
-                       "the SM100 family; pending_verification)"
+                       "Blackwell; pending_verification)"
                        % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
         warnings = list(warnings) + [message]
         if kv_policy.get("note"):

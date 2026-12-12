@@ -112,6 +112,8 @@ def native_loading(directory, config=None):
     classification = quant
     if isinstance(recipe, dict) and recipe is not quant:
         classification = dict(recipe)
+        if "config_groups" in quant:
+            classification["config_groups"] = quant["config_groups"]
         if method:
             classification["quant_method"] = method
     classified = int4.classify(classification)

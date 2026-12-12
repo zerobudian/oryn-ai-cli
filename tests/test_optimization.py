@@ -279,6 +279,56 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
             config.kv_cache_dtype = 'fp8'  # Explicit custom precision opts out.
             self.assertIsNone(oryn_quantization_preset(config, profile, [gpu(0, '8.9')]))
 
+    def test_blackwell_requires_float_four_bit_activations_and_valid_qsa_geometry(self):
+        from test_qwen4_serve import qwen4_service_config
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model'
+            config = qwen4_service_config(model)
+            path = model / 'config.json'
+            document = json.loads(path.read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
+            hw = {'gpus': [gpu(0, '12.0', 48000)]}
+            group = {'weights': {'type': 'float', 'num_bits': 4, 'group_size': 16,
+                                 'strategy': 'tensor_group'}}
+            document['quantization_config'] = {'quant_method': 'compressed-tensors',
+                                                'config_groups': {'experts': group}}
+            for bits, kind in [(8, 'float'), (4, 'int'), (4, 'float')]:
+                group['input_activations'] = {'type': kind, 'num_bits': bits}
+                path.write_text(json.dumps(document))
+                plan = resolve(config, hw)
+                self.assertEqual(plan['oryn_quantization_preset']['supported'], (bits, kind) == (4, 'float'))
+            document['quantization_config'] = {'quant_method': 'modelopt',
+                                               'quantization': {'quant_algo': 'NVFP4'},
+                                               'config_groups': {'experts': {'input_activations': None}}}
+            path.write_text(json.dumps(document))
+            preset = resolve(config, hw)['oryn_quantization_preset']
+            self.assertFalse(preset['supported'])
+            self.assertEqual(preset['activation_bits'], 16)
+            document['quantization_config'].pop('config_groups')
+            document['text_config']['head_dim'] = 128
+            path.write_text(json.dumps(document))
+            self.assertTrue(any('head_dim=256' in p for p in resolve(config, hw)['problems']))
+
+    def test_mixed_ple_controls_host_budget_even_with_a_known_repo_id(self):
+        from test_qwen4_serve import qwen4_service_config
+        from budian.runtime import model_profile
+        from budian.hardware import host_ngram_requirement
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model'
+            config = qwen4_service_config(model)
+            config.repository.repo_id = 'Qwen/Qwen4-35B-A3B'
+            path = model / 'config.json'
+            document = json.loads(path.read_text())
+            document['quantization_config'] = {'quant_method': 'modelopt_mixed', 'quantization': {
+                'quant_algo': 'MIXED_PRECISION', 'quantized_layers': {
+                    'model.layers.2.ple.ngram_embedding': {'quant_algo': 'NVFP4'}}}}
+            path.write_text(json.dumps(document))
+            self.assertEqual(host_ngram_requirement(model_profile(config), {})['host_ngram_bytes'],
+                             11_520_000_000)
+            document['text_config']['ple_embedding_dtype'] = 'float8_e4m3fn'
+            path.write_text(json.dumps(document))
+            self.assertEqual(model_profile(config).ple_embedding_dtype, 'float8_e4m3fn')
+
     def test_explicit_oryn_overrides_cannot_silently_defeat_nvfp4_preset(self):
         from test_qwen4_serve import qwen4_service_config
         with tempfile.TemporaryDirectory() as directory:

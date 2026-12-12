@@ -7,19 +7,24 @@ from .rtx_policy import defaults as rtx_defaults, eligible
 from . import model_profile as model_profiles
 
 
-def declared_profile(config):
-    """Declared profile of the configured target, or ``None`` (no weights needed)."""
-    profile = model_profiles.for_repo_id(getattr(config.repository, 'repo_id', ''))
-    if profile is not None:
-        return profile
-    path = getattr(config.repository, 'path', '')
-    if not path:
-        return None
-    try:
-        from .model import json_object
-        return model_profiles.resolve(json_object((Path(path) / 'config.json').read_text()))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return None
+def declared_profile(config, report=None):
+    """Prefer checkpoint geometry and PLE format over the repository template."""
+    from dataclasses import replace
+    from .model import json_object
+    repository = getattr(config, 'repository', None)
+    path = getattr(repository, 'path', '')
+    profile = model_profiles.resolve(report)
+    if profile is None and path:
+        try:
+            profile = model_profiles.resolve(json_object((Path(path) / 'config.json').read_text()))
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+    if profile is None:
+        return model_profiles.for_repo_id(getattr(repository, 'repo_id', ''))
+    if (_qwen4_target(profile) and profile.ple_layers and not profile.ple_embedding_dtype
+            and _nvfp4_ple_declared(profile, _mixed_modelopt_recipe(path))):
+        profile = replace(profile, ple_embedding_dtype='nvfp4')
+    return profile
 
 
 # Pinned Qwen4 QSA supports SM89 through SM12x; the SM11x/12x path was added
@@ -102,6 +107,11 @@ def _mixed_modelopt_recipe(path):
         method = quant.get('quant_method') if isinstance(quant, dict) else None
         recipe = quant.get('quantization', quant) if isinstance(quant, dict) else None
         if not isinstance(recipe, dict) or not isinstance(recipe.get('quantized_layers'), dict):
+            if quant is not None and not (
+                    isinstance(method, str) and method.lower().startswith('modelopt')
+                    and isinstance(recipe, dict) and (method.lower() == 'modelopt_mixed'
+                    or str(recipe.get('quant_algo', '')).upper() == 'MIXED_PRECISION')):
+                return None
             sidecar = json_object((root / 'hf_quant_config.json').read_text())
             if (not isinstance(sidecar.get('producer'), dict)
                     or sidecar['producer'].get('name') != 'modelopt'):
@@ -274,7 +284,7 @@ def oryn_quantization_preset(config, profile, devices):
     supported = bool(isinstance(metadata, dict) and metadata.get('supported'))
     activation = metadata.get('activation_bits') if isinstance(metadata, dict) else None
     if expected == 'NVFP4':
-        usable = fmt == 'NVFP4' and supported and activation != 16
+        usable = fmt == 'NVFP4' and supported and activation == 4
     else:
         usable = fmt in ('INT4', 'W4A4') and supported and activation == 4
     reason = ('declared checkpoint matches preset; GPU execution still requires verification' if usable else
@@ -411,8 +421,8 @@ def effective_kv_dtype(config, profile, devices):
 
     An explicit ``config.kv_cache_dtype`` wins over the target profile's
     declared default.  The pinned QSA capability gate and Oryn's Blackwell
-    default are reported separately. The declared default falls back to FP8
-    outside Blackwell; an explicit request is never
+    default are reported separately. A blocked preset has no selected dtype.
+    Outside the target presets an explicit request is never
     silently replaced, only preserved and flagged.  ``bfloat16`` keeps its
     argv mapping to ``auto`` with ``--dtype bfloat16`` while the declared value
     stays visible.
@@ -428,6 +438,12 @@ def effective_kv_dtype(config, profile, devices):
               "detected_compute_capabilities": sorted(capabilities),
               "engine_nvfp4_gate": {"capability_majors": list(QSA_NVFP4_KV_CAPABILITY_MAJORS),
                                     "head_dim": QSA_NVFP4_KV_HEAD_DIM}}
+    automatic = config.kv_cache_dtype == "auto" and qwen4_automatic_preset(config, profile)
+    if automatic and capabilities == {"8.9"}:
+        policy.update(requested="int4", source="hardware_preset", selected=None,
+                      engine_supported=False, verification="unsupported",
+                      reason="Ada INT4 preset requires Qwen4 QSA INT4 KV support")
+        return None, policy
     if selected != "nvfp4":
         return selected, policy
     head_dim = getattr(profile, "head_dim", None) if profile is not None else None
@@ -445,6 +461,9 @@ def effective_kv_dtype(config, profile, devices):
                   else "qsa_nvfp4_kv_unsupported_on_detected_hardware")
         policy.update(verification="pending_verification", note=_NVFP4_POLICY_NOTE,
                       oryn_default_selected=False)
+        if automatic and all(_capability_major(c) in (10, 12) for c in capabilities):
+            policy.update(selected=None, reason="Blackwell NVFP4 preset requires QSA head_dim=256")
+            return None, policy
         if source == "model_profile":
             policy.update(selected="fp8", reason=reason)
             return "fp8", policy
@@ -554,6 +573,10 @@ def resolve(config, hardware):
     if requested not in {"auto", "portable"} and automatic != requested:
         problems.append("requested architecture profile does not match every selected GPU")
     preset = oryn_quantization_preset(config, declared, devices)
+    if preset is not None:
+        dtype, policy = effective_kv_dtype(config, declared, devices)
+        if dtype is None:
+            problems.append(policy['reason'])
     if preset is not None and not preset['supported']:
         problems.append(preset['reason'])
     if target and getattr(config, 'model_identity', None) == 'oryn':
