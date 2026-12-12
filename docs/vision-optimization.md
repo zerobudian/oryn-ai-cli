@@ -33,6 +33,8 @@ Apple 首次配置保持单任务、ZDR、原生 dtype、关闭工具调用，�
 
 默认最多 8 张图片出现次数、单张压缩文件解码字节最多 16MiB；仍受整个 HTTP body 默认 32MiB 限制。Apple 在进入 PNG/JPEG/WebP codec 前读取尺寸，默认单图 2,000 万像素、全请求 4,000 万像素；全请求剩余预算在下一张解码前检查。重复图的像素按出现次数计入，避免 processor 后续重复展开超预算。NVIDIA 的像素/裁剪规则仍属于实际 vLLM processor，不把 Apple 像素选项说成通用 CUDA 参数。
 
+视频：NVIDIA 路径接受 `data:video/mp4` 与 `data:video/webm` 内联 Base64（可选 `fps` 1..120），只流式校验 Base64、容器头和字节预算（默认最多 4 段、单段 8MiB、全请求 16MiB），不解码视频帧；实际帧采样与视觉编码仍由后端多模态引擎完成。Apple 路径仍不支持视频。
+
 这些是输入、预处理和内存工作量优化，没有新增 Metal/CUDA kernel，也没有宣称视觉 encoder 的 GPU 速度提升。外部进程、原生 allocator、decoder 和模型 workspace 仍可能导致资源不足；内存检查不是物理 OOM 保证。
 
 ## 兼容与审查修复

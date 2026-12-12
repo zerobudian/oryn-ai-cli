@@ -113,7 +113,7 @@ Anthropic SDK 的 base URL 填 `http://127.0.0.1:6006`，OpenAI SDK 填 `http://
 - 默认 ZDR 允许内存前缀 KV，不写请求内容；`data_retention` 才落请求日志，`--no-kv-retention` 关闭 KV 保留。
 - 逐会话 KV 三态为 `off / observe / enforce`；`observe` 只记录计划，`enforce` 因缺少 GPU 块归属与 CPU 逐 key 回收而拒绝启动。CPU 状态机的目标为 GPU 空闲 10 分钟后进入 RAM 阶段，再保留 30 分钟；真实迁移尚未实现，默认全局周期回收不提供逐会话保证。CPU KV 池默认关闭，需显式设置 `cpu_kv_cache_gib` 才能使用主机缓存。
 - MTP 按模型结构、权重组和已装 vLLM 的加载器能力自动选择。Qwen4 使用固定深度 MTP：声明 1 层，默认 `num_speculative_tokens=3` 且 `index_share_for_mtp_iteration=true`（来自官方 recipe）；**Qwen4/QSA 默认不参与 adaptive verification**，原因 `qsa_pending_verification`，实机验证前不开启。hybrid/GDN 的其他模型同样固定深度。见 [MTP 自适应验证](docs/mtp-adaptive-verification.md)。
-- 视频输入：Qwen4 模型卡声明 image+video，但 Oryn 网关目前只接受内联 base64 图片，`video_url`/`fps` 路径未接入。
+- 视频输入：vLLM 路径接受 OpenAI Chat Completions 的内联 Base64 `video_url`（MP4/WebM，可选 `fps` 1..120），只校验 Base64 框架、容器头、数量和字节预算，不解码视频帧；Apple/MLX 路径仍不支持视频。
 - OpenJEV 已移除；decider 为可选、默认关闭的进程内模块，超时放行。见[决策报告](docs/gpu-and-local-decision.md)。
 
 ## 权重转换

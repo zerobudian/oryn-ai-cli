@@ -96,6 +96,9 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `vision_max_image_bytes` | `16777216` | 单图解码后的压缩文件字节上限，1..256MiB；两后端校验，仍受 max_body_bytes 限制。 |
 | `vision_max_image_pixels` | `20000000` | Apple 单图像素，1..10亿；在调用 codec 前读尺寸检查。NVIDIA 仍由实际 vLLM processor 处理像素。 |
 | `vision_max_total_pixels` | `40000000` | Apple 全请求像素，1..20亿；重复图按出现次数计入，超限前拒绝下一张解码。 |
+| `vision_max_videos` | `4` | 整个对话的视频出现次数，1..64；仅 vLLM 路径，且须启用 `vision_enabled`。 |
+| `vision_max_video_bytes` | `8388608` | 单段视频解码后的压缩容器字节上限，1..256MiB；只校验 Base64、MP4/WebM 容器头与预算，不解码帧。 |
+| `vision_max_total_video_bytes` | `16777216` | 全请求视频解码字节预算，1..512MiB；重复视频按出现次数计入。 |
 | `mtp_enabled` | `null` | 自动检查已审查模型族（Qwen3.5/Qwen3-Next/**Qwen4**）、声明层数、MTP 权重组和所装 vLLM 的加载器/AV 源码；不满足时说明原因并关闭。Qwen4 用 `mtp_num_hidden_layers`（回退 `mtp.num_hidden_layers`），实现为 `Qwen4ExpMTP`。`true`/`false` 保留显式覆盖，历史配置中的 false 不自动改写。 |
 | `mtp_draft_tokens` | `null` | null 用声明 profile 的默认（Qwen4 recipe=3；其他模型回退 1）；显式值 1..8。是上限，不是最佳长度或每步固定预算。 |
 | `mtp_index_share` | `null` | null 用声明 profile 的默认（Qwen4 recipe=true）；写入 `speculative_config.index_share_for_mtp_iteration`，仅 Qwen4 族使用。 |
