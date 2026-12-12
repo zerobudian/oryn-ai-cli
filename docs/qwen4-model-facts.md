@@ -356,6 +356,11 @@ vllm serve Qwen/Qwen4-35B-A3B-FP8 \
   --speculative-config '{"method":"mtp","num_speculative_tokens":3,"index_share_for_mtp_iteration":true}'
 ```
 
+> 注：上述 `--disable-flashinfer-autotune` 是 recipe 原文，固定快照可直接接受：argparse 注册的是
+> `--enable-flashinfer-autotune`，`FlexibleArgumentParser` 的 `EnableDisableAction` 把 `--enable-`
+> 反义映射为 `--disable-`（`--no-enable-flashinfer-autotune` 也仍兼容）。Oryn 原样传该 flag，
+> 见 `vllm-upgrade-diff.md` §6.4 的静态审计。
+
 - 原生 NVFP4 KV cache（recipe 称约为 BF16 K/V 的 1/3.6），QSA indexer 缓存用 FP8。
 - 硬件（recipe）：单卡 H200 或数据中心 Blackwell（B200/B300/GB200/GB300）、单卡 MI350X/MI355X 或双核 PPU；**H100 与 DGX Spark 可跑 FP8**；FP8 权重常驻显存 39.7 GB，N-gram 表默认 offload 到主机内存（FP8 20.5 GB / BF16 41 GB）。
 - 注意：以上是上游 recipe 默认，Oryn 是否/如何采纳需另行验证（版本、flag 名、与 Oryn 中间件的兼容性）。

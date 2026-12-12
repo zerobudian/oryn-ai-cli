@@ -36,10 +36,10 @@
 
 - **升级本身已完成，无需回退，也没有"必须先等等"的硬阻塞。** 快照、锁定、补丁清单三者在
   `1c6a23c` 上自洽。
-- **剩余必改 8 条，涉及 7 个文件**：其中 5 条 P0（升级后一旦走到对应路径就会抛异常或静默失效），
-  3 条 P1（门禁/校验/参数正确性，不修则预检结论或启动参数失真）。
-  另有 1 条（`budian/model_profile.py` 的 `engine_support` 假阳性）在我取证期间**已由并行改动修好**，
-  仅作为记录保留在 §5⑦，不再计入待办。
+- **剩余必改 7 条，涉及 6 个文件**：其中 5 条 P0（升级后一旦走到对应路径就会抛异常或静默失效），
+  2 条 P1（门禁/校验/参数正确性，不修则预检结论或启动参数失真）。
+  另有 2 条已由并行/后续改动修好：`budian/model_profile.py` 的 `engine_support` 假阳性（§5⑦）和
+  Qwen4 KV dtype 族级门禁（§5⑨，落在运行期预检而非 `Config.validate`），仅作记录保留，不再计入待办。
   明细见 §5；第一批建议改 `budian/rtx_kernels.py`、`budian/session_kv_manager.py`、`budian/runtime.py`
   这三个运行期 P0 文件。
 - **真正的阻塞只有"无 GPU 无法实机验证"这一条外部约束**（见 §6），不是代码层面无法推进。
@@ -91,10 +91,10 @@
 | --- | --- | --- | --- | --- |
 | 1 | `--model/--served-model-name/--host/--port/--dtype/--max-num-seqs/--tensor-parallel-size/--gpu-memory-utilization` | 有 | 有（`arg_utils.py:994` 等） | 无需改 |
 | 2 | `--max-model-len`，取值 `-1` 或 `auto`（`runtime.py:122-124`） | `-1` 合法；旧树无 `auto` 别名（`ModelConfig.max_model_len: int = Field(..., ge=-1)`） | `config/model.py:275` 同为 int；auto-fit 由 `original_max_model_len == -1` 触发（`v1/core/kv_cache_planning.py:1438,1671`）。**审计更正（task-8）**：新树 CLI 层其实接受 `auto` 并映射为 `-1`（`engine/arg_utils.py:406-408` `human_readable_int_or_auto`） | **已改（保持）**：Oryn 传规范的 `-1`，不依赖别名；该 item 从「真错误」降级为「规范化」 |
-| 3 | `--kv-cache-dtype` | 有 | 有（`config/cache.py:249`，取值集合扩展，见 §4） | pending（白名单在 Oryn 侧，见 §5） |
+| 3 | `--kv-cache-dtype` | 有 | 有（`config/cache.py:249`，取值集合扩展，见 §4） | 已改：族级门禁在运行期预检（见 §5⑨） |
 | 4 | `--no-enable-log-requests` | 由 `--enable-log-requests` 的 BooleanOptionalAction 派生（`arg_utils.py:3344` 附近） | 同 | 无需改 |
 | 5 | `--trust-remote-code`、`--language-model-only`、`--limit-mm-per-prompt`、`--mm-processor-cache-gb` | 有 | 有 | 无需改 |
-| 6 | `--disable-flashinfer-autotune`（`runtime.py:142-146`） | **未在 argparse 注册**（全树仅 `model_executor/warmup/kernel_warmup.py` 的帮助文本提到） | 同样未注册（新树仅帮助文本） | pending（既有风险，非本次升级引入；需实机确认 argparse 是否接受） |
+| 6 | `--disable-flashinfer-autotune`（`runtime.py:142-146`） | **未在 argparse 字面注册**（全树仅 `model_executor/warmup/kernel_warmup.py` 的帮助文本提到） | 新树 `FlexibleArgumentParser` 把 `BooleanOptionalAction` 注册为 `EnableDisableAction`（`utils/argparse_utils.py:120-145,179`），`--enable-flashinfer-autotune`（`arg_utils.py:1917`）因此派生 `--disable-flashinfer-autotune` 反义别名；API server 使用该 parser（`entrypoints/launchers/api_server/entry.py:218`） | **无需改（已验证有效）**：Oryn 保留原 flag；`tests/test_qwen4_serve.py` 增加 AST 静态审计 |
 | 7 | `--attention-config.indexer_kv_dtype`（`runtime.py:147-152`） | 点号参数由 `FlexibleArgumentParser` 预展开为 `--attention-config '<json>'`（`utils/argparse_utils.py` 中 `key, *keys = processed_arg.split(".")`） | 机制逐字未变；`AttentionConfig.indexer_kv_dtype` 字段在（`config/attention.py:108`） | 无需改 |
 | 8 | `--kv-transfer-config`、`--speculative-config`、`--compilation-config`、`--middleware`、`--enable-auto-tool-choice`、`--tool-call-parser`、`--reasoning-parser`、`--attention-backend`、`--moe-backend`、`--cudagraph-capture-sizes`、`--enable-chunked-prefill`、`--enforce-eager`、`--max-num-batched-tokens`、`--quantization`、`--enable-prefix-caching`/`--no-enable-prefix-caching` | 有 | 有（`moe-backend` 另见 `config/kernel.py`；`--moe-backend` 仍由 arg_utils 暴露） | 无需改 |
 | 9 | env `VLLM_USE_RUST_FRONTEND`（`runtime.py:106-108`） | `envs.py` 有 | 有（`envs.py` 8 处引用） | 无需改 |
@@ -103,8 +103,7 @@
 | 12 | env `VLLM_SERVER_DEV_MODE` / `VLLM_PLUGINS` / `VLLM_API_KEY` / `VLLM_DISABLED_KERNELS` / `VLLM_BATCH_INVARIANT` | 有 | 有（各 3-4 处引用） | 无需改 |
 | 13 | Oryn 自有 env `ORYN_*` / `BUDIAN_*` | Oryn 侧消费 | 不涉上游 | 无需改 |
 
-汇总：argv 层 `--max-model-len` 传 `-1` 是规范化而非修错（task-8 审计更正：新树 CLI 接受 `auto` 别名并映射 `-1`，`arg_utils.py:406-408`）；`--disable-flashinfer-autotune` 是升级前就存在、
-与本次无关的待查项；env 层 `VLLM_USE_V2_MODEL_RUNNER` 已失效。
+汇总：argv 层 `--max-model-len` 传 `-1` 是规范化而非修错（task-8 审计更正：新树 CLI 接受 `auto` 别名并映射 `-1`，`arg_utils.py:406-408`）；`--disable-flashinfer-autotune` 是 `EnableDisableAction` 从 `--enable-` 派生的有效反义别名（静态审计见 §6.4）；env 层 `VLLM_USE_V2_MODEL_RUNNER` 已失效。
 
 ---
 
@@ -203,10 +202,10 @@ KV dtype 新增 nvfp4 系列）本轮在新树逐条复核成立，本文直接�
 
 > 基线说明：本报告的分析基线是"锁定/补丁已升级到 `1c6a23c`、Oryn 代码尚未适配"的状态。取证期间
 > 团队并行改动了 `budian/runtime.py`、`budian/speculation.py`、`budian/config.py` 等文件（其中
-> `budian/model_profile.py` 已被整体改写）。我逐项复查了工作区当前代码：**下列 8 条仍然存在**，
-> ⑦ 已落地。最终以完整 diff 为准，勿把本表当成"已修复清单"。
+> `budian/model_profile.py` 已被整体改写）。我逐项复查了工作区当前代码：**下列 7 条仍然存在**，
+> ⑦⑨ 已落地。最终以完整 diff 为准，勿把本表当成"已修复清单"。
 
-**剩余待办：8 条 / 7 文件**（P0 5 条、P1 3 条），另有 1 条已落地（⑦）。
+**剩余待办：7 条 / 6 文件**（P0 5 条、P1 2 条），另有 2 条已落地（⑦⑨）。
 
 ### P0（运行期会异常或静默失效，先改这三个文件）
 
@@ -248,7 +247,7 @@ if config.auto_fit_context and declared is not None and declared.max_model_len_a
 把该项从 `required` 改为 `pending_verification`（无 GPU 不得声称通过），或对 Triton kernel 只做静态结构检查
 （确认 `confidence_probs.shape[1]` 驱动 `NUM_STEPS`、`survival` 为 scratch）。
 
-### P1（门禁/校验/参数正确性；⑥⑧⑨ 待办，⑦ 已落地仅记录）
+### P1（门禁/校验/参数正确性；⑥⑧ 待办，⑦⑨ 已落地仅记录）
 
 **⑥ `tools/audit.py:16-118`（`source_contract`）— 3 条契约过期**
 | 契约项 | 旧期望 | 新期望（实测） |
@@ -272,11 +271,19 @@ if config.auto_fit_context and declared is not None and declared.max_model_len_a
 把 `selection()` 里的 `env.get('VLLM_USE_V2_MODEL_RUNNER','1') != '1'` 判定和 `plan()` 里的
 `raise ValueError(...)` 改为不依赖该变量（V2 runner 现为唯一实现）。
 
-**⑨ `budian/config.py:316` — KV dtype 白名单需要族级收紧**
-当前允许 `{auto,bfloat16,fp8,fp8_e4m3,fp8_e5m2,nvfp4}`；QSA 的
-`supported_kv_cache_dtypes` 不含 `fp8_e5m2`（`qsa.py:374-381`），而 `nvfp4` 只在目标架构为
-`Qwen4MoeForConditionalGeneration` 时可用（`qsa.py:738-740`）。建议按 model family 校验：
-`qwen4_moe*` 时拒绝 `fp8_e5m2`，并对 `nvfp4` 给出架构前置条件提示（不做猜测性放行）。
+**⑨ `budian/runtime.py` — KV dtype 族级门禁（已落地，仅记录）**
+`Config.validate` 继续接受 `{auto,bfloat16,fp8,fp8_e4m3,fp8_e5m2,nvfp4}`，因为配置层没有模型上下文，
+而 `fp8_e5m2` 对旧 checkpoint 必须可加载。族级判定放在运行期：QSA 的
+`supported_kv_cache_dtypes` 不含 `fp8_e5m2`（`qsa.py:376-382`），所以 `target_kv_dtype` 对 Qwen4
+目标把 argv 落到 `fp8`，`qwen4_precision_problems` 同时产生阻断性错误（预检与直接 worker 启动共用）；
+非 Qwen4 checkpoint 保留用户显式值。`nvfp4` 的额外几何条件（`head_dim=256`、capability 8.9–12.x、
+`Qwen4MoeForConditionalGeneration`）由 `effective_kv_dtype`/`nvfp4_kv_supported` 判定：自动预设无可用
+布局时该路径返回 `None` 并阻断，显式 `nvfp4` 落在被拒绝几何时同样阻断。Ada/`auto` 的 INT4 预设没有
+可用 KV 布局，继续 fail-closed。回归测试见 `tests/test_qwen4_serve.py` 的
+`test_qwen4_qsa_rejects_fp8_e5m2_before_launch`、
+`test_ada_int4_preset_without_a_usable_kv_layout_blocks_preflight`、
+`test_explicit_nvfp4_kv_on_rejected_qsa_geometry_blocks_preflight` 与
+`test_explicit_nvfp4_kv_on_ada_reports_a_kept_request_not_a_fake_fallback`。
 
 ### 明确"不需要改"的集成点（避免顺手改出回归）
 
@@ -300,10 +307,15 @@ if config.auto_fit_context and declared is not None and declared.max_model_len_a
 3. `pending_verification` — **`mtp-sm120`（SM120 非阻塞 D2H）**：manifest 已能应用且哈希一致，但
    `record_confidences` 的 ring/事件语义重写后，新替换块的 CUDA stream/event 顺序、是否仍"不阻塞复制、
    不覆盖 in-flight staging"、以及性能收益，都只能在 SM120 实机验收；CPU 校验不构成证据。
-4. `pending_verification` — **`--disable-flashinfer-autotune`**：新旧树上都未找到该 argparse 注册
-   （仅 `model_executor/warmup/kernel_warmup.py` 帮助文本提及）。这是升级前既有项，需实机确认
-   `vllm serve` 是否会因未知参数拒绝启动；若不接受，改传 `--kernel-config.enable_flashinfer_autotune false`
-   一类已注册形式（先看真实 `--help` 输出再定）。
+4. **已解除（原 `pending_verification`）— `--disable-flashinfer-autotune` 是有效别名**：静态审计
+   `vllm/engine/arg_utils.py:1917` 只字面注册 `--enable-flashinfer-autotune`，但
+   `utils/argparse_utils.py:120-145,179` 的 `EnableDisableAction` 把 `--enable-` 映射为 `--disable-`，
+   而 API server 用 `FlexibleArgumentParser`（`entrypoints/launchers/api_server/entry.py:218`）
+   装载该 action，故 `--disable-flashinfer-autotune` 会被解析为 `enable_flashinfer_autotune=False`。
+   Oryn 保留原 flag；
+   `tests/test_qwen4_serve.py::test_pinned_vllm_derives_disable_flashinfer_autotune_alias`
+   对注册、反义前缀和 parser 类型做静态断言。真实 `vllm serve` 的启动解析仍属 GPU/镜像实机验收，
+   不在本机范围内。
 5. `pending_verification` — **`--max-model-len -1` auto-fit 在 Qwen4 上的实际行为**（显存不足时下调、
    与 Oryn `auto_fit_context` 的证据环境是否一致）。
 6. `pending_verification` — **Qwen4 MTP + adaptive verification**：Oryn 现按族关闭（`speculation.py:191-199`），

@@ -53,7 +53,7 @@ Oryn 的主目标模型从"千问 27B MTP（稠密）"切换为 **`Qwen/Qwen4-35
 | `--max-model-len` | `auto_fit_context=true` 时传 **`-1`**（vLLM api_server 的自动 fit 约定；上游没有 `auto` 这个 argparse 值） | `runtime.py:140-147` | profile 的 `max_model_len_auto` 只记录 recipe 允许 auto-fit，并在 `context_plan.engine_auto_fit_allowed` 报告，不改变 argv；固定配置时传保存的 `max_model_len` |
 | `--kv-cache-dtype` | 声明 `nvfp4`；**仅 SM100 家族自动采用**，其他架构自动回落 `fp8` 并告警；显式请求保留 + warning。Qwen4 上显式 `fp8_e5m2` 也回落 `fp8`（reason `qwen4_qsa_rejects_fp8_e5m2`） | `optimization.py:121 effective_kv_dtype()`；`runtime.py:111 target_kv_dtype()`；`runtime.py:146-152`；`config.py:78` | `nvfp4` KV 是 QAT 能力，需目标架构 `Qwen4MoeForConditionalGeneration`；sm120 不支持（见 §6） |
 | `--attention-config.indexer_kv_dtype` | `fp8` | `runtime.py:174-176`；配置 `indexer_kv_dtype` | 以两个 argv 项（点号键 + 值）传给上游 recipe 形式 |
-| `--disable-flashinfer-autotune` | 开 | `runtime.py:167-173`；配置 `disable_flashinfer_autotune` | 上游 recipe 的启动加速项 |
+| `--disable-flashinfer-autotune` | Qwen4 配置 `disable_flashinfer_autotune` 默认 true | `runtime.py`；配置 `disable_flashinfer_autotune` | 上游注册 `--enable-flashinfer-autotune`；`FlexibleArgumentParser` 的 `EnableDisableAction` 派生该 `--disable-` 别名（静态审计见 [升级差异](vllm-upgrade-diff.md) §6.4） |
 | `VLLM_USE_RUST_FRONTEND=1` | 子进程环境 | `runtime.py:96-110`；配置 `vllm_rust_frontend`；`runtime.py:407` | 显式传入后端子进程，不修改父进程环境 |
 | `--tool-call-parser qwen4` | 模板含 `<tool_call>`+`<function=`，或模板缺失时按 profile 默认 | `protocol.py:54`；配置 `tool_call_parser` | 不存在 `qwen4_coder`；不要用 `qwen3_coder` 伪装 |
 | `--reasoning-parser qwen4` | 模板含 `<think`+`</think`，或模板缺失时按 profile 默认 | 同上；配置 `reasoning_parser` | Qwen4 标记是无 `>` 的 `<think`/`</think` |
