@@ -222,14 +222,14 @@ KV dtype 新增 nvfp4 系列）本轮在新树逐条复核成立，本文直接�
 > `budian/model_profile.py` 已被整体改写）。我逐项复查了工作区当前代码：**下列 8 条仍然存在**，
 > ⑦ 已落地。最终以完整 diff 为准，勿把本表当成"已修复清单"。
 
-**剩余待办：8 条 / 7 文件**（P0 5 条、P1 3 条），另有 1 条已落地（⑦）。
+**取证时剩余待办：8 条 / 7 文件**（P0 5 条、P1 3 条），另有 1 条已落地（⑦）。
 这是**取证时**的清单；当前软件落地状态以下表为准。下面的 ①–⑨ 原文保留当时的分析与建议。
 
 ### 5.1 2026-12-12 复核：8 条当前状态
 
 | 项 | 当前代码证据 | 状态 | 仍缺 |
 | --- | --- | --- | --- |
-| ① `rtx_kernels` 属性删除 | `budian/rtx_kernels.py:15-40` 的 `int4_gfx942_state()` 用 `hasattr`/`getattr` 探测；`:86` 不再直接读取 `is_k3_situ_int4_gfx942` | **已落地（软件）** | SM120/AITER 实机分支未运行 |
+| ① `rtx_kernels` 属性删除 | `budian/rtx_kernels.py:15-40` 的 `int4_gfx942_state()` 用 `hasattr`/`getattr` 探测；`:86` 不再直接读取 `is_k3_situ_int4_gfx942`；`tests/test_rtx_kernels.py::RtxKernelTests::test_new_engine_without_gfx942_symbol_degrades_with_reason` | **已落地（软件）** | SM120/AITER 实机分支未运行 |
 | ② `prepare_store(trigger=)` | `budian/session_kv_manager.py:418-437` 按 native 签名转发关键字参数；`tests/test_session_kv_manager.py::StepProtocolTests::test_prepare_store_requires_and_forwards_the_keyword_trigger` | **已落地（软件）** | 真实 offloading connector 下的调用序列 |
 | ③ `commit_hits`/`on_step_end` | `budian/session_kv_manager.py:357-377,463-486`；测试 `test_commit_hits_records_only_committed_keys`、`test_on_step_end_completes_load_and_store_transfers`、`test_step_protocol_requires_commit_hits_and_on_step_end` | **已落地（软件）** | 真实会话命中计数、enforce 释放与晚到传输 |
 | ④ `--max-model-len` | `budian/runtime.py:179-184` 固定传 `-1`，注释明确没有 `auto` 取值；`tests/test_qwen4_serve.py::Qwen4CommandTests::test_auto_fit_context_mounts_minus_one_and_skips_attention_backend` | **已落地（软件）** | 真实 Qwen4 显存 auto-fit 行为 |
@@ -370,6 +370,7 @@ for root in ('/root/workspace/vllm-diff/old','/root/workspace/vllm-diff/new'):
         print(root[-3:], 'PASS' if r['matched'] else 'FAIL', r['symbol'])
 EOF
 # 结果：old 25/25 PASS；new 22/25 PASS（3 条 FAIL 即 §5⑥）
+# 2026-12-12：在 e6cb0014 归档上为 24/24 PASS（契约项数随工具更新为 24）。
 
 # 3) 补丁上下文 + 内存重放哈希（不改任何源码树）
 python3 - <<'EOF'
@@ -383,4 +384,7 @@ for n in ('mtp-sm120','av-cpu-costs','awq-sm89-chunked','awq-moe-channel'):
     for i in spec['replacements']: applied = applied.replace(i['before'], i['after'])
     print(n, counts, hashlib.sha256(applied.encode()).hexdigest() == spec['patched_sha256'])
 EOF
+
+# 4) 复核 §5.1 的软件状态与文档引用（只读，不 import vLLM）
+python3 tools/check_documented_remaining.py
 ```
