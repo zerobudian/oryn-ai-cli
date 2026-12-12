@@ -60,6 +60,19 @@ class OwnershipIndexTests(unittest.TestCase):
         self.assertFalse(index.stats()['complete'])
         self.assertFalse(index.exclusively_idle(1, frozenset((b'first',)), digest(2)))
 
+    def test_reset_drops_observations_and_never_restores_authority(self):
+        index = OwnershipIndex(complete_from_empty_pool=True)
+        index.begin(digest(1), digest(2))
+        index.observe(digest(1), 1, frozenset((b'old',)))
+        index.reset()
+        self.assertFalse(index.stats()['complete'])
+        self.assertEqual(index.stats()['blocks'], 0)
+        self.assertEqual(index.stats()['active_requests'], 0)
+        index.begin(digest(3), digest(4))
+        index.observe(digest(3), 1, frozenset((b'old',)))
+        index.release(digest(3))
+        self.assertFalse(index.exclusively_idle(1, frozenset((b'old',)), digest(4)))
+
     def test_active_reuse_and_alias_changes_fail_closed(self):
         for action in ('reuse', 'aliases'):
             with self.subTest(action=action):

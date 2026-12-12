@@ -80,7 +80,7 @@ class SessionKVObservingConnector(OffloadingConnector):
 
     def _reset_ownership(self):
         """Drop all observations and start a fresh, still-incomplete generation."""
-        self._ownership = OwnershipIndex()
+        self._ownership.reset()
         self._ownership_key = secrets.token_bytes(32)
         self._oryn_released.clear()
         self._ownership_enabled = (self.connector_scheduler is not None
