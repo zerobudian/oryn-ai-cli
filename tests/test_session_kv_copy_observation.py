@@ -9,10 +9,13 @@ import unittest
 from unittest.mock import patch
 
 from budian.session_kv import SessionKVRegistry
-from budian.session_kv_copy_observation import observe_complete_copies
+from budian.session_kv_copy_observation import observe_complete_copies, observe_late_copies
 from budian.session_kv_manager import SessionAwareManager
 from budian.session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
-from test_session_kv_manager import Clock, FakeStepNative
+try:  # unittest discovery from the tests directory
+    from test_session_kv_manager import Clock, FakeStepNative, completed, context
+except ModuleNotFoundError:  # `python -m unittest tests.test_...` from the root
+    from tests.test_session_kv_manager import Clock, FakeStepNative, completed, context
 
 
 class Pool:
@@ -85,6 +88,7 @@ class CopyObservationTests(unittest.TestCase):
         self.scheduler.config = self.config
         self.scheduler.manager = self.native
         self.scheduler._job_statuses = {}
+        self.scheduler._block_id_to_pending_jobs = {}
         self.scheduler._req_status = {'request': self.state}
         self.scheduler._reset_fence = {}
         self.scheduler._current_batch_load_jobs = {}
@@ -109,6 +113,24 @@ class CopyObservationTests(unittest.TestCase):
     def snapshot(self, **kwargs):
         return observe_complete_copies(self.scheduler, self.native, self.kv_manager, 'request', **kwargs)
 
+    def add_job(self, job_id, *, req_id='other', keys=(), fenced=(), deferred=()):
+        self.scheduler._job_statuses[job_id] = SimpleNamespace(
+            req_id=req_id, pending_count=1, keys=tuple(keys),
+            fenced_block_ids=list(fenced) if fenced else None,
+            deferred_fence_block_ids=list(deferred) if deferred else None)
+
+    def observe_manager(self):
+        native = FakeStepNative()
+        native._policy = self.native._policy
+        clock = Clock()
+        registry = SessionKVRegistry(clock)
+        tracker = SessionRequestTracker(registry, clock, secret=b'fixture')
+        executor = SessionEvictionExecutor(registry, lambda _ids: None, lambda _keys: None, clock)
+        manager = SessionAwareManager(native, tracker, executor, clock, mode='observe')
+        self.scheduler.manager = manager
+        tracker.start('request', 'session')
+        return manager, tracker, registry, clock
+
     def test_multiblock_chunks_are_bound_to_group_and_all_gpu_blocks(self):
         result = self.snapshot()
         self.assertEqual([copy.block_ids for copy in result.chunks], [(1, 2), (3, 4)])
@@ -116,6 +138,16 @@ class CopyObservationTests(unittest.TestCase):
         self.assertFalse(result.truncated)
         self.assertFalse(result.eviction_authorized)
         self.assertNotIn(repr(self.group_state.offload_keys[0]), repr(result))
+
+    def test_a_single_block_hash_never_maps_a_multiblock_chunk(self):
+        suffix = (2).to_bytes(4, 'big')
+        # The first GPU block's hash is a valid key, but it only covers half of
+        # this two-block chunk. It must not be reported as the whole chunk.
+        first_block_only = self.req.block_hashes[0] + suffix
+        self.group_state.offload_keys[0] = first_block_only
+        self.native._policy.chunks[first_block_only] = SimpleNamespace(
+            is_ready=True, invalidated=False, ref_cnt=0)
+        self.assertEqual([copy.block_ids for copy in self.snapshot().chunks], [(3, 4)])
 
     def test_single_block_per_chunk_uses_matching_boundary_key(self):
         self.config.blocks_per_chunk = 1
@@ -133,8 +165,10 @@ class CopyObservationTests(unittest.TestCase):
         self.assertEqual(self.snapshot().chunks, ())
 
     def test_inflight_anywhere_or_missing_cpu_state_never_confirms_copy(self):
-        self.scheduler._job_statuses[7] = SimpleNamespace(pending_count=1)
-        self.assertEqual(self.snapshot().chunks, ())
+        self.add_job(7, req_id=None)
+        result = self.snapshot()
+        self.assertEqual(result.chunks, ())
+        self.assertEqual(result.incomplete_reasons, ('job_index_unavailable',))
         self.scheduler._job_statuses.clear()
         for key in self.group_state.offload_keys:
             chunk = self.native._policy.chunks[key]
@@ -148,23 +182,84 @@ class CopyObservationTests(unittest.TestCase):
         a, b = (self.native._policy.chunks[key] for key in self.group_state.offload_keys)
         a.invalidated = True
         b.ref_cnt = 1
-        self.assertEqual(self.snapshot().chunks, ())
+        result = self.snapshot()
+        self.assertEqual(result.chunks, ())
+        self.assertIn('cpu_chunk_invalidated', result.incomplete_reasons)
+        self.assertIn('cpu_chunk_shared', result.incomplete_reasons)
+        # The shared-but-ready chunk is a candidate for later CPU re-check.
+        self.assertEqual([copy.block_ids for copy in result.deferred], [(3, 4)])
 
-    def test_reset_fences_and_current_batch_work_block_observation(self):
-        for field, pending in (('_reset_fence', {9: 1}),
-                               ('_current_batch_load_jobs', {9: object()}),
-                               ('_current_batch_jobs_to_flush', {9}),
-                               ('_current_batch_write_candidate_block_ids', {1}),
-                               ('_current_batch_sync_loads', {'request'}),
-                               ('_draining_req_ids', {'request'}),
-                               ('_chunks_being_loaded', {b'key'})):
+    def test_reset_fence_suppresses_with_an_explicit_reason(self):
+        self.scheduler._reset_fence = {9: 1}
+        result = self.snapshot()
+        self.assertEqual(result.chunks, ())
+        self.assertEqual(result.incomplete_reasons, ('reset_fence',))
+        self.assertFalse(result.eviction_authorized)
+
+    def test_unattributed_step_state_suppresses_with_an_explicit_reason(self):
+        cases = (
+            ('_current_batch_load_jobs', {9: object()}, 'load_index_unavailable'),
+            ('_current_batch_jobs_to_flush', {'bad'}, 'flush_index_unavailable'),
+        )
+        for field, pending, reason in cases:
             with self.subTest(field=field):
-                original = getattr(self.scheduler, field)
                 setattr(self.scheduler, field, pending)
-                self.assertEqual(self.snapshot().chunks, ())
-                setattr(self.scheduler, field, original)
+                result = self.snapshot()
+                self.assertEqual(result.chunks, ())
+                self.assertEqual(result.incomplete_reasons, (reason,))
+                setattr(self.scheduler, field, {} if field.endswith('jobs') else set())
+
+    def test_request_level_work_suppresses_the_whole_request(self):
+        for field, reason in (('_current_batch_sync_loads', 'sync_load_pending'),
+                              ('_draining_req_ids', 'drain_pending')):
+            with self.subTest(field=field):
+                setattr(self.scheduler, field, {'request'})
+                result = self.snapshot()
+                self.assertEqual(result.chunks, ())
+                self.assertEqual(result.incomplete_reasons, (reason,))
+                setattr(self.scheduler, field, set())
+
+    def test_unrelated_pending_work_does_not_suppress_the_observation(self):
+        self.add_job(1, req_id='other', keys=(b'other-chunk-key',), fenced=(99,), deferred=(98,))
+        self.scheduler._chunks_being_loaded = {b'other-load'}
+        self.scheduler._current_batch_write_candidate_block_ids = {99}
+        self.scheduler._block_id_to_pending_jobs = {99: {1}}
+        result = self.snapshot()
+        self.assertEqual([copy.block_ids for copy in result.chunks], [(1, 2), (3, 4)])
+        self.assertEqual(result.incomplete_reasons, ())
+        self.assertFalse(result.truncated)
+
+    def test_pending_key_or_block_only_excludes_the_touched_chunk(self):
+        key = self.group_state.offload_keys[0]
+        cases = (
+            ('job-key', lambda: self.add_job(1, keys=(key,))),
+            ('job-fence', lambda: self.add_job(1, keys=(b'other',), fenced=(1,))),
+            ('pending-index', lambda: setattr(
+                self.scheduler, '_block_id_to_pending_jobs', {1: {1}})),
+            ('loading', lambda: setattr(self.scheduler, '_chunks_being_loaded', {key})),
+            ('write-candidate', lambda: setattr(
+                self.scheduler, '_current_batch_write_candidate_block_ids', {1})),
+        )
+        for name, mutate in cases:
+            with self.subTest(case=name):
+                self.setUp()
+                mutate()
+                result = self.snapshot()
+                self.assertEqual([copy.block_ids for copy in result.chunks], [(3, 4)])
+                self.assertTrue(result.incomplete_reasons)
+                self.assertEqual([copy.block_ids for copy in result.deferred], [(1, 2)])
+                self.assertFalse(result.eviction_authorized)
+
+    def test_disabled_offloading_and_missing_request_state_report_reasons(self):
         self.scheduler._offloading_enabled = False
-        self.assertEqual(self.snapshot().chunks, ())
+        result = self.snapshot()
+        self.assertEqual(result.chunks, ())
+        self.assertEqual(result.incomplete_reasons, ('offloading_disabled',))
+        self.scheduler._offloading_enabled = True
+        del self.scheduler._req_status['request']
+        result = self.snapshot()
+        self.assertEqual(result.chunks, ())
+        self.assertEqual(result.incomplete_reasons, ('request_state_unavailable',))
 
     def test_null_recycled_partial_and_unmaterialized_gpu_blocks_exclude_whole_chunk(self):
         for mutation in ('null', 'recycled', 'partial', 'unmaterialized', 'wrong_hash', 'duplicate'):
@@ -219,8 +314,10 @@ class CopyObservationTests(unittest.TestCase):
             self.assertEqual(len(self.snapshot().chunks), 2)
 
     def test_all_locked_source_hashes_match_preserved_vllm_archive(self):
-        from budian.session_kv_copy_observation import (_KV_MANAGER_SHA256, _SCHEDULER_SHA256, _STATE_SHA256)
+        from budian.session_kv_copy_observation import (
+            _JOB_SHA256, _KV_MANAGER_SHA256, _SCHEDULER_SHA256, _STATE_SHA256)
         expected = {
+            'vllm/distributed/kv_transfer/kv_connector/v1/offloading/common.py': _JOB_SHA256,
             'vllm/v1/core/kv_cache_manager.py': _KV_MANAGER_SHA256,
             'vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py': _SCHEDULER_SHA256,
             'vllm/distributed/kv_transfer/kv_connector/v1/offloading/state.py': _STATE_SHA256,
@@ -274,3 +371,87 @@ class CopyObservationTests(unittest.TestCase):
         with manager.lock:
             self.assertEqual(manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager), 0)
         self.assertEqual(manager.stats()['observed_cpu_copy_chunks'], 2)
+
+    def test_late_completion_confirms_a_deferred_chunk_cpu_side(self):
+        manager, _tracker, _registry, _clock = self.observe_manager()
+        key = self.group_state.offload_keys[0]
+        chunk = self.native._policy.chunks[key]
+        chunk.is_ready = False
+        chunk.ref_cnt = -1
+        self.add_job(7, req_id='request', keys=(key,))
+        with manager.lock:
+            self.assertEqual(manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager), 1)
+        self.assertEqual(manager.stats()['deferred_cpu_copy_chunks'], 1)
+        self.assertIn('request', manager._late_copies)
+        # While the job is still pending the chunk is not readable yet.
+        manager.on_step_end(SimpleNamespace(transfers=()))
+        self.assertEqual(manager.stats()['observed_late_cpu_copy_chunks'], 0)
+        self.assertIn('request', manager._late_copies)
+        # The worker completes the store; the native side makes it readable.
+        del self.scheduler._job_statuses[7]
+        chunk.is_ready = True
+        chunk.ref_cnt = 0
+        manager.on_step_end(SimpleNamespace(transfers=(
+            completed((key,), context(req_id='request'), trigger='ON_COMPUTE'),)))
+        self.assertEqual(manager.stats()['observed_late_cpu_copy_chunks'], 1)
+        self.assertEqual(manager.stats()['late_copy_observations'], 1)
+        self.assertNotIn('request', manager._late_copies)
+
+    def test_late_observation_never_reports_a_shared_or_invalidated_chunk(self):
+        manager, _tracker, _registry, _clock = self.observe_manager()
+        key = self.group_state.offload_keys[0]
+        chunk = self.native._policy.chunks[key]
+        chunk.is_ready = False
+        chunk.ref_cnt = -1
+        self.add_job(7, req_id='request', keys=(key,))
+        with manager.lock:
+            self.assertEqual(manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager), 1)
+        del self.scheduler._job_statuses[7]
+        chunk.is_ready = True
+        chunk.ref_cnt = 1
+        manager.on_step_end(SimpleNamespace(transfers=()))
+        self.assertEqual(manager.stats()['observed_late_cpu_copy_chunks'], 0)
+        chunk.ref_cnt = 0
+        chunk.invalidated = True
+        manager.on_step_end(SimpleNamespace(transfers=()))
+        self.assertEqual(manager.stats()['observed_late_cpu_copy_chunks'], 0)
+        self.assertNotIn('request', manager._late_copies)
+
+    def test_late_observation_is_dropped_by_generation_and_ttl(self):
+        manager, _tracker, registry, clock = self.observe_manager()
+        key = self.group_state.offload_keys[0]
+        chunk = self.native._policy.chunks[key]
+        chunk.is_ready = False
+        chunk.ref_cnt = -1
+        self.add_job(7, req_id='request', keys=(key,))
+        with manager.lock:
+            manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager)
+        registry.rotate(registry.generation + 1)
+        manager.on_step_end(SimpleNamespace(transfers=()))
+        self.assertNotIn('request', manager._late_copies)
+        self.assertGreaterEqual(manager.stats()['late_copy_drops'], 1)
+
+        manager, _tracker, _registry, clock = self.observe_manager()
+        chunk.is_ready = False
+        chunk.ref_cnt = -1
+        self.add_job(7, req_id='request', keys=(key,))
+        with manager.lock:
+            manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager)
+        self.assertIn('request', manager._late_copies)
+        clock.set(10 ** 6)
+        manager.on_schedule_end('meta')
+        self.assertNotIn('request', manager._late_copies)
+
+    def test_late_observation_respects_bound_and_source_mismatch(self):
+        manager, _tracker, _registry, _clock = self.observe_manager()
+        key = self.group_state.offload_keys[0]
+        chunk = self.native._policy.chunks[key]
+        chunk.is_ready = False
+        chunk.ref_cnt = -1
+        self.add_job(7, req_id='request', keys=(key,))
+        with manager.lock:
+            manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager)
+        candidates = manager._late_copies['request'][4]
+        with patch('budian.session_kv_copy_observation._matches_source', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'source mismatch'):
+                observe_late_copies(self.native, self.scheduler, 'request', candidates)
