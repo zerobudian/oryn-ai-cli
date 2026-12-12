@@ -48,6 +48,13 @@ MODES = ('off', 'observe', 'enforce')
 # on_request_finished (the new protocol explicitly allows it), so remember a
 # bounded number of request-id -> session-digest pairs to keep that ownership.
 FINISHED_DIGEST_LIMIT = 1024
+# Chunks withheld at finish because their transfer was still in flight are
+# re-checked on the CPU side at later step boundaries. The original GPU block
+# table may already be gone, so this is read-only observation, not proof of
+# alias stability. Both the request count and the total chunk count are bounded.
+LATE_COPY_LIMIT = 32
+LATE_COPY_CHUNK_LIMIT = 2048
+LATE_COPY_TTL_SECONDS = 120.0
 
 # Both protocols keep these; the step protocol replaces touch/complete_* with
 # commit_hits/on_step_end. A manager is classified as "step" by on_step_end().
@@ -139,12 +146,19 @@ class SessionAwareManager:
         self._store_pins = {}
         # A read-only idle observation is emitted at most once per revision.
         self._idle_observed = {}
+        # req_id -> (digest, record, generation, scheduler, chunks, captured_at)
+        # Chunks were GPU-validated at finish; only CPU state is re-read later.
+        self._late_copies = {}
+        self._late_chunk_count = 0
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
                           'committed_hits': 0, 'completed_loads': 0, 'completed_stores': 0,
                           'late_completions': 0, 'skipped_group_keys': 0,
-                          'observed_cpu_copy_chunks': 0, 'cpu_copy_truncations': 0}
+                          'observed_cpu_copy_chunks': 0, 'cpu_copy_truncations': 0,
+                          'cpu_copy_incomplete': 0, 'deferred_cpu_copy_chunks': 0,
+                          'observed_late_cpu_copy_chunks': 0, 'late_copy_observations': 0,
+                          'late_copy_drops': 0}
 
     @property
     def mode(self):
@@ -280,6 +294,92 @@ class SessionAwareManager:
     def _flush_all(self, now=None):
         for req_id in list(self._pending):
             self._flush(req_id, now)
+
+    def _remember_late_copies(self, req_id, digest, record, scheduler, chunks):
+        """Retain GPU-validated chunks for a later CPU-only re-check.
+
+        The caller holds the native manager lock. Only full chunk descriptors
+        validated at finish are kept, and both the request and total chunk
+        counts are bounded. The original block table may be released as soon
+        as the finish hook returns, so nothing here is re-read from the GPU.
+        """
+        if not chunks:
+            return
+        old = self._late_copies.pop(req_id, None)
+        if old is not None:
+            self._late_chunk_count -= len(old[4])
+        capacity = LATE_COPY_CHUNK_LIMIT - self._late_chunk_count
+        if capacity <= 0:
+            self._counters['late_copy_drops'] += 1
+            return
+        chunks = tuple(chunks[:capacity])
+        while len(self._late_copies) >= LATE_COPY_LIMIT:
+            dropped = next(iter(self._late_copies))
+            _entry = self._late_copies.pop(dropped)
+            self._late_chunk_count -= len(_entry[4])
+            self._counters['late_copy_drops'] += 1
+        self._late_copies[req_id] = (digest, record, self._tracker.registry.generation,
+                                     scheduler, chunks, self._clock())
+        self._late_chunk_count += len(chunks)
+        self._counters['deferred_cpu_copy_chunks'] += len(chunks)
+
+    def _drop_late_copies(self, req_id, *, observed=False):
+        entry = self._late_copies.pop(req_id, None)
+        if entry is None:
+            return
+        self._late_chunk_count -= len(entry[4])
+        if not observed:
+            self._counters['late_copy_drops'] += 1
+
+    def _confirm_late_copies(self):
+        """Re-check CPU chunks for transfers that outlived their request.
+
+        The caller holds the native manager lock and this runs on the scheduler
+        thread. Failures only drop the observation; they never affect native
+        offloading. Confirmed chunks are counted once and cannot authorize
+        eviction because the GPU alias snapshot is no longer current.
+        """
+        if self._mode != 'observe' or not self._late_copies:
+            return
+        from .session_kv_copy_observation import observe_late_copies
+        now = self._clock()
+        for req_id, entry in list(self._late_copies.items()):
+            digest, record, generation, scheduler, chunks, captured_at = entry
+            if (self._tracker.registry.generation != generation
+                    or self._tracker.registry.get(digest) is not record):
+                self._drop_late_copies(req_id)
+                continue
+            if now - captured_at > LATE_COPY_TTL_SECONDS:
+                self._drop_late_copies(req_id)
+                continue
+            try:
+                confirmed, remaining, _reason = observe_late_copies(
+                    self._native, scheduler, req_id, chunks)
+            except Exception:  # noqa: BLE001 - observation must not break offloading
+                self._drop_late_copies(req_id)
+                continue
+            if confirmed:
+                self._counters['observed_late_cpu_copy_chunks'] += len(confirmed)
+                self._counters['late_copy_observations'] += 1
+            if remaining:
+                self._late_copies[req_id] = (digest, record, generation, scheduler,
+                                             remaining, captured_at)
+                self._late_chunk_count -= len(chunks) - len(remaining)
+            else:
+                self._late_chunk_count -= len(chunks)
+                del self._late_copies[req_id]
+
+    def _expire_late_copies(self):
+        """Cheap expiry for entries whose completion never reports a transfer."""
+        if self._mode != 'observe' or not self._late_copies:
+            return
+        now = self._clock()
+        for req_id, entry in list(self._late_copies.items()):
+            digest, record, generation, _scheduler, _chunks, captured_at = entry
+            if (self._tracker.registry.generation != generation
+                    or self._tracker.registry.get(digest) is not record
+                    or now - captured_at > LATE_COPY_TTL_SECONDS):
+                self._drop_late_copies(req_id)
 
     def _record_load(self, keys, req_context, success=True):
         req_id = getattr(req_context, 'req_id', None)
@@ -481,6 +581,9 @@ class SessionAwareManager:
             else:
                 self._record_store(keys, req_context, trigger=transfer.trigger,
                                    success=getattr(transfer, 'success', True))
+        # Native completion has already made successful stores readable, so the
+        # CPU side can now be checked without touching the released GPU blocks.
+        self._confirm_late_copies()
         return result
 
     def on_request_finished(self, req_context):
@@ -534,6 +637,11 @@ class SessionAwareManager:
         result = observe_complete_copies(scheduler, self._native, kv_manager, req_id)
         self._counters['observed_cpu_copy_chunks'] += len(result.chunks)
         self._counters['cpu_copy_truncations'] += int(result.truncated)
+        if result.incomplete_reasons:
+            self._counters['cpu_copy_incomplete'] += 1
+        if result.deferred:
+            self._remember_late_copies(req_id, digest, self._tracker.registry.get(digest),
+                                       scheduler, result.deferred)
         return len(result.chunks)
 
     def reset_cache(self):
@@ -546,6 +654,8 @@ class SessionAwareManager:
             self._pending.clear()
             self._finished.clear()
             self._idle_observed.clear()
+            self._late_copies.clear()
+            self._late_chunk_count = 0
 
     def _unobserved_deadlines(self):
         candidates = self._tracker.registry.observable_deadlines()
@@ -592,6 +702,7 @@ class SessionAwareManager:
                 self._counters['stale_requests'] += 1
         self._flush_all()
         if self._mode == 'observe':
+            self._expire_late_copies()
             plans = self._tracker.registry.expire(self._clock(), plan_only=True)
             self._counters['observed_plans'] += len(plans)
             # Rate-limited proof that observe mode is actually tracking; the
