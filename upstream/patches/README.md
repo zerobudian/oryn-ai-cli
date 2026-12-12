@@ -2,6 +2,21 @@
 
 固定原始来源：vllm-project/vllm `e6cb0014d5d6295c3cd09dc73208b024e8937d7e`，Apache-2.0；锁定归档 `upstream/archives/vllm-upstream.tar.gz` 为 56,594,755 字节，SHA-256 `c4f2c204dec81f771da72f34fd710b9da500f787f180b5f43f8f8977e75c62c1`（见 `docs/upstream-lock.json`）。旧快照可从 Git 历史恢复。原始完整归档保持不变；补丁与有哈希门禁的 CPU 方法适配单独保存，没有发布到 vLLM 官方仓库。AV 两项补丁所修改的原始函数经 AST 对比未改变，仍未完成 GPU 验证。
 
+## 会话 KV 空闲唤醒候选
+
+`session-kv-idle-wakeup` 是默认不应用的实验补丁，仅给固定 vLLM 的引擎输入队列增加可选超时。只有 connector 同时提供 `oryn_idle_timeout()` 和 `oryn_on_idle_timeout()` 时才启用；前者返回到期前秒数或 `None`，后者在队列到期且引擎无请求时由引擎调度线程调用，并仅在成功处理后返回 `True`。到期值 0 至少等待 1 秒；deadline 或回调异常会记录不含敏感信息的错误，回调不返回 `True` 也视为未完成，退避 60 秒且不终止引擎。正常新请求和关闭仍能立即唤醒；reset 后由 connector 撤销或重设其 deadline。回调实现必须自行持有 native manager 锁，并重新验证 session 活动、完整归属、CPU 副本和在飞传输。
+
+当前 connector **没有**实现这对方法，本补丁本身不进行迁移或回收，不会开启 enforce，也不提供 10 分钟/30 分钟的完整保证。CPU 测试从固定归档提取实际引擎方法，覆盖回调线程、到期、重复到期的等待、新请求、reset、关闭和异常；尚无实际 GPU/多进程验收。仅在独立源码树检查或试用：
+
+```bash
+python tools/apply_upstream_patches.py --patch session-kv-idle-wakeup --source /path/to/vllm
+python tools/apply_upstream_patches.py --patch session-kv-idle-wakeup --source /path/to/vllm --apply
+# 停止服务后撤销，并重装或重启对应引擎
+python tools/apply_upstream_patches.py --patch session-kv-idle-wakeup --source /path/to/vllm --revert
+```
+
+可读 diff：[session-kv-idle-wakeup.patch](session-kv-idle-wakeup.patch)；原始/补丁哈希与精确替换见 `budian/patches/session-kv-idle-wakeup.json`。
+
 ## AWQ MoE `group_size=-1` 加载候选
 
 固定上游的 MoE Marlin 形状检查接受 `group_size=-1`，但 `AutoAWQMoEMethod.create_weights` 直接用 `-1` 除以维度，分配负形状的 scale 张量时失败。同版本的 AutoGPTQ MoE 对此使用每个专家各一组、`CHANNEL` 加载策略。本候选对 AWQ MoE 采用相同的组数和加载策略；普通正数分组保持原有分配路径。当前目标 27B 稠密模型不依赖这个 MoE 修复。
