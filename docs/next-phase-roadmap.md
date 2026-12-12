@@ -76,7 +76,7 @@
 | Qwen4 + NVFP4 KV、MegaMoE 组合 | **blocked** | sm89 未验证、sm120 明确拒绝；需 SM100 实机 |
 | Qwen4 MTP 收益、额外 KV 占用、adaptive verification 可行性 | **blocked** | 当前固定深度 3，AV 族级关闭；需配对实机测量 |
 | N-gram/PLE host 表在部署形态下的 RAM 预算与启动时间 | **pending** | 需真实权重与 host 配置测量 |
-| Oryn 264K `max_model_len` 硬上限与 1M 固定配置 | **待实现（软件）** | `budian/config.py` 仍为 264K；1M 只能 `auto_fit_context`，放开需单独决定并补回归测试 |
+| 384K 默认上限与 1M 显式配置 | **已落地（软件），实机 pending** | `CONTEXT_LIMIT=384*1024`；`max_model_len` 可显式到 `NATIVE_CONTEXT_CEILING=1_048_576`；1M 的真实显存/稳定性未测 |
 | 视频输入网关支持 | **待实现（软件）** | 目前只接内联图片；`video_url`/`fps` 未支持 |
 
 路线中的功能是计划；没有对应权重、硬件和原始数据的结论保持 `pending_verification`，不应被描述为已交付。
