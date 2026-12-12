@@ -4,9 +4,9 @@ The native connector and scheduler own all execution and transfers. This
 subclass adds only a scheduler-thread snapshot before request blocks are freed;
 it performs no eviction and is not a complete session-retention implementation.
 """
-import logging
 import hashlib
 import hmac
+import logging
 import secrets
 
 from vllm.distributed.kv_transfer.kv_connector.v1.offloading_connector import OffloadingConnector
@@ -26,6 +26,13 @@ class SessionKVObservingConnector(OffloadingConnector):
         self._ownership = OwnershipIndex()
         self._ownership_key = secrets.token_bytes(32)
         self._ownership_enabled = self.connector_scheduler is not None
+        # A request released by the native finish hook may still receive the
+        # patched scheduler's "finished" event for the same request. Remember
+        # the digest so a duplicate release is a no-op rather than an apparent
+        # coverage gap. This is insertion-ordered so an engine running without
+        # the scheduler patch cannot grow it without bound.
+        self._oryn_released = {}
+        self._oryn_released_limit = 4096
         self._oryn_closed = False
         self._cpu_copy_observation_failed = False
 
@@ -65,15 +72,28 @@ class SessionKVObservingConnector(OffloadingConnector):
     def _opaque(self, kind, value):
         return hmac.new(self._ownership_key, kind + value.encode('utf-8'), hashlib.sha256).digest()
 
+    def _owner_digest(self, request):
+        """Return the keyed session digest, or None for an anonymous request."""
+        params = getattr(request, 'kv_transfer_params', None)
+        value = params.get('_oryn_session') if isinstance(params, dict) else None
+        return self._opaque(b'session\0', value) if isinstance(value, str) and value.strip() else None
+
+    def _reset_ownership(self):
+        """Drop all observations and start a fresh, still-incomplete generation."""
+        self._ownership = OwnershipIndex()
+        self._ownership_key = secrets.token_bytes(32)
+        self._oryn_released.clear()
+        self._ownership_enabled = (self.connector_scheduler is not None
+                                   and not getattr(self, '_oryn_closed', False))
+
     def _observe_allocation(self, request, groups):
         if not self._ownership_enabled:
             return
         try:
             request_digest = self._opaque(b'request\0', request.request_id)
-            params = getattr(request, 'kv_transfer_params', None)
-            value = params.get('_oryn_session') if isinstance(params, dict) else None
-            owner = self._opaque(b'session\0', value) if isinstance(value, str) and value.strip() else None
+            owner = self._owner_digest(request)
             self._ownership.begin(request_digest, owner)
+            self._oryn_released.pop(request_digest, None)
             kv_manager = self._kv_cache_manager
             pool = kv_manager.block_pool
             managers = kv_manager.coordinator.single_type_managers
@@ -109,18 +129,30 @@ class SessionKVObservingConnector(OffloadingConnector):
     def oryn_ownership_event(self, request, blocks, event):
         """Consume an optional scheduler patch's non-authoritative event.
 
-        The observer is never complete by default: cache-block reuse and some
-        lifecycle paths are not reported. These events must not enable eviction.
+        The observer is never complete by default: block reuse still depends
+        on a separate native pool hook. These events must not enable eviction.
         """
         if not self._ownership_enabled:
             return
         try:
-            if event not in ('allocated', 'preempted'):
+            if event == 'reset':
+                self._reset_ownership()
+                return
+            if event not in ('started', 'allocated', 'hit', 'preempted', 'finished'):
                 raise ValueError('unknown ownership event')
-            if event == 'allocated':
+            request_digest = self._opaque(b'request\0', request.request_id)
+            if event in ('allocated', 'hit'):
                 self._observe_allocation(request, blocks.blocks)
-            elif self._ownership_enabled:
-                self._ownership.release(self._opaque(b'request\0', request.request_id), preempted=True)
+            elif event == 'started':
+                self._ownership.begin(request_digest, self._owner_digest(request))
+                self._oryn_released.pop(request_digest, None)
+            elif event == 'preempted':
+                self._ownership.release(request_digest, preempted=True)
+                self._oryn_released.pop(request_digest, None)
+            elif request_digest in self._oryn_released:
+                self._oryn_released.pop(request_digest, None)
+            else:
+                self._ownership.release(request_digest)
         except Exception:
             self.oryn_ownership_incomplete()
 
@@ -145,8 +177,7 @@ class SessionKVObservingConnector(OffloadingConnector):
             return
         try:
             if event == 'reset':
-                self._ownership = OwnershipIndex()
-                self._ownership_key = secrets.token_bytes(32)
+                self._reset_ownership()
             elif event == 'reuse':
                 self._ownership.reuse(block.block_id)
             elif event == 'aliases':
@@ -169,9 +200,7 @@ class SessionKVObservingConnector(OffloadingConnector):
         finally:
             # A failed reset leaves its precise effects uncertain. Drop every
             # prior observation and begin a fresh *incomplete* generation.
-            self._ownership = OwnershipIndex()
-            self._ownership_key = secrets.token_bytes(32)
-            self._ownership_enabled = self.connector_scheduler is not None
+            self._reset_ownership()
 
     def request_finished_all_groups(self, request, block_ids):
         result = super().request_finished_all_groups(request, block_ids)
@@ -212,7 +241,11 @@ class SessionKVObservingConnector(OffloadingConnector):
                     self._cpu_copy_observation_failed = True
         if self._ownership_enabled:
             try:
-                self._ownership.release(self._opaque(b'request\0', request.request_id))
+                digest = self._opaque(b'request\0', request.request_id)
+                self._ownership.release(digest)
+                self._oryn_released[digest] = None
+                while len(self._oryn_released) > self._oryn_released_limit:
+                    self._oryn_released.pop(next(iter(self._oryn_released)))
             except ValueError:
                 self._ownership.mark_incomplete()
         return result

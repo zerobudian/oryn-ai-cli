@@ -4,7 +4,7 @@
 
 ## 会话 KV 调度事件候选
 
-`session-kv-ownership-events` 默认不应用，在固定调度器的两个成功分配位置和抢占释放前向支持该接口的 connector 发送只读观察事件。无此接口时保持原行为；观察失败不会中断原调度。事件不记录会话原值，connector 只在内存中保存带密钥的摘要。固定快照外的文件不能应用此补丁：
+`session-kv-ownership-events` 默认不应用，在固定调度器的运行请求分配、等待请求的 `started`/prefix 命中/分配、抢占释放前、请求结束释放前和 prefix reset 后，向支持该接口的 connector 发送只读观察事件。`started` 对无会话身份的匿名请求同样生效，匿名块只计为共享者；`finished` 释放活跃引用但保留归属；reset 会丢弃旧观察并重建新的 incomplete 索引。无此接口时保持原行为；观察失败不会中断原调度。事件不记录会话原值，connector 只在内存中保存带密钥的摘要。固定快照外的文件不能应用此补丁：
 
 ```bash
 python tools/apply_upstream_patches.py --patch session-kv-ownership-events --source /path/to/vllm
@@ -12,7 +12,7 @@ python tools/apply_upstream_patches.py --patch session-kv-ownership-events --sou
 python tools/apply_upstream_patches.py --patch session-kv-ownership-events --source /path/to/vllm --revert
 ```
 
-该桥尚未完整覆盖所有前缀命中、块复用、匿名共享或 reset，不能证明独占归属，观察索引保持 incomplete；它不会启用 enforce 或执行回收。CPU 测试运行从固定源码提取的方法和补丁往返，不能代替真实 GPU／多进程验收。可读 diff：[session-kv-ownership-events.patch](session-kv-ownership-events.patch)。
+该桥仍不能证明独占归属：块复用要依赖另一个 `session-kv-pool-events` 补丁的池事件，未应用池事件时同一块的新别名会使索引保持 incomplete；调度补丁本身也不会把索引升级为完整。它不会启用 enforce 或执行回收。CPU 测试运行从固定源码提取的方法和补丁往返，不能代替真实 GPU／多进程验收。可读 diff：[session-kv-ownership-events.patch](session-kv-ownership-events.patch)。
 
 `session-kv-pool-events` 是另一个默认不应用的实验补丁，作用于固定版本的 GPU BlockPool：通知 free 块重新分配、哈希别名插入或移除、成功 reset。观察 connector 在 `bind_kv_cache_manager` 仅向 GPU 池注册回调；不存在回调时保留原生行为，回调失败不影响调度。观察状态始终 incomplete，也不会启用回收。与调度事件补丁分别修改不同源码文件，可独立应用和撤销：
 
