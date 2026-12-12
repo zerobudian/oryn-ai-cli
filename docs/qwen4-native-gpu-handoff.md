@@ -23,6 +23,7 @@
 - 可选补丁 `session-kv-idle-wakeup` 已把引擎空闲超时接到 observe 的只读回调，并有 CPU 合同测试；补丁默认不应用，尚未接入真实回收，详见 [上游补丁说明](../upstream/patches/README.md)。
 - 可选补丁 `session-kv-ownership-events` 增加分配和抢占事件观察；该补丁自身不覆盖块复用及全部共享和传输，不能用这些事件证明独占或开启回收。
 - 可选补丁 `session-kv-pool-events` 对 GPU 块池复用、别名变化和重置增加只读事件；即使启用这两个事件补丁，跨会话共享和传输覆盖仍不完整，不能据此开启回收。
+- `budian/session_kv_copy_observation.py` 已在请求完成时只读检查完整 GPU 块与已就绪 CPU chunk 的对应关系；发现任何在飞传输时会跳过，而且结果不保留授权状态。传输晚于请求完成时仍需补充后续观察。
 
 ## 并行实现任务
 
