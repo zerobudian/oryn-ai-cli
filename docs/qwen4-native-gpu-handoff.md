@@ -21,6 +21,7 @@
 - PLE 是查表而非矩阵乘法。固定 vLLM 的 `vllm/models/qwen4_exp/common/ngram_embedding.py` 有 NVFP4、FP8 和未量化方法；`nvidia/ngram_embedding.py` 和 `nvidia/host_staged_embedding.py` 处理实际加载与主机暂存。INT4 预量化 PLE 的加载器尚未接入。[qwengine #15](https://github.com/satellitedown/qwengine/pull/15) 是从 FP8 在线转换为该项目自定义 INT4 行格式的实现，不能假设与现有预量化 PLE 兼容。
 - `budian/session_kv_connector.py` 的 observe 只捕获有限 GPU 块快照；`budian/session_kv_gpu.py` 与 `budian/session_kv_cpu.py` 尚未在生产调度链路中绑定。固定 Qwen4 `Qwen4ExpQSABackend.supports_kv_connector()` 返回 False；不能假设通用 CPU offload 已支持 QSA。完整缺口和固定源码位置见 [session-kv-wiring-gaps.md](session-kv-wiring-gaps.md)。
 - 可选补丁 `session-kv-idle-wakeup` 已把引擎空闲超时接到 observe 的只读回调，并有 CPU 合同测试；补丁默认不应用，尚未接入真实回收，详见 [上游补丁说明](../upstream/patches/README.md)。
+- 可选补丁 `session-kv-ownership-events` 增加分配和抢占事件观察；它仍未覆盖块复用及全部共享和传输，不能用这些事件证明独占或开启回收。
 
 ## 并行实现任务
 

@@ -96,6 +96,29 @@ class SessionKVObservingConnector(OffloadingConnector):
         self._observe_allocation(request, blocks.blocks)
         return result
 
+    def oryn_ownership_event(self, request, blocks, event):
+        """Consume an optional scheduler patch's non-authoritative event.
+
+        The observer is never complete by default: cache-block reuse and some
+        lifecycle paths are not reported. These events must not enable eviction.
+        """
+        if not self._ownership_enabled:
+            return
+        try:
+            if event not in ('allocated', 'preempted'):
+                raise ValueError('unknown ownership event')
+            if event == 'allocated':
+                self._observe_allocation(request, blocks.blocks)
+            elif self._ownership_enabled:
+                self._ownership.release(self._opaque(b'request\0', request.request_id), preempted=True)
+        except Exception:
+            self.oryn_ownership_incomplete()
+
+    def oryn_ownership_incomplete(self):
+        """Fail closed if a scheduler snapshot or hook invocation failed."""
+        self._ownership.mark_incomplete()
+        self._ownership_enabled = False
+
     def reset_cache(self):
         try:
             return super().reset_cache()

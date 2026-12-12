@@ -1,0 +1,53 @@
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -939,6 +939,7 @@
+ 
+                     if new_blocks is not None:
+                         # The request can be scheduled.
++                        self._oryn_ownership_event(request, "allocated", new_blocks)
+                         break
+ 
+                     if (
+@@ -1598,6 +1599,8 @@
+                         self.encoder_cache_manager.free(request)
+                     stopped_on_kv = True
+                     break
++
++                self._oryn_ownership_event(request, "allocated")
+ 
+                 # KVTransfer: the connector uses this info to determine
+                 # if a load is needed. Note that
+@@ -1970,6 +1973,25 @@
+             return None
+         return new_block_ids_to_zero or None
+ 
++    def _oryn_ownership_event(self, request: Request, event: str, blocks=None) -> None:
++        # Optional observer only. Its failure must never break scheduling; it
++        # cannot prove exclusive ownership or enable destructive eviction.
++        callback = getattr(self.connector, "oryn_ownership_event", None)
++        if callback is None:
++            return
++        try:
++            if event == "allocated" and blocks is None:
++                blocks = self.kv_cache_manager.get_blocks(request.request_id)
++            callback(request, blocks, event)
++        except Exception:
++            invalidate = getattr(self.connector, "oryn_ownership_incomplete", None)
++            if invalidate is not None:
++                try:
++                    invalidate()
++                except Exception:
++                    pass
++            logger.warning("session KV ownership event unavailable; scheduling continues")
++
+     def _preempt_request(
+         self, request: Request, timestamp: float, drop_stale_output: bool = False
+     ) -> None:
+@@ -1988,6 +2010,7 @@
+         )
+         if self.aux_output_connector is not None:
+             self.aux_output_connector.request_finished(request)
++        self._oryn_ownership_event(request, "preempted")
+         self._free_request_blocks(request)
+         self.encoder_cache_manager.free(request)
+         self._pending_encoder_input_ids.pop(request.request_id, None)

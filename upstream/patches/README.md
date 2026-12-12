@@ -2,6 +2,18 @@
 
 固定原始来源：vllm-project/vllm `e6cb0014d5d6295c3cd09dc73208b024e8937d7e`，Apache-2.0；锁定归档 `upstream/archives/vllm-upstream.tar.gz` 为 56,594,755 字节，SHA-256 `c4f2c204dec81f771da72f34fd710b9da500f787f180b5f43f8f8977e75c62c1`（见 `docs/upstream-lock.json`）。旧快照可从 Git 历史恢复。原始完整归档保持不变；补丁与有哈希门禁的 CPU 方法适配单独保存，没有发布到 vLLM 官方仓库。AV 两项补丁所修改的原始函数经 AST 对比未改变，仍未完成 GPU 验证。
 
+## 会话 KV 调度事件候选
+
+`session-kv-ownership-events` 默认不应用，在固定调度器的两个成功分配位置和抢占释放前向支持该接口的 connector 发送只读观察事件。无此接口时保持原行为；观察失败不会中断原调度。事件不记录会话原值，connector 只在内存中保存带密钥的摘要。固定快照外的文件不能应用此补丁：
+
+```bash
+python tools/apply_upstream_patches.py --patch session-kv-ownership-events --source /path/to/vllm
+python tools/apply_upstream_patches.py --patch session-kv-ownership-events --source /path/to/vllm --apply
+python tools/apply_upstream_patches.py --patch session-kv-ownership-events --source /path/to/vllm --revert
+```
+
+该桥尚未完整覆盖所有前缀命中、块复用、匿名共享或 reset，不能证明独占归属，观察索引保持 incomplete；它不会启用 enforce 或执行回收。CPU 测试运行从固定源码提取的方法和补丁往返，不能代替真实 GPU／多进程验收。可读 diff：[session-kv-ownership-events.patch](session-kv-ownership-events.patch)。
+
 ## 会话 KV 空闲唤醒候选
 
 `session-kv-idle-wakeup` 是默认不应用的实验补丁，仅给固定 vLLM 的引擎输入队列增加可选超时。只有 connector 同时提供 `oryn_idle_timeout()` 和 `oryn_on_idle_timeout()` 时才启用；前者返回到期前秒数或 `None`，后者在队列到期且引擎无请求时由引擎调度线程调用，并仅在成功处理后返回 `True`。到期值 0 至少等待 1 秒；deadline 或回调异常会记录不含敏感信息的错误，回调不返回 `True` 也视为未完成，退避 60 秒且不终止引擎。正常新请求和关闭仍能立即唤醒；reset 后由 connector 撤销或重设其 deadline。回调实现必须自行持有 native manager 锁，并重新验证 session 活动、完整归属、CPU 副本和在飞传输。

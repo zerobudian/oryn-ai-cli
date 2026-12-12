@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "upstream_commit": "e6cb0014d5d6295c3cd09dc73208b024e8937d7e",
+  "path": "vllm/v1/core/sched/scheduler.py",
+  "original_sha256": "0c1df5fe30282d1dd18b8f5a755a07306436e0ed1c722af45c4a6c971c821dfd",
+  "patched_sha256": "445c608cf7dbfea2e9c1ddf57c541f2dbeae4c9cbde26987a41445efd83745a9",
+  "default_enabled": false,
+  "target": "Non-destructive scheduler allocation and preemption events; incomplete ownership never enables eviction",
+  "replacements": [
+    {
+      "before": "                    if new_blocks is not None:\n                        # The request can be scheduled.\n                        break",
+      "after": "                    if new_blocks is not None:\n                        # The request can be scheduled.\n                        self._oryn_ownership_event(request, \"allocated\", new_blocks)\n                        break"
+    },
+    {
+      "before": "                # KVTransfer: the connector uses this info to determine\n                # if a load is needed.",
+      "after": "                self._oryn_ownership_event(request, \"allocated\")\n\n                # KVTransfer: the connector uses this info to determine\n                # if a load is needed."
+    },
+    {
+      "before": "    def _preempt_request(\n",
+      "after": "    def _oryn_ownership_event(self, request: Request, event: str, blocks=None) -> None:\n        # Optional observer only. Its failure must never break scheduling; it\n        # cannot prove exclusive ownership or enable destructive eviction.\n        callback = getattr(self.connector, \"oryn_ownership_event\", None)\n        if callback is None:\n            return\n        try:\n            if event == \"allocated\" and blocks is None:\n                blocks = self.kv_cache_manager.get_blocks(request.request_id)\n            callback(request, blocks, event)\n        except Exception:\n            invalidate = getattr(self.connector, \"oryn_ownership_incomplete\", None)\n            if invalidate is not None:\n                try:\n                    invalidate()\n                except Exception:\n                    pass\n            logger.warning(\"session KV ownership event unavailable; scheduling continues\")\n\n    def _preempt_request(\n"
+    },
+    {
+      "before": "        if self.aux_output_connector is not None:\n            self.aux_output_connector.request_finished(request)\n        self._free_request_blocks(request)\n",
+      "after": "        if self.aux_output_connector is not None:\n            self.aux_output_connector.request_finished(request)\n        self._oryn_ownership_event(request, \"preempted\")\n        self._free_request_blocks(request)\n"
+    }
+  ]
+}

@@ -204,6 +204,10 @@ class ConnectorHookTests(ManagerCaptureTests):
         self.assertEqual(connector.update_state_after_alloc(request, blocks, 7), ('native', 7))
         self.assertEqual(connector._ownership.stats()['blocks'], 1)
         self.assertFalse(connector._ownership.stats()['complete'])
+        connector.oryn_ownership_event(request, blocks, 'preempted')
+        self.assertEqual(connector._ownership.stats()['active_requests'], 0)
+        connector.oryn_ownership_event(request, blocks, 'allocated')
+        self.assertEqual(connector._ownership.stats()['active_requests'], 1)
         old_key = connector._ownership_key
         self.assertEqual(connector.reset_cache(), 'reset-native')
         self.assertNotEqual(connector._ownership_key, old_key)
