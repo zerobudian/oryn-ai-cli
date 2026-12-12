@@ -5,20 +5,99 @@ subclass adds only a scheduler-thread snapshot before request blocks are freed;
 it performs no eviction and is not a complete session-retention implementation.
 """
 import logging
+import hashlib
+import hmac
+import secrets
 
 from vllm.distributed.kv_transfer.kv_connector.v1.offloading_connector import OffloadingConnector
 
 from .session_kv_manager import SessionAwareManager
+from .session_kv_ownership import OwnershipIndex
 
 logger = logging.getLogger(__name__)
 
 
 class SessionKVObservingConnector(OffloadingConnector):
+    def __init__(self, vllm_config, role, kv_cache_config):
+        super().__init__(vllm_config, role, kv_cache_config)
+        # This hook is intentionally incomplete: preemption, reuse and some
+        # prefix-hit paths bypass the connector. No ownership verdict from it
+        # can enable eviction until authoritative hooks cover every event.
+        self._ownership = OwnershipIndex()
+        self._ownership_key = secrets.token_bytes(32)
+        self._ownership_enabled = self.connector_scheduler is not None
+
+    def _opaque(self, kind, value):
+        return hmac.new(self._ownership_key, kind + value.encode('utf-8'), hashlib.sha256).digest()
+
+    def _observe_allocation(self, request, groups):
+        if not self._ownership_enabled:
+            return
+        try:
+            request_digest = self._opaque(b'request\0', request.request_id)
+            params = getattr(request, 'kv_transfer_params', None)
+            value = params.get('_oryn_session') if isinstance(params, dict) else None
+            owner = self._opaque(b'session\0', value) if isinstance(value, str) and value.strip() else None
+            self._ownership.begin(request_digest, owner)
+            kv_manager = self._kv_cache_manager
+            pool = kv_manager.block_pool
+            managers = kv_manager.coordinator.single_type_managers
+            if len(groups) != len(managers):
+                raise ValueError('native group count changed')
+            for group_id, group in enumerate(groups):
+                if managers[group_id].block_pool is not pool:
+                    continue
+                for block in group:
+                    if block.is_null:
+                        continue
+                    secondary = pool.cached_block_hashes_by_block.get(block.block_id, ())
+                    if len(secondary) > 8:
+                        raise ValueError('block alias capacity exceeded')
+                    aliases = set(secondary)
+                    if block.block_hash is not None:
+                        aliases.add(block.block_hash)
+                    self._ownership.observe(request_digest, block.block_id, frozenset(aliases))
+        except Exception:
+            # Observation is best effort. Losing any event makes all future
+            # exclusive verdicts false and must never interrupt the engine.
+            self._ownership.mark_incomplete()
+            self._ownership_enabled = False
+            logger.warning('session KV ownership observation unavailable; native offloading continues')
+
+    def update_state_after_alloc(self, request, blocks, num_external_tokens):
+        result = super().update_state_after_alloc(request, blocks, num_external_tokens)
+        # Runs on the scheduler thread; no extra acquisition of manager.lock,
+        # which the native connector may already hold for the whole step.
+        self._observe_allocation(request, blocks.blocks)
+        return result
+
+    def reset_cache(self):
+        try:
+            return super().reset_cache()
+        finally:
+            # A failed reset leaves its precise effects uncertain. Drop every
+            # prior observation and begin a fresh *incomplete* generation.
+            self._ownership = OwnershipIndex()
+            self._ownership_key = secrets.token_bytes(32)
+            self._ownership_enabled = self.connector_scheduler is not None
+
     def request_finished_all_groups(self, request, block_ids):
         result = super().request_finished_all_groups(request, block_ids)
         scheduler = self.connector_scheduler
         manager = getattr(scheduler, 'manager', None)
         kv_manager = self._kv_cache_manager
+        if self._ownership_enabled and kv_manager is not None:
+            try:
+                managers = kv_manager.coordinator.single_type_managers
+                if len(managers) != len(block_ids):
+                    raise ValueError('native group count changed')
+                groups = tuple(tuple(managers[i].block_pool.blocks[block_id] for block_id in ids)
+                               for i, ids in enumerate(block_ids))
+                self._observe_allocation(request, groups)
+            except Exception:
+                self._ownership.mark_incomplete()
+                self._ownership_enabled = False
+                logger.warning('session KV ownership observation unavailable; native offloading continues')
         if isinstance(manager, SessionAwareManager) and kv_manager is not None:
             try:
                 # super() has completed any short manager-locked region. The
@@ -28,4 +107,9 @@ class SessionKVObservingConnector(OffloadingConnector):
             except Exception:
                 # Do not log hashes, request identifiers or exception details.
                 logger.warning('session KV block observation unavailable; native offloading continues')
+        if self._ownership_enabled:
+            try:
+                self._ownership.release(self._opaque(b'request\0', request.request_id))
+            except ValueError:
+                self._ownership.mark_incomplete()
         return result

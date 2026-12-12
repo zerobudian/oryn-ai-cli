@@ -1,7 +1,10 @@
 import ast
+import hashlib
+import hmac
 import logging
 import os
 from pathlib import Path
+import secrets
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +12,7 @@ from unittest.mock import patch
 from budian.session_kv_capture import capture_finished_blocks
 from budian.session_kv import BlockClaim, SessionKVRegistry
 from budian.session_kv_manager import SessionAwareManager
+from budian.session_kv_ownership import OwnershipIndex
 from budian.session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
 from test_session_kv_manager import Clock, FakeStepNative, context
 
@@ -115,6 +119,8 @@ class ManagerCaptureTests(unittest.TestCase):
 class ConnectorHookTests(ManagerCaptureTests):
     def test_pinned_engine_binds_the_same_manager_before_freeing_blocks(self):
         source = Path(os.environ.get('VLLM_NEW_SNAPSHOT', '/workspace/vllm-current')) / 'vllm'
+        if not source.is_dir() and 'VLLM_NEW_SNAPSHOT' not in os.environ:
+            self.skipTest('pinned vLLM source snapshot is unavailable')
         offload = (source / 'distributed/kv_transfer/kv_connector/v1/offloading_connector.py').read_text()
         engine = (source / 'v1/core/sched/scheduler.py').read_text()
         scheduler = (source / 'distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py').read_text()
@@ -145,13 +151,16 @@ class ConnectorHookTests(ManagerCaptureTests):
         tree = ast.parse(source)
         definition = next(node for node in tree.body if isinstance(node, ast.ClassDef))
         class Base:
+            def __init__(self, _config, _role, _cache):
+                self.connector_scheduler = SimpleNamespace(manager=None)
             def request_finished_all_groups(self, request, block_ids):
                 self.called_with = (request, block_ids)
                 return False, {'native': True}
         namespace = {'OffloadingConnector': Base, 'SessionAwareManager': SessionAwareManager,
-                     'logger': logging.getLogger(__name__)}
+                     'logger': logging.getLogger(__name__), 'OwnershipIndex': OwnershipIndex,
+                     'hashlib': hashlib, 'hmac': hmac, 'secrets': secrets}
         exec(compile(ast.Module(body=[definition], type_ignores=[]), '<connector>', 'exec'), namespace)
-        connector = namespace['SessionKVObservingConnector']()
+        connector = namespace['SessionKVObservingConnector'](None, None, None)
         connector.connector_scheduler = SimpleNamespace(manager=self.manager)
         connector._kv_cache_manager = object()
         request = SimpleNamespace(request_id='r1')
@@ -167,3 +176,36 @@ class ConnectorHookTests(ManagerCaptureTests):
             with self.assertLogs(__name__, level='WARNING') as logs:
                 connector.request_finished_all_groups(request, ([1],))
         self.assertNotIn('private-hash', ' '.join(logs.output))
+
+    def test_ownership_hooks_preserve_native_return_and_reset_generation(self):
+        source = (Path(__file__).resolve().parents[1] / 'budian/session_kv_connector.py').read_text()
+        definition = next(node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
+
+        class Base:
+            def __init__(self, *_args):
+                self.connector_scheduler = SimpleNamespace(manager=None)
+
+            def update_state_after_alloc(self, request, blocks, num_external_tokens):
+                return ('native', num_external_tokens)
+
+            def reset_cache(self):
+                return 'reset-native'
+
+        namespace = {'OffloadingConnector': Base, 'SessionAwareManager': SessionAwareManager,
+                     'logger': logging.getLogger(__name__), 'OwnershipIndex': OwnershipIndex,
+                     'hashlib': hashlib, 'hmac': hmac, 'secrets': secrets}
+        exec(compile(ast.Module(body=[definition], type_ignores=[]), '<connector>', 'exec'), namespace)
+        connector = namespace['SessionKVObservingConnector'](None, None, None)
+        pool = Pool()
+        connector._kv_cache_manager = SimpleNamespace(
+            block_pool=pool, coordinator=SimpleNamespace(single_type_managers=[SimpleNamespace(block_pool=pool)]))
+        request = SimpleNamespace(request_id='request', kv_transfer_params={'_oryn_session': 'secret-session'})
+        blocks = SimpleNamespace(blocks=([pool.blocks[1]],))
+        self.assertEqual(connector.update_state_after_alloc(request, blocks, 7), ('native', 7))
+        self.assertEqual(connector._ownership.stats()['blocks'], 1)
+        self.assertFalse(connector._ownership.stats()['complete'])
+        old_key = connector._ownership_key
+        self.assertEqual(connector.reset_cache(), 'reset-native')
+        self.assertNotEqual(connector._ownership_key, old_key)
+        self.assertEqual(connector._ownership.stats()['blocks'], 0)
+        self.assertFalse(connector._ownership.stats()['complete'])
