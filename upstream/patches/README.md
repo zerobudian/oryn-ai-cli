@@ -6,7 +6,7 @@
 
 `session-kv-idle-wakeup` 是默认不应用的实验补丁，仅给固定 vLLM 的引擎输入队列增加可选超时。只有 connector 同时提供 `oryn_idle_timeout()` 和 `oryn_on_idle_timeout()` 时才启用；前者返回到期前秒数或 `None`，后者在队列到期且引擎无请求时由引擎调度线程调用，并仅在成功处理后返回 `True`。到期值 0 至少等待 1 秒；deadline 或回调异常会记录不含敏感信息的错误，回调不返回 `True` 也视为未完成，退避 60 秒且不终止引擎。正常新请求和关闭仍能立即唤醒；reset 后由 connector 撤销或重设其 deadline。回调实现必须自行持有 native manager 锁，并重新验证 session 活动、完整归属、CPU 副本和在飞传输。
 
-当前 connector **没有**实现这对方法，本补丁本身不进行迁移或回收，不会开启 enforce，也不提供 10 分钟/30 分钟的完整保证。CPU 测试从固定归档提取实际引擎方法，覆盖回调线程、到期、重复到期的等待、新请求、reset、关闭和异常；尚无实际 GPU/多进程验收。仅在独立源码树检查或试用：
+当前观察 connector 在显式 observe 模式实现了这对方法：到期只记录一次当前会话状态版本的观察结果，未修改的版本不会反复唤醒；reset 和 shutdown 后撤销 deadline。补丁本身不进行迁移或回收，不会开启 enforce，也不提供 10 分钟/30 分钟的完整保证。CPU 测试从固定归档提取实际引擎方法，与真实观察 connector 和会话管理逻辑联测，覆盖回调线程、锁、到期、重复到期的等待、新请求、reset、关闭和异常；native 基类及缓存仍是 CPU 替身，尚无实际 GPU/多进程验收。仅在独立源码树检查或试用：
 
 ```bash
 python tools/apply_upstream_patches.py --patch session-kv-idle-wakeup --source /path/to/vllm

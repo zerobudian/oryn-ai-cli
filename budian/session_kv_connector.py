@@ -26,6 +26,31 @@ class SessionKVObservingConnector(OffloadingConnector):
         self._ownership = OwnershipIndex()
         self._ownership_key = secrets.token_bytes(32)
         self._ownership_enabled = self.connector_scheduler is not None
+        self._oryn_closed = False
+
+    def oryn_idle_timeout(self):
+        """Optional patched-engine deadline; never starts an eviction."""
+        if self._oryn_closed:
+            return None
+        manager = getattr(self.connector_scheduler, 'manager', None)
+        if not isinstance(manager, SessionAwareManager) or manager.mode != 'observe':
+            return None
+        with manager.lock:
+            return manager.observe_idle_timeout()
+
+    def oryn_on_idle_timeout(self):
+        """Run read-only observation on the engine thread under manager lock."""
+        if self._oryn_closed:
+            return True
+        manager = getattr(self.connector_scheduler, 'manager', None)
+        if not isinstance(manager, SessionAwareManager) or manager.mode != 'observe':
+            return True
+        with manager.lock:
+            return manager.observe_idle_due()
+
+    def shutdown(self):
+        self._oryn_closed = True
+        return super().shutdown()
 
     def _opaque(self, kind, value):
         return hmac.new(self._ownership_key, kind + value.encode('utf-8'), hashlib.sha256).digest()

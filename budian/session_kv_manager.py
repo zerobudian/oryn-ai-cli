@@ -137,6 +137,8 @@ class SessionAwareManager:
         # Store jobs may finish out of order. The scheduler completes the
         # deduplicated accepted key set and trigger returned by prepare_store.
         self._store_pins = {}
+        # A read-only idle observation is emitted at most once per revision.
+        self._idle_observed = {}
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
@@ -525,6 +527,40 @@ class SessionAwareManager:
             self._tracker.invalidate_all()
             self._pending.clear()
             self._finished.clear()
+            self._idle_observed.clear()
+
+    def _unobserved_deadlines(self):
+        candidates = self._tracker.registry.observable_deadlines()
+        live = {digest for digest, _revision, _deadline in candidates}
+        self._idle_observed = {digest: revision for digest, revision in self._idle_observed.items()
+                               if digest in live}
+        return tuple((digest, revision, deadline) for digest, revision, deadline in candidates
+                     if self._idle_observed.get(digest) != revision)
+
+    def observe_idle_timeout(self):
+        """Seconds to the next unseen idle observation; caller holds lock."""
+        if self._mode != 'observe':
+            return None
+        candidates = self._unobserved_deadlines()
+        if not candidates:
+            return None
+        return max(0.0, min(deadline for _, _, deadline in candidates) - self._clock())
+
+    def observe_idle_due(self):
+        """Record due observation counts without evicting; caller holds lock."""
+        if self._mode != 'observe':
+            return False
+        now = self._clock()
+        due = [(digest, revision) for digest, revision, deadline in self._unobserved_deadlines()
+               if deadline <= now]
+        for digest, revision in due:
+            self._idle_observed[digest] = revision
+        self._counters['observed_plans'] += len(due)
+        if due and (self._last_observe_log is None or now - self._last_observe_log >= 60):
+            logger.info('session KV observe: %d due plans, %d total', len(due), self._counters['observed_plans'])
+            self._last_observe_log = now
+            self._counters['observe_logs'] += 1
+        return True
 
     def on_schedule_end(self, context):
         result = self._native.on_schedule_end(context)

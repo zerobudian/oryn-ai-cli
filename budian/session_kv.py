@@ -164,6 +164,26 @@ class SessionKVRegistry:
     def get(self, digest):
         return self._records.get(digest)
 
+    def observable_deadlines(self):
+        """Snapshot idle plans for observation; no cache state is changed.
+
+        The caller must hold the same lock used for the registry. Records
+        without a real GPU claim or CPU key cannot produce a plan.
+        """
+        result = []
+        for record in self._records.values():
+            if record.busy or record.blocked or record.generation != self._generation:
+                continue
+            if record.phase == 'gpu' and any(
+                    claim.generation == self._generation for claim in record.claims.values()):
+                deadline = record.gpu_deadline
+            elif record.phase == 'cpu' and record.offload_keys:
+                deadline = record.cpu_deadline
+            else:
+                continue
+            result.append((record.digest, record.revision, deadline))
+        return tuple(result)
+
     def remaining_claim_capacity(self, limit):
         """Bound all sessions' in-memory GPU alias snapshots together."""
         if type(limit) is not int or limit < 0:
