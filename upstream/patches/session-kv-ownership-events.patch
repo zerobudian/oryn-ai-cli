@@ -8,27 +8,38 @@
                          break
  
                      if (
-@@ -1598,6 +1599,8 @@
+@@ -1201,6 +1202,7 @@
+                         request.block_hashes.clear()
+                         request.update_block_hashes()
+                     did_prefix_cache_lookup = True
++                    self._oryn_ownership_event(request, "started")
+                     max_cache_hit_length = (
+                         self.aux_output_connector.max_cache_hit(request)
+                         if self.aux_output_connector is not None
+@@ -1598,6 +1600,9 @@
                          self.encoder_cache_manager.free(request)
                      stopped_on_kv = True
                      break
 +
++                self._oryn_ownership_event(request, "hit", new_computed_blocks)
 +                self._oryn_ownership_event(request, "allocated")
  
                  # KVTransfer: the connector uses this info to determine
                  # if a load is needed. Note that
-@@ -1970,6 +1973,25 @@
+@@ -1970,6 +1975,27 @@
              return None
          return new_block_ids_to_zero or None
  
-+    def _oryn_ownership_event(self, request: Request, event: str, blocks=None) -> None:
++    def _oryn_ownership_event(
++        self, request: Request | None, event: str, blocks=None
++    ) -> None:
 +        # Optional observer only. Its failure must never break scheduling; it
 +        # cannot prove exclusive ownership or enable destructive eviction.
 +        callback = getattr(self.connector, "oryn_ownership_event", None)
 +        if callback is None:
 +            return
 +        try:
-+            if event == "allocated" and blocks is None:
++            if event in ("allocated", "hit") and blocks is None:
 +                blocks = self.kv_cache_manager.get_blocks(request.request_id)
 +            callback(request, blocks, event)
 +        except Exception:
@@ -43,7 +54,7 @@
      def _preempt_request(
          self, request: Request, timestamp: float, drop_stale_output: bool = False
      ) -> None:
-@@ -1988,6 +2010,7 @@
+@@ -1988,6 +2014,7 @@
          )
          if self.aux_output_connector is not None:
              self.aux_output_connector.request_finished(request)
@@ -51,3 +62,19 @@
          self._free_request_blocks(request)
          self.encoder_cache_manager.free(request)
          self._pending_encoder_input_ids.pop(request.request_id, None)
+@@ -3551,6 +3578,7 @@
+ 
+     def _free_blocks(self, request: Request):
+         assert request.is_finished()
++        self._oryn_ownership_event(request, "finished")
+         self._free_request_blocks(request)
+         del self.requests[request.request_id]
+         self._kv_transfer_req_ids.discard(request.request_id)
+@@ -3718,6 +3746,7 @@
+                 self._preempt_request(request, timestamp, drop_stale_output=True)
+ 
+         reset_successful = self.kv_cache_manager.reset_prefix_cache()
++        self._oryn_ownership_event(None, "reset")
+         if reset_running_requests and not reset_successful:
+             raise RuntimeError(
+                 "Failed to reset KV cache even when all the running requests are "
