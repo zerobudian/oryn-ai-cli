@@ -15,7 +15,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 | 主力硬件 | Ada 和 Blackwell；真实权重、硬件容量、精度和性能仍需实机验收 |
 | Apple Silicon | 实验性兼容测试（MLX-LM / MLX-VLM） |
 
-Oryn 的 Qwen4 预设按所选 GPU 自动校验：Ada 目标 INT4，Blackwell 目标 NVFP4；识别到兼容的 SM12x NVFP4 专家权重时选择上游 `b12x`，并请求严格量化方案。当前缺少的 INT4 路径和尚未满足严格 4 位 attention 的实现仍会在启动检查中报告，不能仅凭预设或量化存储声称 GPU 计算已验收。自定义模型不套用此预设。
+Qwen4 自动预设按所选 GPU 校验：Ada 目标 INT4，Blackwell 目标 NVFP4；识别到兼容的 NVFP4 专家权重时，SM12x 选择上游 `b12x`，SM100 选择 `cutlass`，并请求严格量化方案。宪法注入与硬件分派分开控制；自定义模型显式指定量化或后端时保留手动选择。当前缺少的 INT4 路径和尚未满足严格 4 位 attention 的实现仍会在启动检查中报告，不能仅凭预设或量化存储声称 GPU 计算已验收。
 
 验收边界见[阶段验收报告](docs/gpu-5090-acceptance-2026-11-22.md)（**历史记录**，目标是旧模型）与[交付说明](docs/delivery-2026-11-22.md)；方向见[模型路线](docs/next-phase-roadmap.md)、[Qwen4 目标模型](docs/qwen4-35b-a3b.md)、[Apple Silicon](docs/apple-silicon.md)。
 

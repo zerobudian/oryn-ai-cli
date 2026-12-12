@@ -37,6 +37,7 @@ _NVFP4_POLICY_NOTE = ("Qwen4 QSA supports NVFP4 KV on SM89 through SM12x; "
 QWEN4_MEGA_MOE_BACKEND = "deep_gemm_mega_moe"
 SM12X_FLASHINFER_BACKEND = "flashinfer_b12x"
 SM12X_NATIVE_FP4_BACKEND = "b12x"
+SM100_NATIVE_FP4_BACKEND = "cutlass"
 SM12X_COMPUTE_CAPABILITY_MAJOR = 12
 _NVFP4_WEIGHT_QUANTIZATIONS = frozenset({"nvfp4", "nvfp4_per_token", "nvfp4_weight_only"})
 _MXFP4_WEIGHT_QUANTIZATIONS = frozenset({"mxfp4", "mxfp4_hadamard32", "fp4"})
@@ -70,6 +71,21 @@ def moe_backend_support(backend, capabilities):
 def _qwen4_target(profile):
     return bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
                                         model_profiles.is_qwen4(profile.text_model_type)))
+
+
+def qwen4_automatic_preset(config, profile):
+    """Apply target hardware defaults independently of constitution identity.
+
+    Oryn explicitly opts into its preset. A custom Qwen4 uses the same hardware
+    defaults only until the operator chooses a quantization or backend override.
+    """
+    if not _qwen4_target(profile):
+        return False
+    if getattr(config, 'model_identity', None) == 'oryn':
+        return True
+    return (getattr(config, 'kv_cache_dtype', 'auto') == 'auto'
+            and getattr(config, 'moe_backend', 'auto') == 'auto'
+            and getattr(config, 'quantization_override', None) is None)
 
 
 def _mixed_modelopt_expert_format(path, profile):
@@ -174,7 +190,7 @@ def moe_quantization(config, profile):
         if declared and declared.get('supported') and declared.get('format') in ('NVFP4', 'MXFP4'):
             return declared['format'].lower()
         mixed = (_mixed_modelopt_expert_format(path, profile)
-                 if getattr(config, 'model_identity', None) == 'oryn' else None)
+                 if qwen4_automatic_preset(config, profile) else None)
         if mixed:
             return mixed.lower()
     value = getattr(profile, "quantization", None) if profile is not None else None
@@ -186,9 +202,10 @@ def oryn_quantization_preset(config, profile, devices):
 
     This is metadata validation only. It does not prove the weight loader,
     packing, operand precision, or kernel actually executed on a GPU.
-    Custom models and unrelated model families retain their existing policy.
+    The default Qwen4 target uses the hardware preset independent of identity;
+    explicit custom-model precision or backend choices retain manual policy.
     """
-    if getattr(config, 'model_identity', None) != 'oryn' or not _qwen4_target(profile) or not devices:
+    if not qwen4_automatic_preset(config, profile) or not devices:
         return None
     capabilities = [str(gpu.get('compute_capability', '')) for gpu in devices]
     if all(capability == '8.9' for capability in capabilities):
@@ -199,7 +216,7 @@ def oryn_quantization_preset(config, profile, devices):
         return None
     else:
         return {'expected': None, 'supported': False, 'declared_format': None,
-                'reason': 'Oryn preset requires an all-Ada or all-Blackwell GPU selection',
+                'reason': 'Qwen4 preset requires an all-Ada or all-Blackwell GPU selection',
                 'verification': 'pending_verification'}
     path = getattr(getattr(config, 'repository', None), 'path', '')
     from .model import native_loading
@@ -218,7 +235,7 @@ def oryn_quantization_preset(config, profile, devices):
     else:
         usable = fmt in ('INT4', 'W4A4') and supported and activation == 4
     reason = ('declared checkpoint matches preset; GPU execution still requires verification' if usable else
-              f'Oryn {expected} preset requires a supported {expected} checkpoint and matching 4-bit '
+              f'Qwen4 {expected} preset requires a supported {expected} checkpoint and matching 4-bit '
               f'activation recipe; declared format {fmt or "unrecognized"}')
     return {'expected': expected, 'supported': usable, 'declared_format': fmt,
             'activation_bits': activation, 'reason': reason, 'verification': 'pending_verification'}
@@ -254,6 +271,13 @@ def adaptive_moe_backend(config, profile, devices):
         return {"selected": "auto", "source": "default", "reason": "hardware_not_detected"}
     if all(major == int(SM100_COMPUTE_CAPABILITY_MAJOR) for major in majors):
         quantization = moe_quantization(config, profile)
+        if quantization == 'nvfp4' and qwen4_automatic_preset(config, profile):
+            # Fixed upstream CutlassExpertsFp4 accepts NVFP4×NVFP4 only on
+            # SM100/SM12x. Explicit selection fails if unavailable rather than
+            # falling through to Marlin or emulation in the NVFP4 oracle.
+            return {"selected": SM100_NATIVE_FP4_BACKEND, "source": "hardware_adaptive",
+                    "architecture": "blackwell_sm100", "reason": "sm100_nvfp4_weights",
+                    "quantization": quantization, "verification": "pending_verification"}
         if quantization in _NVFP4_WEIGHT_QUANTIZATIONS:
             # The NVFP4 oracle has its own native backend selection. DeepGEMM
             # MegaMoE is not an NVFP4 oracle backend and would reject it.
@@ -484,6 +508,22 @@ def resolve(config, hardware):
     preset = oryn_quantization_preset(config, declared, devices)
     if preset is not None and not preset['supported']:
         problems.append(preset['reason'])
+    if target and getattr(config, 'model_identity', None) == 'oryn':
+        # The Oryn profile is the strict hardware preset. Online overrides
+        # replace checkpoint methods and can re-quantize even BF16-sensitive
+        # modules; custom models retain the operator's explicit choices.
+        if getattr(config, 'quantization_override', None):
+            problems.append('Oryn hardware preset does not accept online quantization overrides; '
+                            'use the declared pre-quantized checkpoint')
+        if preset and preset.get('expected') == 'NVFP4':
+            if config.kv_cache_dtype not in ('auto', 'nvfp4'):
+                problems.append('Oryn Blackwell preset requires NVFP4 KV; '
+                                'the explicit KV dtype conflicts with the preset')
+            # These pinned oracle backends either dequantize to 16-bit or
+            # emulate NVFP4 instead of using the requested native FP4 path.
+            if config.moe_backend in ('marlin', 'emulation'):
+                problems.append('Oryn Blackwell preset requires a native NVFP4 MoE backend; '
+                                f'{config.moe_backend} cannot guarantee native NVFP4 computation')
     options = {}
     if profile != "portable" and not problems:
         # Initial search points, not benchmark winners. Total capacity makes them stable across requests.

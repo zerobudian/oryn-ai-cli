@@ -295,7 +295,24 @@ class Qwen4EnvironmentTests(unittest.TestCase):
                 environment = engine_environment(config)
             self.assertEqual(environment['VLLM_STRICT_QUANT_SCHEME'], '1')
             self.assertEqual(environment['VLLM_B12X_MOE_FP4_FORCE_A16'], '0')
+            config.moe_backend = 'marlin'
+            self.assertEqual(engine_environment(config)['VLLM_STRICT_QUANT_SCHEME'], '1')
             config.model_identity = 'custom'
+            self.assertNotIn('VLLM_STRICT_QUANT_SCHEME', engine_environment(config))
+
+    def test_qwen4_nvfp4_weights_request_strict_dispatch_even_with_custom_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model'
+            config = qwen4_service_config(model)
+            document = json.loads((model / 'config.json').read_text())
+            document['quantization_config'] = {
+                'quant_method': 'modelopt', 'quantization': {'quant_algo': 'NVFP4'}}
+            (model / 'config.json').write_text(json.dumps(document))
+            environment = engine_environment(config)
+            self.assertEqual(config.model_identity, 'custom')
+            self.assertEqual(environment['VLLM_STRICT_QUANT_SCHEME'], '1')
+            self.assertEqual(environment['VLLM_B12X_MOE_FP4_FORCE_A16'], '0')
+            config.moe_backend = 'marlin'
             self.assertNotIn('VLLM_STRICT_QUANT_SCHEME', engine_environment(config))
 
     def test_engine_environment_is_declared_and_never_applied_to_the_caller(self):
@@ -1099,6 +1116,7 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
             self.assertEqual(value_after(result["command"], "--dtype"), "bfloat16")
             self.assertEqual(route["format"], "NVFP4")
             self.assertTrue(route["supported"])
+            self.assertTrue(any('decodes it to FP16' in warning for warning in result['warnings']))
             # Never a verified claim: the route matrix only states code facts.
             self.assertTrue(route["pending_verification"])
             self.assertEqual(route["route"], "b12x")

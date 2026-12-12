@@ -117,9 +117,15 @@ def engine_environment(config, report=None):
     environment = {}
     if profile is not None and profile.engine is not None:
         environment.update({str(name): str(value) for name, value in profile.engine.environment.items()})
-    if (config.model_identity == 'oryn' and profile is not None
-            and (model_profiles.is_qwen4(profile.model_type)
-                 or model_profiles.is_qwen4(profile.text_model_type))):
+    qwen4 = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type)
+                                          or model_profiles.is_qwen4(profile.text_model_type)))
+    metadata = report.get('native_loading') if isinstance(report, dict) else None
+    if metadata is None and qwen4 and getattr(config.repository, 'path', ''):
+        metadata = native_loading(config.repository.path)
+    nvfp4 = isinstance(metadata, dict) and metadata.get('format') == 'NVFP4' and metadata.get('supported')
+    automatic = (config.kv_cache_dtype == 'auto' and config.moe_backend == 'auto'
+                 and config.quantization_override is None)
+    if qwen4 and (config.model_identity == 'oryn' or (nvfp4 and automatic)):
         # Upstream #59460 prevents scheme fallback; b12x's override otherwise
         # forces 16-bit activations even for an NVFP4 W4A4 checkpoint. These
         # controls do not prove QSA precision or prevent every emulation path.
@@ -323,6 +329,10 @@ def preflight(config):
     # enforced by the worker before the service becomes ready.
     context_target = config.max_model_len
     capability_warnings = []
+    if (qwen4_target and kv_dtype == 'nvfp4'
+            and any(str(gpu.get('compute_capability', '')).startswith('12.')
+                    for gpu in execution.get('selected_gpus', []))):
+        capability_warnings.append('SM12x QSA stores NVFP4 KV but decodes it to FP16 for attention; 4-bit KV storage does not prove FP4 attention arithmetic')
     if qwen4_target and config.cpu_kv_cache_gib != 0:
         capability_warnings.append('Qwen4 QSA CPU KV connector compatibility is unverified: the backend declares no per-layer connector support; native offload copies cache pages globally and requires GPU validation')
     if execution.get("attention_backend_ignored"):

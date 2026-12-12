@@ -250,4 +250,48 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
                            host={'enabled': False, 'engine_options': {}})
             self.assertEqual(argv[argv.index('--quantization') + 1], 'modelopt_mixed')
             config.model_identity = 'custom'
+            # Identity controls the constitution, not default Qwen4 routing.
+            self.assertTrue(oryn_quantization_preset(config, profile, [gpu(0, '12.0')])['supported'])
+            config.kv_cache_dtype = 'fp8'  # Explicit custom precision opts out.
             self.assertIsNone(oryn_quantization_preset(config, profile, [gpu(0, '8.9')]))
+
+    def test_explicit_oryn_overrides_cannot_silently_defeat_nvfp4_preset(self):
+        from test_qwen4_serve import qwen4_service_config
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model'
+            config = qwen4_service_config(model)
+            config.model_identity = 'oryn'
+            document = json.loads((model / 'config.json').read_text())
+            document['quantization_config'] = {'quant_method': 'modelopt',
+                                                'quantization': {'quant_algo': 'NVFP4'}}
+            (model / 'config.json').write_text(json.dumps(document))
+            hardware = {'gpus': [gpu(0, '12.0', 48000)]}
+            config.kv_cache_dtype = 'fp8'
+            config.moe_backend = 'marlin'
+            config.quantization_override = {'linear': 'fp8_per_block'}
+            plan = resolve(config, hardware)
+            self.assertTrue(any('requires NVFP4 KV' in item for item in plan['problems']))
+            self.assertTrue(any('requires a native NVFP4 MoE backend' in item for item in plan['problems']))
+            self.assertTrue(any('does not accept online quantization overrides' in item for item in plan['problems']))
+            # Explicit custom configuration remains the operator's choice.
+            config.model_identity = 'custom'
+            custom = resolve(config, hardware)
+            self.assertFalse(any('Oryn ' in item for item in custom['problems']))
+            self.assertEqual(custom['options']['moe_backend'], 'marlin')
+
+    def test_qwen4_nvfp4_default_dispatch_does_not_depend_on_constitution_identity(self):
+        from test_qwen4_serve import qwen4_service_config
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / 'model'
+            config = qwen4_service_config(model)
+            document = json.loads((model / 'config.json').read_text())
+            document['quantization_config'] = {'quant_method': 'modelopt',
+                                                'quantization': {'quant_algo': 'NVFP4'}}
+            (model / 'config.json').write_text(json.dumps(document))
+            for identity in ('oryn', 'custom'):
+                config.model_identity = identity
+                for capability, expected in (('10.0', 'cutlass'), ('12.0', 'b12x')):
+                    with self.subTest(identity=identity, capability=capability):
+                        plan = resolve(config, {'gpus': [gpu(0, capability, 48000)]})
+                        self.assertEqual(plan['options']['moe_backend'], expected)
+                        self.assertTrue(plan['oryn_quantization_preset']['supported'])
