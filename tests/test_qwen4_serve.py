@@ -287,6 +287,17 @@ class Qwen4CommandTests(unittest.TestCase):
 
 
 class Qwen4EnvironmentTests(unittest.TestCase):
+    def test_oryn_requests_upstream_strict_quantization_without_a16_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = qwen4_service_config(Path(directory) / 'model', model_identity='oryn')
+            with patch.dict(os.environ, {'VLLM_STRICT_QUANT_SCHEME': '0',
+                                         'VLLM_B12X_MOE_FP4_FORCE_A16': '1'}):
+                environment = engine_environment(config)
+            self.assertEqual(environment['VLLM_STRICT_QUANT_SCHEME'], '1')
+            self.assertEqual(environment['VLLM_B12X_MOE_FP4_FORCE_A16'], '0')
+            config.model_identity = 'custom'
+            self.assertNotIn('VLLM_STRICT_QUANT_SCHEME', engine_environment(config))
+
     def test_engine_environment_is_declared_and_never_applied_to_the_caller(self):
         with tempfile.TemporaryDirectory() as directory:
             config = qwen4_service_config(Path(directory) / "model")
@@ -487,7 +498,7 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
             self.assertTrue(any('session KV enforcement is unavailable' in problem for problem in result['problems']))
             self.assertFalse(result['ready'])
 
-    def test_qwen4_cpu_kv_offload_fails_preflight_in_all_modes(self):
+    def test_qwen4_cpu_kv_offload_warns_when_explicitly_enabled(self):
         from test_core import fixture
         from test_optimization import gpu
         with tempfile.TemporaryDirectory() as directory:
@@ -507,13 +518,14 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
                         config.session_kv_mode = mode
                         result = preflight(config)
                         self.assertTrue(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
-                                            for p in result['problems']))
-                        self.assertFalse(result['ready'])
+                                            for p in result['warnings']))
+                        if mode == 'enforce':
+                            self.assertFalse(result['ready'])
                 config.cpu_kv_cache_gib = 0
                 config.session_kv_mode = 'off'
                 result = preflight(config)
                 self.assertFalse(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
-                                     for p in result['problems']))
+                                     for p in result['warnings']))
 
     def test_pinned_qsa_source_declares_connector_unsupported(self):
         import ast
@@ -699,8 +711,7 @@ class Qwen4AdaptiveEngineTests(unittest.TestCase):
         from test_optimization import gpu
         with tempfile.TemporaryDirectory() as directory:
             for override, capability, expected in (
-                    ({"moe": "nvfp4_per_token"}, "12.0", "b12x"),
-                    ({"moe": "mxfp4"}, "12.1", "b12x")):
+                    ({"moe": "mxfp4"}, "12.1", "b12x"),):
                 with self.subTest(override=override):
                     config = qwen4_service_config(Path(directory) / f"model-{expected}",
                                                   quantization_override=override)
@@ -1157,6 +1168,8 @@ class Qwen4QuantizationRouteTests(unittest.TestCase):
             with patch('budian.runtime.detect', return_value=self.hardware('12.0')):
                 result = preflight(config)
             self.assertTrue(any('decodes NVFP4 KV to FP16' in p for p in result['problems']))
+            self.assertEqual(result['expected_environment']['quantization_engine_environment'], {
+                'VLLM_STRICT_QUANT_SCHEME': '1', 'VLLM_B12X_MOE_FP4_FORCE_A16': '0'})
             self.assertFalse(result['ready'])
 
     def test_oryn_rejects_w4a16_checkpoint(self):

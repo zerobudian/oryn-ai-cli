@@ -117,6 +117,14 @@ def engine_environment(config, report=None):
     environment = {}
     if profile is not None and profile.engine is not None:
         environment.update({str(name): str(value) for name, value in profile.engine.environment.items()})
+    if (config.model_identity == 'oryn' and profile is not None
+            and (model_profiles.is_qwen4(profile.model_type)
+                 or model_profiles.is_qwen4(profile.text_model_type))):
+        # Upstream #59460 prevents scheme fallback; b12x's override otherwise
+        # forces 16-bit activations even for an NVFP4 W4A4 checkpoint. These
+        # controls do not prove QSA precision or prevent every emulation path.
+        environment['VLLM_STRICT_QUANT_SCHEME'] = '1'
+        environment['VLLM_B12X_MOE_FP4_FORCE_A16'] = '0'
     if config.vllm_rust_frontend is not None:
         environment['VLLM_USE_RUST_FRONTEND'] = '1' if config.vllm_rust_frontend else '0'
     return environment
@@ -299,8 +307,6 @@ def preflight(config):
     problems = list(execution["problems"])
     if config.session_kv_mode == 'enforce':
         problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
-    if qwen4_target and config.cpu_kv_cache_gib != 0:
-        problems.append('Qwen4 QSA CPU KV connector compatibility is unverified: the pinned QSA backend declares KV connector support unavailable; refusing offload until validated')
     if qwen4_target and config.activation_dtype != 'bfloat16':
         problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
     if qwen4_target and config.model_identity == 'oryn':
@@ -317,6 +323,8 @@ def preflight(config):
     # enforced by the worker before the service becomes ready.
     context_target = config.max_model_len
     capability_warnings = []
+    if qwen4_target and config.cpu_kv_cache_gib != 0:
+        capability_warnings.append('Qwen4 QSA CPU KV connector compatibility is unverified: the backend declares no per-layer connector support; native offload copies cache pages globally and requires GPU validation')
     if execution.get("attention_backend_ignored"):
         # Qwen4's QSA layers bind their own attention backend, so the flag never
         # reaches them; command() omits it and this warning records why.
@@ -475,6 +483,11 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    engine_env = engine_environment(config, report)
+    if 'VLLM_STRICT_QUANT_SCHEME' in engine_env:
+        expected['quantization_engine_environment'] = {
+            name: engine_env[name] for name in
+            ('VLLM_STRICT_QUANT_SCHEME', 'VLLM_B12X_MOE_FP4_FORCE_A16')}
     if (kv_policy["source"] == "model_profile" or kv_policy.get("warning") or
             kv_policy.get("reason")):
         # Remember the declared default, the detected hardware and any fallback

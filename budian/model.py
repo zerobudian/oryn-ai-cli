@@ -71,6 +71,8 @@ def native_loading(directory, config=None):
         return None
     algo = recipe.get("quant_algo")
     algo = algo.upper() if isinstance(algo, str) else None
+    mixed = bool(isinstance(method, str) and method.startswith('modelopt')
+                 and (method == 'modelopt_mixed' or algo == 'MIXED_PRECISION'))
     from . import int4  # lazy: int4 reuses json_object from this module
     if not int4.is_qwen4(config):
         # Original behaviour for non-Qwen4 checkpoints: only NVFP4 exports that
@@ -113,6 +115,15 @@ def native_loading(directory, config=None):
         if method:
             classification["quant_method"] = method
     classified = int4.classify(classification)
+    if classified is None and mixed:
+        # A sidecar-only mixed export needs the loader hint even though its
+        # global recipe is MIXED_PRECISION. Accept it only when the per-layer
+        # declarations cover all routed experts with NVFP4 consistently.
+        from .model_profile import resolve as resolve_profile
+        from .optimization import _mixed_modelopt_expert_format
+        profile = resolve_profile(config)
+        if profile is not None and _mixed_modelopt_expert_format(root, profile) == 'NVFP4':
+            classified = {'format': 'NVFP4', 'activation_bits': 4}
     details = {"source": source, "ple_embedding_dtype": int4.ple_embedding_dtype(config),
                "qwen4_modules": int4.module_summary(quant), "pending_verification": True,
                "validation_scope": "excluded"}

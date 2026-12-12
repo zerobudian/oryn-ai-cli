@@ -28,8 +28,15 @@ QUANTIZATION_OVERRIDE_VALUES = frozenset({
     "int8_per_channel_static", "int8_per_channel_weight_only",
     "mxfp8", "mxfp4", "mxfp4_hadamard32",
     "nvfp4_per_token", "nvfp4_weight_only",
-    "lut_b_moe", "auto",
+    "lut_b_moe",
 })
+# Upstream shorthand entries that only define one of linear/moe; forwarding
+# them to the other field fails in QuantizationConfigArgs._coerce_spec.
+_QUANTIZATION_OVERRIDE_FIELD_ONLY = {
+    'mxfp4_hadamard32': 'linear', 'nvfp4_weight_only': 'linear',
+    'nvfp4_per_token': 'moe', 'int8_per_channel_weight_only': 'moe',
+    'lut_b_moe': 'moe',
+}
 
 
 def finite_number(value):
@@ -348,6 +355,9 @@ class Config:
                 if not isinstance(value, str) or value not in QUANTIZATION_OVERRIDE_VALUES:
                     raise ValueError(f'quantization_override[{key}] must be a known quantization token: ' +
                                      ', '.join(sorted(QUANTIZATION_OVERRIDE_VALUES)))
+                field = _QUANTIZATION_OVERRIDE_FIELD_ONLY.get(value)
+                if field is not None and key != field:
+                    raise ValueError(f'quantization_override token {value!r} is supported only for {field}')
         engram = self.engram_config
         if engram is not None:
             if not isinstance(engram, dict):

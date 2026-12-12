@@ -1,6 +1,7 @@
 """Opt-in scheduler policies; vLLM retains authority over actual kernel dispatch."""
 import hashlib
 import json
+import re
 from pathlib import Path
 from .rtx_policy import defaults as rtx_defaults, eligible
 from . import model_profile as model_profiles
@@ -71,6 +72,86 @@ def _qwen4_target(profile):
                                         model_profiles.is_qwen4(profile.text_model_type)))
 
 
+def _mixed_modelopt_expert_format(path, profile):
+    """Recognize NVFP4 only when the mixed recipe covers every MoE layer.
+
+    Qwen4's ModelOpt loader resolves routed expert algorithms from each
+    layer's expert prefix (including unfused gate/up/down descendants).
+    Mixed recipes omit unquantized modules, so one NVFP4 entry alone is not
+    evidence that the whole backbone uses NVFP4.
+    """
+    if not path:
+        return None
+    try:
+        from .model import json_object
+        root = Path(path)
+        config = json_object((root / 'config.json').read_text())
+        quant = config.get('quantization_config')
+        if not isinstance(quant, dict):
+            text = config.get('text_config')
+            quant = text.get('quantization_config') if isinstance(text, dict) else None
+        method = quant.get('quant_method') if isinstance(quant, dict) else None
+        recipe = quant.get('quantization', quant) if isinstance(quant, dict) else None
+        if not isinstance(recipe, dict) or not isinstance(recipe.get('quantized_layers'), dict):
+            sidecar = json_object((root / 'hf_quant_config.json').read_text())
+            if (not isinstance(sidecar.get('producer'), dict)
+                    or sidecar['producer'].get('name') != 'modelopt'):
+                return None
+            recipe = sidecar.get('quantization', sidecar)
+            method = 'modelopt'
+        if not isinstance(method, str) or not method.lower().startswith('modelopt'):
+            return None
+        if not isinstance(recipe, dict) or str(recipe.get('quant_algo', '')).upper() != 'MIXED_PRECISION':
+            return None
+        layers = recipe.get('quantized_layers')
+        count = getattr(profile, 'num_hidden_layers', None)
+        if not isinstance(layers, dict) or type(count) is not int or count <= 0:
+            return None
+        found = {}
+        for name, item in layers.items():
+            match = re.search(r'(?:^|\.)layers\.(\d+)\.mlp\.(.+)$', str(name))
+            if not match:
+                continue
+            index = int(match.group(1))
+            suffix = match.group(2).removesuffix('.weight')
+            if suffix == 'experts':
+                projection = 'all'
+            elif suffix in ('experts.w13_weight', 'experts.w2_weight'):
+                projection = suffix
+            elif suffix in ('gate_proj', 'up_proj', 'down_proj'):
+                projection = suffix
+            elif re.fullmatch(r'experts\.\d+\.(?:gate_proj|up_proj|down_proj)', suffix):
+                projection = suffix
+            else:
+                continue
+            algo = item.get('quant_algo') if isinstance(item, dict) else None
+            value = algo.upper() if isinstance(algo, str) else None
+            entries = found.setdefault(index, {})
+            if projection in entries and entries[projection] != value:
+                entries[projection] = None
+            else:
+                entries[projection] = value
+
+        def covers_experts(entries):
+            if not entries or any(algo != 'NVFP4' for algo in entries.values()):
+                return False
+            names = set(entries)
+            if ('all' in names or {'experts.w13_weight', 'experts.w2_weight'} <= names
+                    or {'gate_proj', 'up_proj', 'down_proj'} <= names):
+                return True
+            experts = getattr(profile, 'num_experts', None)
+            if type(experts) is not int or experts <= 0:
+                return False
+            return all(f'experts.{expert}.{projection}' in names for expert in range(experts)
+                       for projection in ('gate_proj', 'up_proj', 'down_proj'))
+
+        if set(found) == set(range(count)) and all(covers_experts(entries) for entries in found.values()):
+            return 'NVFP4'
+    except (OSError, ValueError, TypeError, RecursionError):
+        pass
+    return None
+
+
 def moe_quantization(config, profile):
     """Declared MoE weight quantization token, used to pick the SM12x backend.
 
@@ -92,8 +173,55 @@ def moe_quantization(config, profile):
             declared = None
         if declared and declared.get('supported') and declared.get('format') in ('NVFP4', 'MXFP4'):
             return declared['format'].lower()
+        mixed = (_mixed_modelopt_expert_format(path, profile)
+                 if getattr(config, 'model_identity', None) == 'oryn' else None)
+        if mixed:
+            return mixed.lower()
     value = getattr(profile, "quantization", None) if profile is not None else None
     return value if isinstance(value, str) and value else None
+
+
+def oryn_quantization_preset(config, profile, devices):
+    """Check the declared Oryn checkpoint against the selected GPU family.
+
+    This is metadata validation only. It does not prove the weight loader,
+    packing, operand precision, or kernel actually executed on a GPU.
+    Custom models and unrelated model families retain their existing policy.
+    """
+    if getattr(config, 'model_identity', None) != 'oryn' or not _qwen4_target(profile) or not devices:
+        return None
+    capabilities = [str(gpu.get('compute_capability', '')) for gpu in devices]
+    if all(capability == '8.9' for capability in capabilities):
+        expected = 'INT4'
+    elif all(_capability_major(capability) in (10, 12) for capability in capabilities):
+        expected = 'NVFP4'
+    elif any(_capability_major(capability) is None for capability in capabilities):
+        return None
+    else:
+        return {'expected': None, 'supported': False, 'declared_format': None,
+                'reason': 'Oryn preset requires an all-Ada or all-Blackwell GPU selection',
+                'verification': 'pending_verification'}
+    path = getattr(getattr(config, 'repository', None), 'path', '')
+    from .model import native_loading
+    try:
+        metadata = native_loading(path) if path else None
+    except (OSError, ValueError, TypeError, RecursionError):
+        metadata = None
+    mixed = _mixed_modelopt_expert_format(path, profile) if expected == 'NVFP4' else None
+    fmt = metadata.get('format') if isinstance(metadata, dict) else None
+    supported = bool(isinstance(metadata, dict) and metadata.get('supported'))
+    activation = metadata.get('activation_bits') if isinstance(metadata, dict) else None
+    if mixed:
+        fmt, supported, activation = mixed, True, 4
+    if expected == 'NVFP4':
+        usable = fmt == 'NVFP4' and supported and activation != 16
+    else:
+        usable = fmt in ('INT4', 'W4A4') and supported and activation == 4
+    reason = ('declared checkpoint matches preset; GPU execution still requires verification' if usable else
+              f'Oryn {expected} preset requires a supported {expected} checkpoint and matching 4-bit '
+              f'activation recipe; declared format {fmt or "unrecognized"}')
+    return {'expected': expected, 'supported': usable, 'declared_format': fmt,
+            'activation_bits': activation, 'reason': reason, 'verification': 'pending_verification'}
 
 
 def adaptive_moe_backend(config, profile, devices):
@@ -138,6 +266,12 @@ def adaptive_moe_backend(config, profile, devices):
                 "verification": "pending_verification"}
     if all(major == SM12X_COMPUTE_CAPABILITY_MAJOR for major in majors):
         quantization = moe_quantization(config, profile)
+        if quantization == 'nvfp4_per_token':
+            # This *online* shorthand is not the same thing as an NVFP4
+            # checkpoint. Its upstream method requires the SM100 family, and
+            # its per-token activation scheme is not supported by b12x.
+            return {"selected": "auto", "source": "default",
+                    "reason": "nvfp4_per_token_requires_sm100", "quantization": quantization}
         if quantization in _NVFP4_WEIGHT_QUANTIZATIONS:
             # Both SM12x FP4 backends accept NVFP4 (flashinfer_b12x only NVFP4;
             # b12x also NVFP4/MXFP4 W4A16/W4A8).  Prefer b12x: upstream keeps
@@ -347,6 +481,9 @@ def resolve(config, hardware):
     problems = []
     if requested not in {"auto", "portable"} and automatic != requested:
         problems.append("requested architecture profile does not match every selected GPU")
+    preset = oryn_quantization_preset(config, declared, devices)
+    if preset is not None and not preset['supported']:
+        problems.append(preset['reason'])
     options = {}
     if profile != "portable" and not problems:
         # Initial search points, not benchmark winners. Total capacity makes them stable across requests.
@@ -367,6 +504,18 @@ def resolve(config, hardware):
     if config.attention_backend and not target:
         options["attention_backend"] = config.attention_backend
     moe_backend = adaptive_moe_backend(config, declared, devices)
+    override = getattr(config, 'quantization_override', None)
+    if (isinstance(override, dict) and override.get('moe') == 'nvfp4_per_token'
+            and any(major is not None and major != 10
+                    for major in (_capability_major(gpu.get('compute_capability')) for gpu in devices))):
+        # vLLM's Nvfp4OnlineMoEMethod accepts CUDA SM100 only; assigning
+        # b12x on SM12x would fail both this gate and its per-token oracle.
+        problems.append('online nvfp4_per_token MoE requires the SM100 CUDA family; '
+                        'the pinned vLLM does not support it on the selected devices')
+    if (isinstance(override, dict) and override.get('moe') == 'nvfp4_per_token'
+            and config.moe_backend not in ('auto', 'flashinfer_trtllm', 'flashinfer_cutedsl', 'emulation')):
+        problems.append('moe backend %s does not support nvfp4_per_token activation in pinned vLLM'
+                        % config.moe_backend)
     if moe_backend["selected"] != "auto":
         options["moe_backend"] = moe_backend["selected"]
     if moe_backend.get("hardware_unsupported"):
@@ -389,6 +538,8 @@ def resolve(config, hardware):
     if moe_backend["selected"] != "auto":
         signature["moe_backend_policy"] = moe_backend
     signature.update(_declared_signature(config, declared, devices))
+    if preset is not None:
+        signature['oryn_quantization_preset'] = preset
     if int4 is not None:
         signature['int4_checkpoint'] = int4
     if profile != "portable" and config.rtx_architecture_optimization and eligible(devices):

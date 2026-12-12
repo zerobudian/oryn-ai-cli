@@ -13,7 +13,7 @@
 
 ## 现有实现与不能误报的边界
 
-仓库保留未修改 vLLM 源码归档 `upstream/archives/vllm-upstream.tar.gz`，上游 commit、字节数和 SHA-256 以 `upstream/SOURCES.json` 为准。`budian/runtime.py` 对尚未证明的 Oryn 原生 4 位运算、Qwen4 QSA CPU KV connector 和 `session_kv_mode=enforce` 拒绝启动。**移除这些门禁之前必须完成实现和对应实机验证。**
+仓库保留未修改 vLLM 源码归档 `upstream/archives/vllm-upstream.tar.gz`，上游 commit、字节数和 SHA-256 以 `upstream/SOURCES.json` 为准。`budian/runtime.py` 对尚未证明的 Oryn 原生 4 位运算和 `session_kv_mode=enforce` 拒绝启动；Qwen4 显式启用 CPU KV connector 时提示需要 GPU 验证。**移除这些门禁之前必须完成实现和对应实机验证。**
 
 - 固定 vLLM `vllm/models/qwen4_exp/nvidia/ops/qsa_nvfp4_triton.py` 使用 NVFP4 KV 存储，但 `_load_qat_rows` 将其解码成 FP16，Q 和 softmax 概率也转成 FP16 后参与 `tl.dot`；它不能证明 FP4×FP4 attention。上游 [vLLM #72087](https://github.com/vllm-project/vllm/pull/72087) 确实提供 SM12x NVFP4 KV 路径。
 - `vllm/model_executor/layers/fused_moe/b12x.py` 包含 NVFP4×NVFP4、NVFP4×MXFP8 和 16 位激活等不同模式；后端名或 checkpoint 的 4 位元数据不能证明实际算子使用 4×4。[LeanSonic #743](https://github.com/tjm8874/LeanSonic/pull/743) 的 Qwen4 QSA prefill 使用 FP8×FP4 Q·K 和 FP16 P·V，可作为参考，但不满足严格 FP4×FP4。

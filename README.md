@@ -15,6 +15,8 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 | 主力硬件 | Ada 和 Blackwell；真实权重、硬件容量、精度和性能仍需实机验收 |
 | Apple Silicon | 实验性兼容测试（MLX-LM / MLX-VLM） |
 
+Oryn 的 Qwen4 预设按所选 GPU 自动校验：Ada 目标 INT4，Blackwell 目标 NVFP4；识别到兼容的 SM12x NVFP4 专家权重时选择上游 `b12x`，并请求严格量化方案。当前缺少的 INT4 路径和尚未满足严格 4 位 attention 的实现仍会在启动检查中报告，不能仅凭预设或量化存储声称 GPU 计算已验收。自定义模型不套用此预设。
+
 验收边界见[阶段验收报告](docs/gpu-5090-acceptance-2026-11-22.md)（**历史记录**，目标是旧模型）与[交付说明](docs/delivery-2026-11-22.md)；方向见[模型路线](docs/next-phase-roadmap.md)、[Qwen4 目标模型](docs/qwen4-35b-a3b.md)、[Apple Silicon](docs/apple-silicon.md)。
 
 ## 项目精神
@@ -123,7 +125,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 ## 文档、构建与审计
 
 - [全部文档](docs/README.md)｜[配置参考](docs/configuration.md)｜[版本记录](docs/changelog.md)
-- [Qwen4 目标模型](docs/qwen4-35b-a3b.md)｜[模型事实](docs/qwen4-model-facts.md)｜[vLLM 支持取证](docs/qwen4-vllm-support.md)｜[硬件矩阵](docs/qwen4-hardware-matrix.md)｜[量化路径](docs/qwen4-quantization.md)｜[GPU 实现与验收交接](docs/qwen4-native-gpu-handoff.md)
+- [Qwen4 目标模型](docs/qwen4-35b-a3b.md)｜[模型事实](docs/qwen4-model-facts.md)｜[vLLM 支持取证](docs/qwen4-vllm-support.md)｜[硬件矩阵](docs/qwen4-hardware-matrix.md)｜[上游支持矩阵](docs/qwen4-upstream-support-matrix.md)｜[量化路径](docs/qwen4-quantization.md)｜[GPU 实现与验收交接](docs/qwen4-native-gpu-handoff.md)
 - [5090 阶段验收](docs/gpu-5090-acceptance-2026-11-22.md)（历史记录，旧模型）｜[交付说明](docs/delivery-2026-11-22.md)（历史记录）｜[首次 GPU 验收](docs/gpu-acceptance-2026-11-22.md)（历史记录）
 - [Linux 构建记录](docs/linux-build.md)｜[上游源码与补丁](upstream/README.md)
 
