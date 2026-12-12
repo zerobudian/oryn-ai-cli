@@ -355,7 +355,7 @@ class SessionAwareManager:
             try:
                 confirmed, remaining, _reason = observe_late_copies(
                     self._native, scheduler, req_id, chunks)
-            except Exception:
+            except Exception:  # noqa: BLE001 - observation must not break offloading
                 self._drop_late_copies(req_id)
                 continue
             if confirmed:

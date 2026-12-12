@@ -2,16 +2,20 @@ import ast
 import hashlib
 import json
 import os
-from pathlib import Path
 import tarfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from budian.session_kv import SessionKVRegistry
-from budian.session_kv_copy_observation import observe_complete_copies, observe_late_copies
+from budian.session_kv_copy_observation import (
+    observe_complete_copies,
+    observe_late_copies,
+)
 from budian.session_kv_manager import SessionAwareManager
 from budian.session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
+
 try:  # unittest discovery from the tests directory
     from test_session_kv_manager import Clock, FakeStepNative, completed, context
 except ModuleNotFoundError:  # `python -m unittest tests.test_...` from the root
@@ -303,7 +307,10 @@ class CopyObservationTests(unittest.TestCase):
             self.snapshot()
 
     def test_accepts_only_original_and_exact_observer_pool_patch(self):
-        from budian.session_kv_copy_observation import _POOL_OBSERVE_PATCH_SHA256, _POOL_SHA256
+        from budian.session_kv_copy_observation import (
+            _POOL_OBSERVE_PATCH_SHA256,
+            _POOL_SHA256,
+        )
         manifest_path = Path(__file__).resolve().parents[1] / 'budian/patches/session-kv-pool-events.json'
         spec = json.loads(manifest_path.read_text())
         self.assertEqual((spec['original_sha256'], spec['patched_sha256']),
@@ -315,7 +322,11 @@ class CopyObservationTests(unittest.TestCase):
 
     def test_all_locked_source_hashes_match_preserved_vllm_archive(self):
         from budian.session_kv_copy_observation import (
-            _JOB_SHA256, _KV_MANAGER_SHA256, _SCHEDULER_SHA256, _STATE_SHA256)
+            _JOB_SHA256,
+            _KV_MANAGER_SHA256,
+            _SCHEDULER_SHA256,
+            _STATE_SHA256,
+        )
         expected = {
             'vllm/distributed/kv_transfer/kv_connector/v1/offloading/common.py': _JOB_SHA256,
             'vllm/v1/core/kv_cache_manager.py': _KV_MANAGER_SHA256,
@@ -452,6 +463,6 @@ class CopyObservationTests(unittest.TestCase):
         with manager.lock:
             manager.observe_finished_cpu_copies('request', self.scheduler, self.kv_manager)
         candidates = manager._late_copies['request'][4]
-        with patch('budian.session_kv_copy_observation._matches_source', return_value=False):
-            with self.assertRaisesRegex(ValueError, 'source mismatch'):
-                observe_late_copies(self.native, self.scheduler, 'request', candidates)
+        with patch('budian.session_kv_copy_observation._matches_source', return_value=False), \
+                self.assertRaisesRegex(ValueError, 'source mismatch'):
+            observe_late_copies(self.native, self.scheduler, 'request', candidates)
