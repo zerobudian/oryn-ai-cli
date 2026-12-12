@@ -292,7 +292,7 @@ MoE 的张量并行仍用 `--tensor-parallel-size`；专家并行用 `--enable-e
 - 硬件：`b300/gb200/h200` = verified；`h100/rtx_pro_6000` = supported；`dgx_spark_gb10/mi350x/mi355x/m890` = verified；`810e` = verified（TP2 + expert parallel）。
 - 显存：FP8 ≥48 GB（权重 39.7 GB + host 20.5 GB n-gram 表）；BF16 ≥88 GB（72.7 GB + 41 GB host）。host RAM 另需运行余量。
 - `base_args`: `--trust-remote-code --enable-prefix-caching`；默认策略 `single_node_tp`（TP 默认 1）。
-- `--disable-flashinfer-autotune` 可加快启动（recipe 在 hopper/blackwell 覆盖里；去掉可获得最好 prefill 速度）。
+- `--disable-flashinfer-autotune` 是官方 recipe 文本里的启动加速项（hopper/blackwell 覆盖）；新快照注册 `--enable-flashinfer-autotune`，`FlexibleArgumentParser` 的 `EnableDisableAction` 派生该 `--disable-` 别名，Oryn 原样传它。去掉可获最佳 prefill 速度。
 - SM121（DGX Spark）：NVFP4 KV 不支持，改 `--kv-cache-dtype fp8`；统一内存场景 `--gpu-memory-utilization 0.75`。
 - AMD：`VLLM_ROCM_USE_AITER=1`；MI350X/MI355X 的 FP8 命令用 `--quantization-config '{"moe":"mxfp4"}'` 在线把 routed experts 转 MXFP4；BF16 命令用 `--quantization mxfp4` + `--quantization-config '{"linear":{"activation":null,"weight":null}}'`；`--monokernel` 可把 decode（≤16 行）跑成 persistent kernel。
 - 版本可用性：截至 2026-12-05，**没有任何已发布 tag 包含 Qwen4 支持**，因此 `pip install vllm`（0.34.x）没有该能力；只有 main（或专用 qwen4 镜像）可用。上游 main 依赖 `torch == 2.14.0`、`transformers >= 5.16.1, < 5.26.0`（`requirements/common.txt`）。

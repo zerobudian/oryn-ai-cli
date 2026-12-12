@@ -56,8 +56,9 @@ python3 -m pytest tests/ -q --ignore=tests/test_awq_chunked_patch.py --ignore=te
 | 注意力层构成 | matrix §1.2 | 10 full / 30 linear | `full_attention_layers=10`、`linear_attention_layers=30` | ✅ |
 | 官方 FP8/权重基线 | recipe | 39.7 GB / host 20.5 GB | `engine.gpu_weight_bytes=39_700_000_000`、`host_ngram_bytes=20_500_000_000` | ✅ |
 
-代码里未发现"证据里没有的 flag/版本/数字"：`--disable-flashinfer-autotune` 与
-`--attention-config.indexer_kv_dtype` 都在新上游有实现依据（见 §5 P3-1 的 `auto` 说明），
+代码里未发现"证据里没有的 flag/版本/数字"：`--attention-config.indexer_kv_dtype` 与
+`--disable-flashinfer-autotune` 都在新上游有实现依据：后者由 `--enable-flashinfer-autotune` 的
+`EnableDisableAction` 派生为反义别名（见 `docs/vllm-upgrade-diff.md` §6.4 的静态审计）。
 `vllm/vllm-openai:qwen4`、`937ab38` 与 `docs/qwen4-vllm-support.md` 一致。
 
 ## 3. "不许假装可用" 四连查（item 3）——全部通过

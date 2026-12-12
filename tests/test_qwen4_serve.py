@@ -5,6 +5,7 @@ weights are downloaded.
 """
 import json
 import asyncio
+import ast
 import os
 from pathlib import Path
 import subprocess
@@ -93,7 +94,11 @@ class Qwen4CommandTests(unittest.TestCase):
                                         "selected_gpus": []})
             self.assertEqual(value_after(argv, "--kv-cache-dtype"), "nvfp4")
             self.assertIn("--trust-remote-code", argv)
+            # The pinned CLI registers --enable-flashinfer-autotune; its
+            # EnableDisableAction wrapper derives --disable-flashinfer-autotune
+            # as the negative alias (static audit below).
             self.assertIn("--disable-flashinfer-autotune", argv)
+            self.assertNotIn("--kernel-config.enable_flashinfer_autotune", argv)
             self.assertEqual(value_after(argv, "--attention-config.indexer_kv_dtype"), "fp8")
             self.assertIn("--language-model-only", argv)
             # Upstream auto-fit canonical form is -1 (ModelConfig.max_model_len
@@ -110,6 +115,53 @@ class Qwen4CommandTests(unittest.TestCase):
             # The recipe keeps prefix caching on; this is the existing default.
             self.assertIn("--enable-prefix-caching", argv)
 
+    def test_pinned_vllm_derives_disable_flashinfer_autotune_alias(self):
+        # Static audit of the pinned CLI. ``--disable-flashinfer-autotune`` is
+        # not a literal add_argument either, but the server's
+        # FlexibleArgumentParser registers BooleanOptionalAction as
+        # EnableDisableAction, whose --enable- -> --disable- inverse makes the
+        # flag a first-class negative alias. Oryn therefore keeps it.
+        source_root = Path(os.environ.get('VLLM_NEW_SNAPSHOT')
+                           or os.environ.get('ORYN_VLLM_SOURCE') or '')
+        arg_utils = source_root / 'vllm/engine/arg_utils.py'
+        parser_utils = source_root / 'vllm/utils/argparse_utils.py'
+        entry = source_root / 'vllm/entrypoints/launchers/api_server/entry.py'
+        if not arg_utils.is_file() or not parser_utils.is_file() or not entry.is_file():
+            self.skipTest('pinned vLLM source snapshot is unavailable')
+        tree = ast.parse(arg_utils.read_text())
+        registered = {node.args[0].value for node in ast.walk(tree)
+                      if isinstance(node, ast.Call)
+                      and isinstance(node.func, ast.Attribute)
+                      and node.func.attr == 'add_argument'
+                      and node.args and isinstance(node.args[0], ast.Constant)
+                      and isinstance(node.args[0].value, str)}
+        self.assertIn('--enable-flashinfer-autotune', registered)
+        self.assertIn('--kernel-config', registered)
+        # The positive flag is registered with BooleanOptionalAction through
+        # KernelConfig, and dotted sub-config keys are expanded before parsing.
+        self.assertIn('kernel_kwargs["enable_flashinfer_autotune"]',
+                      arg_utils.read_text())
+        # The parser must turn that action into an enable/disable pair.
+        parser_source = parser_utils.read_text()
+        parser_tree = ast.parse(parser_source)
+        action = next(node for node in parser_tree.body if isinstance(node, ast.ClassDef)
+                      and node.name == 'EnableDisableAction')
+        self.assertIn('BooleanOptionalAction', [ast.unparse(base) for base in action.bases])
+        prefixes = next(ast.literal_eval(node.value) for node in action.body
+                        if isinstance(node, ast.Assign)
+                        and any(isinstance(t, ast.Name) and t.id == '_inverse_prefixes'
+                                for t in node.targets))
+        self.assertEqual(prefixes['--enable-'], '--disable-')
+        self.assertEqual(prefixes['--disable-'], '--enable-')
+        self.assertIn('self.register("action", BooleanOptionalAction, EnableDisableAction)',
+                      parser_source)
+        self.assertIn('FlexibleArgumentParser(', entry.read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            config = qwen4_service_config(Path(directory) / 'model')
+            argv = command(config, {}, {'options': {}, 'selected_gpus': []})
+        self.assertIn('--disable-flashinfer-autotune', argv)
+        self.assertNotIn('--kernel-config.enable_flashinfer_autotune', argv)
+
     def test_explicit_overrides_win_over_declared_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             config = qwen4_service_config(
@@ -121,7 +173,8 @@ class Qwen4CommandTests(unittest.TestCase):
             self.assertEqual(value_after(argv, "--max-model-len"), "8192")
             self.assertEqual(value_after(argv, "--attention-config.indexer_kv_dtype"), "bf16")
             self.assertIn("--limit-mm-per-prompt", argv)
-            for flag in ("--trust-remote-code", "--disable-flashinfer-autotune", "--language-model-only"):
+            for flag in ("--trust-remote-code", "--disable-flashinfer-autotune",
+                         "--kernel-config.enable_flashinfer_autotune", "--language-model-only"):
                 self.assertNotIn(flag, argv)
             # speculative-config belongs to speculation.plan; this layer must not duplicate it.
             self.assertNotIn("--speculative-config", argv)
@@ -147,6 +200,7 @@ class Qwen4CommandTests(unittest.TestCase):
             self.assertEqual(value_after(argv, "--max-model-len"), "-1")
             self.assertEqual(argv.count("--max-model-len"), 1)
             for flag in ("--trust-remote-code", "--disable-flashinfer-autotune",
+                         "--kernel-config.enable_flashinfer_autotune",
                          "--attention-config.indexer_kv_dtype", "--language-model-only"):
                 self.assertNotIn(flag, argv)
             self.assertEqual(engine_environment(config), {})
@@ -167,6 +221,7 @@ class Qwen4CommandTests(unittest.TestCase):
             self.assertEqual(value_after(argv, "--kv-cache-dtype"), "auto")
             self.assertEqual(value_after(argv, "--max-model-len"), "-1")
             for flag in ("--trust-remote-code", "--disable-flashinfer-autotune",
+                         "--kernel-config.enable_flashinfer_autotune",
                          "--attention-config.indexer_kv_dtype", "--language-model-only"):
                 self.assertNotIn(flag, argv)
             self.assertEqual(engine_environment(config), {})
@@ -245,19 +300,42 @@ class Qwen4CommandTests(unittest.TestCase):
             self.assertEqual(policy["hardware"], "not_detected")
             self.assertEqual(policy["verification"], "pending_verification")
 
-    def test_qwen4_qsa_rejects_fp8_e5m2_and_falls_back_to_fp8(self):
-        # QSA's KV whitelist stops at fp8_e4m3, so a Qwen4 target must not pass
-        # fp8_e5m2 to the engine. Legacy models keep their explicit value.
+    def test_qwen4_qsa_rejects_fp8_e5m2_before_launch(self):
+        # QSA's KV whitelist stops at fp8_e4m3, so a Qwen4 target must not start
+        # with fp8_e5m2. The argv also never mounts the rejected token; legacy
+        # non-Qwen4 checkpoints keep their explicit value.
+        from test_core import fixture
+        from test_optimization import gpu
+        from budian.runtime import qwen4_precision_problems, target_kv_dtype
         with tempfile.TemporaryDirectory() as directory:
-            config = qwen4_service_config(Path(directory) / "model", kv_cache_dtype="fp8_e5m2")
+            root = Path(directory)
+            model = root / "model"
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            config = Config(kv_cache_dtype="fp8_e5m2",
+                            evidence_path=str(root / "missing-evidence.json"))
+            config.repository.path = str(model)
             argv = command(config, {}, {"options": {}, "selected_gpus": []})
             self.assertEqual(value_after(argv, "--kv-cache-dtype"), "fp8")
-            from budian.runtime import target_kv_dtype
             dtype, policy = target_kv_dtype(config, model_profile(config), [])
             self.assertEqual(dtype, "fp8")
             self.assertEqual(policy["requested"], "fp8_e5m2")
             self.assertEqual(policy["reason"], "qwen4_qsa_rejects_fp8_e5m2")
-            self.assertEqual(policy["verification"], "pending_verification")
+            self.assertFalse(policy["engine_supported"])
+            hardware = {"gpus": [gpu(0, "10.0", 48000)],
+                        "packages": {"vllm": "fixture", "torch": "fixture"},
+                        "cuda_runtime": {"available": True},
+                        "cuda_visible_devices": None}
+            with patch("budian.runtime.detect", return_value=hardware), \
+                 patch("budian.runtime.host_kv_plan",
+                       return_value={"enabled": False, "engine_options": {}}):
+                result = preflight(config)
+            self.assertFalse(result["ready"])
+            self.assertTrue(any("Qwen4 QSA does not accept fp8_e5m2" in problem
+                                for problem in result["problems"]))
+            self.assertTrue(any("fp8_e5m2" in problem for problem in qwen4_precision_problems(
+                config, model_profile(config), {"selected_gpus": [gpu(0, "10.0")]})))
             legacy = Config(kv_cache_dtype="fp8_e5m2")
             legacy.repository.path = str(Path(directory) / "other")
             legacy_argv = command(legacy, {}, {"options": {}, "selected_gpus": []})
@@ -603,6 +681,91 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
                 result = preflight(config)
                 self.assertFalse(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
                                      for p in result['warnings']))
+
+    def test_ada_int4_preset_without_a_usable_kv_layout_blocks_preflight(self):
+        # SM89's Qwen4 preset asks for INT4 KV, which the pinned QSA backend
+        # does not implement. Strict startup must stop with a clear reason and
+        # without mounting a KV dtype flag.
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            config = Config(evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '8.9', 48000)],
+                        'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan',
+                       return_value={'enabled': False, 'engine_options': {}}):
+                result = preflight(config)
+            self.assertFalse(result['ready'])
+            self.assertTrue(any('Ada INT4 preset requires Qwen4 QSA INT4 KV support'
+                                in problem for problem in result['problems']))
+            self.assertNotIn('--kv-cache-dtype', result['command'])
+            self.assertIsNone(result['expected_environment']['kv_cache_dtype'])
+            self.assertIsNone(
+                result['expected_environment']['kv_cache_dtype_policy']['selected'])
+
+    def test_explicit_nvfp4_kv_on_rejected_qsa_geometry_blocks_preflight(self):
+        # NVFP4 KV is not a generic switch: the pinned QSA gate requires
+        # head_dim=256. An explicit request must fail before weight loading.
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            document = json.loads((model / 'config.json').read_text())
+            document['text_config']['head_dim'] = 128
+            (model / 'config.json').write_text(json.dumps(document))
+            config = Config(kv_cache_dtype='nvfp4',
+                            evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '10.0', 48000)],
+                        'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan',
+                       return_value={'enabled': False, 'engine_options': {}}):
+                result = preflight(config)
+            self.assertFalse(result['ready'])
+            self.assertTrue(any('only engine-supported by Qwen4 QSA with head_dim=256'
+                                in problem for problem in result['problems']))
+            self.assertEqual(result['expected_environment']['kv_cache_dtype'], 'nvfp4')
+
+    def test_explicit_nvfp4_kv_on_ada_reports_a_kept_request_not_a_fake_fallback(self):
+        # SM89 passes the QSA gate for storage but is outside Oryn's SM100
+        # default; the warning must say the request is kept and pending.
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            config = Config(kv_cache_dtype='nvfp4',
+                            evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '8.9', 48000)],
+                        'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan',
+                       return_value={'enabled': False, 'engine_options': {}}):
+                result = preflight(config)
+            self.assertEqual(result['expected_environment']['kv_cache_dtype'], 'nvfp4')
+            self.assertTrue(any('remains the explicit request' in warning
+                                for warning in result['warnings']))
+            self.assertFalse(any('fell back from nvfp4 to nvfp4' in warning
+                                 for warning in result['warnings']))
 
     def test_pinned_qsa_source_declares_connector_unsupported(self):
         import ast

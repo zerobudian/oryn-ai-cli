@@ -121,15 +121,18 @@ def target_kv_dtype(config, profile, devices):
 
     ``fp8_e5m2`` remains a loadable configuration for legacy checkpoints, but
     Qwen4's QSA implementation only accepts auto/bfloat16/fp8/fp8_e4m3/nvfp4
-    (``models/qwen4_exp/nvidia/qsa.py``); a Qwen4 target therefore falls back to
-    fp8 and reports the policy instead of failing at engine start.
+    (``models/qwen4_exp/nvidia/qsa.py``).  A Qwen4 target never mounts the
+    rejected token: the argv falls back to ``fp8`` while
+    :func:`qwen4_precision_problems` turns the same policy into a blocking,
+    actionable preflight error.  Config validation has no model context, so the
+    family decision lives here instead of ``Config.validate``.
     """
     dtype, policy = effective_kv_dtype(config, profile, devices)
     qwen4 = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type) or
                                           model_profiles.is_qwen4(profile.text_model_type)))
-    if dtype == "fp8_e5m2" and qwen4:
-        policy.update(requested=dtype, selected="fp8", reason="qwen4_qsa_rejects_fp8_e5m2",
-                      verification="pending_verification")
+    if qwen4 and policy.get("requested") == "fp8_e5m2":
+        policy.update(selected="fp8", reason="qwen4_qsa_rejects_fp8_e5m2",
+                      engine_supported=False, verification="unsupported")
         return "fp8", policy
     return dtype, policy
 
@@ -205,6 +208,10 @@ def command(config, report, execution=None, host=None, config_path=None):
     if disable_flashinfer_autotune is None and declared is not None:
         disable_flashinfer_autotune = declared.disable_flashinfer_autotune
     if disable_flashinfer_autotune:
+        # Pinned argparse registers --enable-flashinfer-autotune through
+        # KernelConfig; FlexibleArgumentParser installs EnableDisableAction,
+        # which derives --disable-flashinfer-autotune as the negative alias
+        # (and keeps --no-enable-flashinfer-autotune as the legacy spelling).
         cmd.append("--disable-flashinfer-autotune")
     indexer_kv_dtype = config.indexer_kv_dtype
     if indexer_kv_dtype is None and declared is not None:
@@ -273,9 +280,27 @@ def qwen4_precision_problems(config, declared, execution, kv_dtype=None):
     if declared is None or not (model_profiles.is_qwen4(declared.model_type) or
                                 model_profiles.is_qwen4(declared.text_model_type)):
         return []
+    resolved_dtype, kv_policy = target_kv_dtype(config, declared,
+                                                execution.get("selected_gpus") or [])
     if kv_dtype is None:
-        kv_dtype, _ = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
+        kv_dtype = resolved_dtype
     problems = []
+    if kv_policy.get("reason") == "qwen4_qsa_rejects_fp8_e5m2":
+        # Config validation accepts fp8_e5m2 for legacy checkpoints only; a
+        # Qwen4 checkpoint must fail before the engine loads weights.
+        problems.append(
+            "Qwen4 QSA does not accept fp8_e5m2 KV cache; set kv_cache_dtype to "
+            "fp8, fp8_e4m3, bfloat16 or nvfp4 (the QSA whitelist stops at "
+            "fp8_e4m3). Legacy non-Qwen4 checkpoints keep supporting fp8_e5m2")
+    if (kv_dtype == "nvfp4" and kv_policy.get("engine_supported") is False
+            and kv_policy.get("hardware") != "not_detected"):
+        # An explicit NVFP4 request on a shape the pinned QSA gate rejects would
+        # otherwise reach the engine and fail after weight loading.
+        problems.append(
+            "NVFP4 KV is only engine-supported by Qwen4 QSA with head_dim=256 on "
+            f"capability 8.9 through 12.x; detected head_dim={kv_policy.get('head_dim')!r} "
+            f"on {kv_policy.get('detected_compute_capabilities')}. Choose fp8, "
+            "fp8_e4m3 or bfloat16, or use a checkpoint with QSA NVFP4 geometry")
     if config.activation_dtype != 'bfloat16':
         problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
     if config.model_identity == 'oryn':
@@ -584,25 +609,35 @@ def preflight(config):
     if config.verification_mode == "verified":
         problems.extend(evidence_problems)
     warnings = evidence_problems if config.verification_mode == "standard" else []
+    requested_kv = kv_policy.get("requested")
     if kv_dtype is not None and kv_policy.get("reason"):
         # Capability fallbacks are reported, never silently applied to evidence.
-        if kv_policy.get("engine_supported") is False:
-            message = ("KV cache dtype fell back from %s to %s because the Qwen4 QSA "
-                       "code rejects NVFP4 KV on the detected GPUs (%s); pending_verification"
-                       % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
-        else:
+        if kv_policy.get("reason") == "qwen4_qsa_rejects_fp8_e5m2":
+            message = ("KV cache dtype fp8_e5m2 is not accepted by Qwen4 QSA; the argv "
+                       "would mount fp8 instead. Set a supported dtype before startup "
+                       "(pending_verification)")
+        elif kv_dtype != requested_kv:
             message = ("KV cache dtype fell back from %s to %s: %s (NVFP4 KV is "
                        "engine-supported there but Oryn's default selects it only on "
                        "Blackwell; pending_verification)"
-                       % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
-        warnings = list(warnings) + [message]
+                       % (requested_kv, kv_dtype, kv_policy["reason"]))
+        elif kv_policy.get("engine_supported") is not False:
+            message = ("KV cache dtype %s remains the explicit request: %s; the pinned "
+                       "QSA gate accepts it on the detected geometry, but Oryn's default "
+                       "selects NVFP4 only on the SM100 family (pending_verification)"
+                       % (kv_dtype, kv_policy["reason"]))
+        else:
+            # Unsupported geometry is a blocking problem, not a warning.
+            message = None
+        if message:
+            warnings = list(warnings) + [message]
         if kv_policy.get("note"):
             warnings = warnings + [kv_policy["note"]]
     elif kv_policy.get("warning"):
         warnings = list(warnings) + [
-            "KV cache dtype %s is an explicit request outside the SM100 family default: %s; "
-            "Ada/SM120 may emulate it or the engine may reject it (pending_verification)"
-            % (kv_dtype, kv_policy["warning"])]
+            "KV cache dtype %s is an explicit request outside the SM100 family default (%s); "
+            "the pinned QSA gate accepts it on the detected geometry, but runtime behavior is "
+            "pending_verification" % (kv_dtype, kv_policy["warning"])]
         if kv_policy.get("note"):
             warnings = warnings + [kv_policy["note"]]
     warnings = list(warnings) + capability_warnings
