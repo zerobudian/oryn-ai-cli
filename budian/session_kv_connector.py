@@ -50,6 +50,15 @@ class SessionKVObservingConnector(OffloadingConnector):
 
     def shutdown(self):
         self._oryn_closed = True
+        self._ownership_enabled = False
+        manager = getattr(self, '_kv_cache_manager', None)
+        pool = getattr(manager, 'block_pool', None)
+        setter = getattr(pool, 'oryn_set_ownership_observer', None)
+        if callable(setter):
+            try:
+                setter(None)
+            except Exception:
+                logger.warning('session KV pool observer shutdown unavailable; native shutdown continues')
         return super().shutdown()
 
     def _opaque(self, kind, value):
@@ -118,6 +127,40 @@ class SessionKVObservingConnector(OffloadingConnector):
         """Fail closed if a scheduler snapshot or hook invocation failed."""
         self._ownership.mark_incomplete()
         self._ownership_enabled = False
+
+    def bind_kv_cache_manager(self, kv_cache_manager):
+        result = super().bind_kv_cache_manager(kv_cache_manager)
+        setter = getattr(kv_cache_manager.block_pool, 'oryn_set_ownership_observer', None)
+        if self._ownership_enabled and callable(setter):
+            try:
+                setter(self._oryn_pool_event)
+            except Exception:
+                self.oryn_ownership_incomplete()
+        return result
+
+    def _oryn_pool_event(self, event, block):
+        """Consume block-pool events only on the scheduler thread."""
+        if not self._ownership_enabled:
+            return
+        try:
+            if event == 'reset':
+                self._ownership = OwnershipIndex()
+                self._ownership_key = secrets.token_bytes(32)
+            elif event == 'reuse':
+                self._ownership.reuse(block.block_id)
+            elif event == 'aliases':
+                pool = self._kv_cache_manager.block_pool
+                secondary = pool.cached_block_hashes_by_block.get(block.block_id, ())
+                if len(secondary) > 8:
+                    raise ValueError('block alias capacity exceeded')
+                aliases = set(secondary)
+                if block.block_hash is not None:
+                    aliases.add(block.block_hash)
+                self._ownership.aliases_changed(block.block_id, frozenset(aliases))
+            else:
+                raise ValueError('unknown native pool event')
+        except Exception:
+            self.oryn_ownership_incomplete()
 
     def reset_cache(self):
         try:

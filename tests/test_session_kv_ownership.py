@@ -80,6 +80,16 @@ class OwnershipIndexTests(unittest.TestCase):
         index.release(digest(1))
         self.assertFalse(index.exclusively_idle(1, frozenset(), digest(2)))
 
+    def test_unknown_or_changed_aliases_lose_authority(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                index = OwnershipIndex(complete_from_empty_pool=True)
+                if existing:
+                    index.begin(digest(1), digest(2))
+                    index.observe(digest(1), 1, frozenset((b'old',)))
+                index.aliases_changed(1, frozenset((b'new',)))
+                self.assertFalse(index.stats()['complete'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -14,6 +14,16 @@ python tools/apply_upstream_patches.py --patch session-kv-ownership-events --sou
 
 该桥尚未完整覆盖所有前缀命中、块复用、匿名共享或 reset，不能证明独占归属，观察索引保持 incomplete；它不会启用 enforce 或执行回收。CPU 测试运行从固定源码提取的方法和补丁往返，不能代替真实 GPU／多进程验收。可读 diff：[session-kv-ownership-events.patch](session-kv-ownership-events.patch)。
 
+`session-kv-pool-events` 是另一个默认不应用的实验补丁，作用于固定版本的 GPU BlockPool：通知 free 块重新分配、哈希别名插入或移除、成功 reset。观察 connector 在 `bind_kv_cache_manager` 仅向 GPU 池注册回调；不存在回调时保留原生行为，回调失败不影响调度。观察状态始终 incomplete，也不会启用回收。与调度事件补丁分别修改不同源码文件，可独立应用和撤销：
+
+```bash
+python tools/apply_upstream_patches.py --patch session-kv-pool-events --source /path/to/vllm
+python tools/apply_upstream_patches.py --patch session-kv-pool-events --source /path/to/vllm --apply
+python tools/apply_upstream_patches.py --patch session-kv-pool-events --source /path/to/vllm --revert
+```
+
+CPU 测试组合了固定源码的 pool 方法、观察 connector 和替身块；未在 GPU、多进程或真实 Qwen4 上验证。源码门禁只接受原版或该补丁后的精确 SHA-256。[可读 diff](session-kv-pool-events.patch)。
+
 ## 会话 KV 空闲唤醒候选
 
 `session-kv-idle-wakeup` 是默认不应用的实验补丁，仅给固定 vLLM 的引擎输入队列增加可选超时。只有 connector 同时提供 `oryn_idle_timeout()` 和 `oryn_on_idle_timeout()` 时才启用；前者返回到期前秒数或 `None`，后者在队列到期且引擎无请求时由引擎调度线程调用，并仅在成功处理后返回 `True`。到期值 0 至少等待 1 秒；deadline 或回调异常会记录不含敏感信息的错误，回调不返回 `True` 也视为未完成，退避 60 秒且不终止引擎。正常新请求和关闭仍能立即唤醒；reset 后由 connector 撤销或重设其 deadline。回调实现必须自行持有 native manager 锁，并重新验证 session 活动、完整归属、CPU 副本和在飞传输。

@@ -129,6 +129,29 @@ class OwnershipIndex:
             self._lose('active block reported reused')
         self._blocks.pop(block_id, None)
 
+    def aliases_changed(self, block_id, aliases):
+        """Refresh a tracked physical block's aliases after a native mutation.
+
+        Hash moves can introduce owners we did not observe. Updating a known
+        block therefore never upgrades an incomplete index to authoritative.
+        """
+        if type(block_id) is not int or block_id < 0:
+            self._lose('invalid block id')
+        if not isinstance(aliases, frozenset) or any(not isinstance(key, bytes) or not key for key in aliases):
+            self._lose('aliases must be immutable nonempty byte values')
+        if len(aliases) > self._max_aliases:
+            self._lose('block alias capacity exceeded')
+        block = self._blocks.get(block_id)
+        if block is None:
+            # A hash appeared for a block whose owner we never observed.
+            self._complete = False
+            return
+        # Even an observed transition cannot establish the ownership of
+        # hash copies or moves without the scheduler's complete history.
+        if block.aliases != aliases:
+            self._complete = False
+        block.aliases = aliases
+
     def exclusively_idle(self, block_id, aliases, session_digest):
         """True only for a complete generation, matching aliases and sole idle owner."""
         if not self._complete or not isinstance(session_digest, bytes) or len(session_digest) != 32:

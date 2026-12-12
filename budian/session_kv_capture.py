@@ -6,7 +6,7 @@ The caller runs on the scheduler thread while the offload manager lock is held.
 """
 from .session_kv import BlockClaim
 from .session_kv_cpu import _matches_source
-from .session_kv_gpu import _BLOCK_SHA256, _POOL_SHA256
+from .session_kv_gpu import _BLOCK_SHA256, _POOL_OBSERVE_PATCH_SHA256, _POOL_SHA256
 
 MAX_CLAIMS = 32768
 MAX_ALIASES_PER_BLOCK = 8
@@ -25,7 +25,9 @@ def capture_finished_blocks(kv_manager, block_groups, skip_groups, generation, m
     if max_claims == 0:
         return ()
     pool = getattr(kv_manager, 'block_pool', None)
-    if pool is None or not _matches_source(getattr(pool, 'evict_blocks', None), _POOL_SHA256):
+    evict = getattr(pool, 'evict_blocks', None)
+    if pool is None or not (_matches_source(evict, _POOL_SHA256)
+                            or _matches_source(evict, _POOL_OBSERVE_PATCH_SHA256)):
         raise ValueError('GPU block pool source does not match the pinned contract')
     groups = getattr(getattr(kv_manager, 'coordinator', None), 'single_type_managers', None)
     aliases_by_id = getattr(pool, 'cached_block_hashes_by_block', None)

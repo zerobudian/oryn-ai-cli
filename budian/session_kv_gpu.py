@@ -9,6 +9,7 @@ from .session_kv_cpu import _matches_source
 
 
 _POOL_SHA256 = 'af268a97ef2420926dc5373ffb1c27385aed9b023028ae37e9ec489c1c7b5dce'
+_POOL_OBSERVE_PATCH_SHA256 = '5add45313c925f3f7c38d9d64e1de55d21f1446d32879472ff3688410f37761d'
 _BLOCK_SHA256 = 'ffac984988ac0d2d250d4536c01bf4344c193130ad702ff2c0f34fde4907a88d'
 
 
@@ -25,7 +26,8 @@ def gpu_reclaimer(pool, can_evict):
     evict = getattr(pool, 'evict_blocks', None)
     if not callable(can_evict):
         raise ValueError('ownership, CPU copy and in-flight transfer predicate is required')
-    if not callable(evict) or not _matches_source(evict, _POOL_SHA256):
+    if not callable(evict) or not (_matches_source(evict, _POOL_SHA256)
+                                   or _matches_source(evict, _POOL_OBSERVE_PATCH_SHA256)):
         raise ValueError('GPU block pool source does not match the pinned contract')
     if not isinstance(getattr(pool, 'cached_block_hashes_by_block', None), dict):
         raise ValueError('GPU block alias index is unavailable')
