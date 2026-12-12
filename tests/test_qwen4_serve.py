@@ -4,6 +4,7 @@ Fixtures are temporary ``config.json`` files; no vLLM process is started and no
 weights are downloaded.
 """
 import json
+import asyncio
 import os
 from pathlib import Path
 import subprocess
@@ -287,6 +288,40 @@ class Qwen4CommandTests(unittest.TestCase):
 
 
 class Qwen4EnvironmentTests(unittest.TestCase):
+    def test_direct_worker_rejects_conflicting_hardware_preset_before_backend_spawn(self):
+        from budian.worker import _run
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = qwen4_service_config(root / 'model', state_dir=str(root / 'state'))
+            hardware = {'gpus': [gpu(0, '12.0', 48000)], 'cuda_visible_devices': None}
+            with patch('budian.worker.detect', return_value=hardware), \
+                 patch('budian.worker.resource.setrlimit'), \
+                 patch('budian.worker.subprocess.Popen') as popen:
+                with self.assertRaisesRegex(ValueError, 'NVFP4 preset requires'):
+                    asyncio.run(_run(config, root / 'config.json'))
+            popen.assert_not_called()
+
+    def test_direct_worker_enforces_oryn_attention_precision(self):
+        from budian.worker import _run
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            config = qwen4_service_config(model, model_identity='oryn', state_dir=str(root / 'state'))
+            document = json.loads((model / 'config.json').read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
+            document['quantization_config'] = {
+                'quant_method': 'modelopt', 'quantization': {'quant_algo': 'NVFP4'}}
+            (model / 'config.json').write_text(json.dumps(document))
+            hardware = {'gpus': [gpu(0, '12.0', 48000)], 'cuda_visible_devices': None}
+            with patch('budian.worker.detect', return_value=hardware), \
+                 patch('budian.worker.resource.setrlimit'), \
+                 patch('budian.worker.subprocess.Popen') as popen:
+                with self.assertRaisesRegex(ValueError, 'decodes NVFP4 KV to FP16'):
+                    asyncio.run(_run(config, root / 'config.json'))
+            popen.assert_not_called()
+
     def test_oryn_requests_upstream_strict_quantization_without_a16_override(self):
         with tempfile.TemporaryDirectory() as directory:
             config = qwen4_service_config(Path(directory) / 'model', model_identity='oryn')
@@ -345,6 +380,23 @@ class Qwen4EnvironmentTests(unittest.TestCase):
             # The parent environment still supplies the rest explicitly.
             self.assertEqual(child_environment["BUDIAN_API_KEY"], "fixture-key")
             self.assertNotIn("VLLM_USE_RUST_FRONTEND", os.environ)
+
+    def test_background_start_overrides_inherited_quantization_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = qwen4_service_config(root / 'model', model_identity='oryn',
+                                          state_dir=str(root / 'state'))
+            child = MagicMock(pid=424242)
+            child.poll.return_value = None
+            with patch('budian.runtime.preflight', return_value={'ready': True}), \
+                 patch('budian.runtime.subprocess.Popen', return_value=child) as popen, \
+                 patch.dict(os.environ, {'BUDIAN_API_KEY': 'fixture-key',
+                                         'VLLM_STRICT_QUANT_SCHEME': '0',
+                                         'VLLM_B12X_MOE_FP4_FORCE_A16': '1'}):
+                start(config, root / 'config.json')
+            env = popen.call_args.kwargs['env']
+            self.assertEqual(env['VLLM_STRICT_QUANT_SCHEME'], '1')
+            self.assertEqual(env['VLLM_B12X_MOE_FP4_FORCE_A16'], '0')
 
 
 class Qwen4ConfigValidationTests(unittest.TestCase):

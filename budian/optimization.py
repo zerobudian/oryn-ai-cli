@@ -88,14 +88,7 @@ def qwen4_automatic_preset(config, profile):
             and getattr(config, 'quantization_override', None) is None)
 
 
-def _mixed_modelopt_expert_format(path, profile):
-    """Recognize NVFP4 only when the mixed recipe covers every MoE layer.
-
-    Qwen4's ModelOpt loader resolves routed expert algorithms from each
-    layer's expert prefix (including unfused gate/up/down descendants).
-    Mixed recipes omit unquantized modules, so one NVFP4 entry alone is not
-    evidence that the whole backbone uses NVFP4.
-    """
+def _mixed_modelopt_recipe(path):
     if not path:
         return None
     try:
@@ -120,6 +113,54 @@ def _mixed_modelopt_expert_format(path, profile):
         if not isinstance(recipe, dict) or str(recipe.get('quant_algo', '')).upper() != 'MIXED_PRECISION':
             return None
         layers = recipe.get('quantized_layers')
+        return recipe if isinstance(layers, dict) else None
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _nvfp4_ple_declared(profile, recipe):
+    """Mirror the pinned PLE loader's dtype precedence and mixed lookup."""
+    from fnmatch import fnmatchcase
+
+    ids = getattr(profile, 'ple_layers', ())
+    if not ids:
+        return True
+    dtype = getattr(profile, 'ple_embedding_dtype', None)
+    if dtype is not None:
+        return dtype == 'nvfp4'
+    if not recipe:
+        return False
+    excluded = recipe.get('exclude_modules', recipe.get('ignore', []))
+    if not isinstance(excluded, list) or not all(isinstance(x, str) for x in excluded):
+        return False
+    layers = recipe['quantized_layers']
+    for index in ids:
+        prefix = f'model.layers.{index}.ple.ngram_embedding'
+        if any(pattern in prefix or fnmatchcase(prefix, pattern) for pattern in excluded):
+            return False
+        if prefix in layers:
+            entries = [layers[prefix]]
+        else:
+            entries = [v for k, v in layers.items() if k.startswith(prefix + '.')]
+        if not entries or any(not isinstance(v, dict) or
+                              str(v.get('quant_algo', '')).upper() != 'NVFP4' for v in entries):
+            return False
+    return True
+
+
+def _mixed_modelopt_expert_format(path, profile):
+    """Recognize NVFP4 only when the mixed recipe covers every MoE layer.
+
+    Qwen4's ModelOpt loader resolves routed expert algorithms from each
+    layer's expert prefix (including unfused gate/up/down descendants).
+    Mixed recipes omit unquantized modules, so one NVFP4 entry alone is not
+    evidence that the whole backbone uses NVFP4.
+    """
+    recipe = _mixed_modelopt_recipe(path)
+    if not recipe:
+        return None
+    try:
+        layers = recipe['quantized_layers']
         count = getattr(profile, 'num_hidden_layers', None)
         if not isinstance(layers, dict) or type(count) is not int or count <= 0:
             return None
@@ -211,6 +252,11 @@ def oryn_quantization_preset(config, profile, devices):
     if all(capability == '8.9' for capability in capabilities):
         expected = 'INT4'
     elif all(_capability_major(capability) in (10, 12) for capability in capabilities):
+        if len({_capability_major(capability) for capability in capabilities}) > 1:
+            return {'expected': 'NVFP4', 'supported': False, 'declared_format': None,
+                    'reason': 'Qwen4 NVFP4 preset requires one Blackwell GPU family; '
+                              'mixed SM100 and SM12x dispatch is not verified',
+                    'verification': 'pending_verification'}
         expected = 'NVFP4'
     elif any(_capability_major(capability) is None for capability in capabilities):
         return None
@@ -224,12 +270,9 @@ def oryn_quantization_preset(config, profile, devices):
         metadata = native_loading(path) if path else None
     except (OSError, ValueError, TypeError, RecursionError):
         metadata = None
-    mixed = _mixed_modelopt_expert_format(path, profile) if expected == 'NVFP4' else None
     fmt = metadata.get('format') if isinstance(metadata, dict) else None
     supported = bool(isinstance(metadata, dict) and metadata.get('supported'))
     activation = metadata.get('activation_bits') if isinstance(metadata, dict) else None
-    if mixed:
-        fmt, supported, activation = mixed, True, 4
     if expected == 'NVFP4':
         usable = fmt == 'NVFP4' and supported and activation != 16
     else:
@@ -237,6 +280,11 @@ def oryn_quantization_preset(config, profile, devices):
     reason = ('declared checkpoint matches preset; GPU execution still requires verification' if usable else
               f'Qwen4 {expected} preset requires a supported {expected} checkpoint and matching 4-bit '
               f'activation recipe; declared format {fmt or "unrecognized"}')
+    if usable and expected == 'NVFP4' and not _nvfp4_ple_declared(
+            profile, _mixed_modelopt_recipe(path) if metadata.get('loader') == 'modelopt_mixed' else None):
+        usable = False
+        reason = ('Qwen4 NVFP4 preset requires NVFP4 PLE for every PLE layer; '
+                  'check ple_embedding_dtype and mixed ModelOpt layer exclusions')
     return {'expected': expected, 'supported': usable, 'declared_format': fmt,
             'activation_bits': activation, 'reason': reason, 'verification': 'pending_verification'}
 

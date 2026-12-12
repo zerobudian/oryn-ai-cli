@@ -16,7 +16,8 @@ import uvicorn
 
 from .config import load
 from .gateway import create_app
-from .runtime import claim_service, command, release_service, write_metadata
+from .runtime import (claim_service, command, engine_environment, model_profile,
+                      qwen4_precision_problems, release_service, write_metadata)
 from .hardware import detect
 from .optimization import resolve
 from .rtx_policy import runtime_environment
@@ -224,6 +225,9 @@ async def _run(config, path, stop_event=None, dashboard=None):
     else:
         hardware = detect()
         execution = resolve(config, hardware)
+        problems = execution['problems'] + qwen4_precision_problems(config, model_profile(config), execution)
+        if problems:
+            raise ValueError('; '.join(problems))
         cuda = cuda_plan(config, hardware)
         if cuda['problems']:
             raise ValueError('; '.join(cuda['problems']))
@@ -231,6 +235,16 @@ async def _run(config, path, stop_event=None, dashboard=None):
         if patch['problems']:
             raise ValueError('; '.join(patch['problems']))
         env.update(runtime_environment(config, execution))
+        # Build the effective engine environment here as well as at the CLI
+        # boundary: a worker may be started directly or restarted by a service
+        # supervisor. The preset's two strict quantization controls must win
+        # over inherited values; preserve the historical inherited-first
+        # behavior for unrelated recipe variables.
+        for name, value in engine_environment(config).items():
+            if name in ('VLLM_STRICT_QUANT_SCHEME', 'VLLM_B12X_MOE_FP4_FORCE_A16'):
+                env[name] = value
+            else:
+                env.setdefault(name, value)
     env['ORYN_MTP_NONBLOCKING_D2H'] = '1' if config.mtp_nonblocking_confidence_copy else '0'
     from .av_cpu import environment as cpu_cost_environment
     env.update(cpu_cost_environment(config, execution) if engine == 'vllm' else {'ORYN_AV_CPU_COST_OPTIMIZATION': '0'})

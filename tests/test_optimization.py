@@ -206,6 +206,24 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
                 {'quant_algo': 'MIXED_PRECISION', 'quantized_layers': entries}}))
             self.assertEqual(_mixed_modelopt_expert_format(root, profile), 'NVFP4')
 
+    def test_ple_dtype_precedence_and_mixed_layer_coverage(self):
+        from types import SimpleNamespace
+        from budian.optimization import _nvfp4_ple_declared
+        profile = SimpleNamespace(ple_layers=(2, 5), ple_embedding_dtype=None)
+        prefix = 'model.layers.{}.ple.ngram_embedding'
+        layers = {prefix.format(2): {'quant_algo': 'NVFP4'}}
+        recipe = {'quantized_layers': layers}
+        self.assertFalse(_nvfp4_ple_declared(profile, recipe))
+        layers[prefix.format(5) + '.weight'] = {'quant_algo': 'nvfp4'}
+        self.assertTrue(_nvfp4_ple_declared(profile, recipe))
+        profile.ple_embedding_dtype = 'float8_e4m3fn'
+        self.assertFalse(_nvfp4_ple_declared(profile, recipe))
+        profile.ple_embedding_dtype = None
+        recipe['exclude_modules'] = ['*.ple.*']
+        self.assertFalse(_nvfp4_ple_declared(profile, recipe))
+        profile.ple_embedding_dtype = 'nvfp4'
+        self.assertTrue(_nvfp4_ple_declared(profile, recipe))
+
     def test_oryn_preset_checks_checkpoint_while_custom_remains_unaffected(self):
         from budian.optimization import oryn_quantization_preset
         from test_qwen4_serve import qwen4_service_config
@@ -217,11 +235,17 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
             profile = model_profile(config)
             self.assertFalse(oryn_quantization_preset(config, profile, [gpu(0, '12.0')])['supported'])
             document = json.loads((model / 'config.json').read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
             document['quantization_config'] = {'quant_method': 'modelopt',
                                                 'quantization': {'quant_algo': 'NVFP4'}}
             (model / 'config.json').write_text(json.dumps(document))
+            self.assertIn('NVFP4 PLE', oryn_quantization_preset(config, profile, [gpu(0, '12.0')])['reason'])
+            profile = model_profile(config)
             self.assertTrue(oryn_quantization_preset(config, profile, [gpu(0, '12.0')])['supported'])
             self.assertFalse(oryn_quantization_preset(config, profile, [gpu(0, '8.9')])['supported'])
+            mixed = oryn_quantization_preset(config, profile, [gpu(0, '10.0'), gpu(1, '12.0')])
+            self.assertFalse(mixed['supported'])
+            self.assertIn('mixed SM100 and SM12x dispatch', mixed['reason'])
             layers = {f'model.layers.{index}.mlp.{projection}': {'quant_algo': 'NVFP4'}
                       for index in range(profile.num_hidden_layers)
                       for projection in ('gate_proj', 'up_proj', 'down_proj')}
@@ -262,6 +286,7 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
             config = qwen4_service_config(model)
             config.model_identity = 'oryn'
             document = json.loads((model / 'config.json').read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
             document['quantization_config'] = {'quant_method': 'modelopt',
                                                 'quantization': {'quant_algo': 'NVFP4'}}
             (model / 'config.json').write_text(json.dumps(document))
@@ -285,6 +310,7 @@ class Qwen4AdaptiveMoeBackendTests(unittest.TestCase):
             model = Path(directory) / 'model'
             config = qwen4_service_config(model)
             document = json.loads((model / 'config.json').read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
             document['quantization_config'] = {'quant_method': 'modelopt',
                                                 'quantization': {'quant_algo': 'NVFP4'}}
             (model / 'config.json').write_text(json.dumps(document))

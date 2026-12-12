@@ -121,6 +121,61 @@ def free_port():
 
 
 class ProcessTests(unittest.TestCase):
+    def test_worker_keeps_strict_nvfp4_environment_across_context_relaunch(self):
+        from test_qwen4_serve import qwen4_config
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for suffix in ('vllm', 'vllm/entrypoints', 'vllm/entrypoints/openai'):
+                folder = root / suffix
+                folder.mkdir(exist_ok=True)
+                (folder / '__init__.py').write_text('')
+            capture = ("a,_=p.parse_known_args()\n"
+                       "with open(os.environ['ORYN_TEST_ENGINE_ENV'], 'a') as stream:\n"
+                       " stream.write(json.dumps([os.environ.get('VLLM_STRICT_QUANT_SCHEME'), "
+                       "os.environ.get('VLLM_B12X_MOE_FP4_FORCE_A16'), "
+                       "os.environ.get('VLLM_USE_RUST_FRONTEND')])+'\\n')")
+            (root / 'vllm/entrypoints/openai/api_server.py').write_text(
+                FAKE_BACKEND.replace('a,_=p.parse_known_args()', capture))
+            model = root / 'model'
+            qwen4_config(model)
+            document = json.loads((model / 'config.json').read_text())
+            document['text_config']['ple_embedding_dtype'] = 'nvfp4'
+            document['quantization_config'] = {
+                'quant_method': 'modelopt', 'quantization': {'quant_algo': 'NVFP4'}}
+            (model / 'config.json').write_text(json.dumps(document))
+            config = Config(port=free_port(), backend_port=free_port(), state_dir=str(root / 'state'),
+                            dashboard_port=None, load_timeout_seconds=20, shutdown_timeout_seconds=3,
+                            auto_fit_context=True, max_model_len=CONTEXT_LIMIT)
+            while config.port == config.backend_port:
+                config.backend_port = free_port()
+            config.repository.path = str(model)
+            path = root / 'config.json'
+            config.save(path)
+            captured = root / 'engine-env.jsonl'
+            env = {**os.environ, 'PYTHONPATH': str(root) + os.pathsep + str(Path(__file__).resolve().parents[1]),
+                   'BUDIAN_API_KEY': 'fixture-key', 'ORYN_TEST_NATIVE_FIT': str(CONTEXT_LIMIT + 1024),
+                   'ORYN_TEST_ENGINE_ENV': str(captured), 'VLLM_STRICT_QUANT_SCHEME': '0',
+                   'VLLM_B12X_MOE_FP4_FORCE_A16': '1', 'VLLM_USE_RUST_FRONTEND': '0'}
+            with subprocess.Popen([sys.executable, '-m', 'budian.worker', str(path)], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, start_new_session=True) as worker:
+                try:
+                    deadline = time.monotonic() + 25
+                    while time.monotonic() < deadline and worker.poll() is None:
+                        if status(config).get('phase') == 'ready':
+                            break
+                        time.sleep(.1)
+                    else:
+                        self.fail(f'worker did not become ready: {status(config)}')
+                    self.assertEqual([json.loads(line) for line in captured.read_text().splitlines()],
+                                     [['1', '0', '0'], ['1', '0', '0']])
+                    self.assertTrue(stop(config)['stop_requested'])
+                    self.assertEqual(worker.wait(timeout=10), 0)
+                finally:
+                    if worker.poll() is None:
+                        worker.terminate()
+                        worker.wait(timeout=10)
+
     def test_consecutive_unhealthy_responses_restart_a_live_backend(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

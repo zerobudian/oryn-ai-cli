@@ -288,6 +288,25 @@ def command(config, report, execution=None, host=None, config_path=None):
     return cmd
 
 
+def qwen4_precision_problems(config, declared, execution, kv_dtype=None):
+    """Keep direct worker launches subject to the same QSA limits as preflight."""
+    if declared is None or not (model_profiles.is_qwen4(declared.model_type) or
+                                model_profiles.is_qwen4(declared.text_model_type)):
+        return []
+    if kv_dtype is None:
+        kv_dtype, _ = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
+    problems = []
+    if config.activation_dtype != 'bfloat16':
+        problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
+    if config.model_identity == 'oryn':
+        problems.append('strict Oryn native 4-bit trunk and KV arithmetic is not verified in the pinned engine')
+    if (config.model_identity == 'oryn' and kv_dtype == 'nvfp4'
+            and any(str(gpu.get('compute_capability', '')).startswith('12.')
+                    for gpu in execution.get('selected_gpus', []))):
+        problems.append('strict Oryn native FP4 compute is unavailable: the pinned SM12x QSA kernel decodes NVFP4 KV to FP16 before attention arithmetic')
+    return problems
+
+
 def preflight(config):
     if selected(config) == 'mlx':
         from .apple import preflight as apple_preflight
@@ -313,14 +332,7 @@ def preflight(config):
     problems = list(execution["problems"])
     if config.session_kv_mode == 'enforce':
         problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
-    if qwen4_target and config.activation_dtype != 'bfloat16':
-        problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
-    if qwen4_target and config.model_identity == 'oryn':
-        problems.append('strict Oryn native 4-bit trunk and KV arithmetic is not verified in the pinned engine')
-    if (qwen4_target and config.model_identity == 'oryn' and kv_dtype == 'nvfp4'
-            and any(str(gpu.get('compute_capability', '')).startswith('12.')
-                    for gpu in execution.get('selected_gpus', []))):
-        problems.append('strict Oryn native FP4 compute is unavailable: the pinned SM12x QSA kernel decodes NVFP4 KV to FP16 before attention arithmetic')
+    problems.extend(qwen4_precision_problems(config, declared, execution, kv_dtype))
     ple_dtype = (report.get('ple_embedding_dtype') or report.get('text_config', {}).get('ple_embedding_dtype') or
                  (report.get('native_loading') or {}).get('ple_embedding_dtype'))
     if qwen4_target and ple_dtype not in (None, 'nvfp4', 'float8_e4m3fn'):
