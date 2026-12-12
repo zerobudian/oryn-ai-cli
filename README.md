@@ -123,7 +123,7 @@ oryn convert --recipe recipe.json --adapter /path/to/adapter --output /path/to/n
 ## 文档、构建与审计
 
 - [全部文档](docs/README.md)｜[配置参考](docs/configuration.md)｜[版本记录](docs/changelog.md)
-- [Qwen4 目标模型](docs/qwen4-35b-a3b.md)｜[模型事实](docs/qwen4-model-facts.md)｜[vLLM 支持取证](docs/qwen4-vllm-support.md)｜[硬件矩阵](docs/qwen4-hardware-matrix.md)｜[量化路径](docs/qwen4-quantization.md)
+- [Qwen4 目标模型](docs/qwen4-35b-a3b.md)｜[模型事实](docs/qwen4-model-facts.md)｜[vLLM 支持取证](docs/qwen4-vllm-support.md)｜[硬件矩阵](docs/qwen4-hardware-matrix.md)｜[量化路径](docs/qwen4-quantization.md)｜[GPU 实现与验收交接](docs/qwen4-native-gpu-handoff.md)
 - [5090 阶段验收](docs/gpu-5090-acceptance-2026-11-22.md)（历史记录，旧模型）｜[交付说明](docs/delivery-2026-11-22.md)（历史记录）｜[首次 GPU 验收](docs/gpu-acceptance-2026-11-22.md)（历史记录）
 - [Linux 构建记录](docs/linux-build.md)｜[上游源码与补丁](upstream/README.md)
 
