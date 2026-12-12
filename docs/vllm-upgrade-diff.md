@@ -279,11 +279,15 @@ if config.auto_fit_context and declared is not None and declared.max_model_len_a
 非 Qwen4 checkpoint 保留用户显式值。`nvfp4` 的额外几何条件（`head_dim=256`、capability 8.9–12.x、
 `Qwen4MoeForConditionalGeneration`）由 `effective_kv_dtype`/`nvfp4_kv_supported` 判定：自动预设无可用
 布局时该路径返回 `None` 并阻断，显式 `nvfp4` 落在被拒绝几何时同样阻断。Ada/`auto` 的 INT4 预设没有
-可用 KV 布局，继续 fail-closed。回归测试见 `tests/test_qwen4_serve.py` 的
+可用 KV 布局，继续 fail-closed。`service_profile.profile` 复用同一族级判定（仅硬件无关部分），
+`oryn service-plan` 因此不会把被拒绝的 dtype 呈现为可用：`fp8_e5m2` 与 `head_dim≠256` 的 NVFP4
+进入 `warnings`、`kv_dtype_policy`，几何同时记录 `requested_kv_cache_dtype`/`dtype_fallback_reason`；
+硬件相关的 NVFP4/INT4 门禁仍只在运行期预检。回归测试见 `tests/test_qwen4_serve.py` 的
 `test_qwen4_qsa_rejects_fp8_e5m2_before_launch`、
 `test_ada_int4_preset_without_a_usable_kv_layout_blocks_preflight`、
-`test_explicit_nvfp4_kv_on_rejected_qsa_geometry_blocks_preflight` 与
-`test_explicit_nvfp4_kv_on_ada_reports_a_kept_request_not_a_fake_fallback`。
+`test_explicit_nvfp4_kv_on_rejected_qsa_geometry_blocks_preflight`、
+`test_explicit_nvfp4_kv_on_ada_reports_a_kept_request_not_a_fake_fallback` 与
+`test_service_plan_reports_the_qwen4_kv_dtype_rejections`。
 
 ### 明确"不需要改"的集成点（避免顺手改出回归）
 

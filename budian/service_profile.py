@@ -1,4 +1,5 @@
 """Startup-only settings summary. No prompt text, credentials or request data."""
+from dataclasses import replace
 import importlib.metadata
 import importlib.util
 from pathlib import Path
@@ -104,14 +105,43 @@ def profile(config):
         warnings.append('engine_does_not_provide_qwen4_support_use_vllm_qwen4_image')
         if engine_ready.get('reason'):
             warnings.append('engine_support_reason_' + str(engine_ready['reason']))
-    derived_profile = kv_geometry = engine_defaults = None
+    derived_profile = kv_geometry = engine_defaults = kv_policy = None
     if resolved is not None:
         derived_profile = _model_profile_section(resolved)
         engine_defaults = resolved.engine.as_dict() if resolved.engine is not None else None
+        # The startup plan must not present an engine-rejected KV dtype as
+        # usable. Share the runtime family gate so service-plan and preflight
+        # cannot drift; hardware-dependent gates stay in runtime.preflight.
+        from .runtime import target_kv_dtype
+        effective_kv_dtype, resolved_policy = target_kv_dtype(config, resolved, [])
+        qwen4 = bool(model_profile.is_qwen4(resolved.model_type) or
+                     model_profile.is_qwen4(resolved.text_model_type))
+        geometry_config = config
+        if qwen4:
+            if resolved_policy.get('requested') == 'fp8_e5m2':
+                warnings.append(
+                    'qwen4_qsa_rejects_fp8_e5m2_use_fp8_fp8_e4m3_bfloat16_or_nvfp4')
+                geometry_config = replace(config, kv_cache_dtype=effective_kv_dtype)
+            elif (resolved_policy.get('requested') == 'nvfp4'
+                  and getattr(resolved, 'head_dim', None) != 256):
+                warnings.append('qwen4_qsa_nvfp4_kv_requires_head_dim_256_declared_%s'
+                                % getattr(resolved, 'head_dim', None))
         try:
-            kv_geometry = profile_kv_geometry(resolved, config)
+            kv_geometry = profile_kv_geometry(resolved, geometry_config)
         except (ValueError, TypeError):
             warnings.append('kv_geometry_unavailable')
+        if qwen4 and (config.kv_cache_dtype == 'fp8_e5m2' or
+                      (resolved_policy.get('requested') == 'nvfp4'
+                       and getattr(resolved, 'head_dim', None) != 256)):
+            kv_policy = resolved_policy
+        if kv_geometry is not None and kv_policy is not None:
+            kv_geometry.setdefault('requested_kv_cache_dtype', kv_policy.get('requested'))
+            if kv_policy.get('reason'):
+                kv_geometry.setdefault('dtype_fallback_reason', kv_policy['reason'])
+            if kv_policy.get('warning'):
+                kv_geometry.setdefault('dtype_warning', kv_policy['warning'])
+            if kv_policy.get('verification'):
+                kv_geometry.setdefault('verification', kv_policy['verification'])
     return {'model': config.served_model_name, 'backend': selected(config),
             'model_type': model.get('model_type'), 'quantization': quantization.get('quant_method'),
             'model_profile': derived_profile, 'kv_geometry': kv_geometry,
@@ -124,6 +154,7 @@ def profile(config):
                          'source': 'server_defaults_client_overridable'},
             'context': {'target_tokens': config.max_model_len, 'policy_ceiling_tokens': config.max_model_len,
                         'auto_fit': config.auto_fit_context},
-            'kv_dtype': config.kv_cache_dtype, 'vision_enabled': config.vision_enabled,
+            'kv_dtype': config.kv_cache_dtype, 'kv_dtype_policy': kv_policy,
+            'vision_enabled': config.vision_enabled,
             'resources': resource_policy(config), 'warnings': warnings,
             'scope': 'startup_configuration_backend_loading_and_generation_are_separate_checks'}

@@ -767,6 +767,61 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
             self.assertFalse(any('fell back from nvfp4 to nvfp4' in warning
                                  for warning in result['warnings']))
 
+    def test_service_plan_reports_the_qwen4_kv_dtype_rejections(self):
+        # `oryn service-plan` is a startup-facing summary: it must not present
+        # a dtype the runtime preflight rejects as usable. Hardware-dependent
+        # gates remain in runtime.preflight; family/geometry facts are shared.
+        from test_core import fixture
+        from budian.service_profile import profile as service_profile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            with patch('budian.service_profile._vllm_engine_root', return_value=None):
+                rejected = Config(kv_cache_dtype='fp8_e5m2')
+                rejected.repository.path = str(model)
+                summary = service_profile(rejected)
+            self.assertIn('qwen4_qsa_rejects_fp8_e5m2_use_fp8_fp8_e4m3_bfloat16_or_nvfp4',
+                          summary['warnings'])
+            self.assertEqual(summary['kv_dtype'], 'fp8_e5m2')
+            self.assertEqual(summary['kv_dtype_policy']['selected'], 'fp8')
+            self.assertEqual(summary['kv_dtype_policy']['reason'],
+                             'qwen4_qsa_rejects_fp8_e5m2')
+            # The geometry reflects the effective argv dtype, but names the
+            # original request and the reason so it is never a silent rewrite.
+            self.assertEqual(summary['kv_geometry']['kv_cache_dtype'], 'fp8')
+            self.assertEqual(summary['kv_geometry']['requested_kv_cache_dtype'], 'fp8_e5m2')
+            self.assertEqual(summary['kv_geometry']['dtype_fallback_reason'],
+                             'qwen4_qsa_rejects_fp8_e5m2')
+
+            document = json.loads((model / 'config.json').read_text())
+            document['text_config']['head_dim'] = 128
+            (model / 'config.json').write_text(json.dumps(document))
+            with patch('budian.service_profile._vllm_engine_root', return_value=None):
+                geometry = Config(kv_cache_dtype='nvfp4')
+                geometry.repository.path = str(model)
+                summary = service_profile(geometry)
+            self.assertIn('qwen4_qsa_nvfp4_kv_requires_head_dim_256_declared_128',
+                          summary['warnings'])
+            self.assertEqual(summary['kv_dtype_policy']['requested'], 'nvfp4')
+            self.assertEqual(summary['kv_geometry']['requested_kv_cache_dtype'], 'nvfp4')
+
+            # Legacy non-Qwen4 checkpoints keep fp8_e5m2 loadable and are not
+            # labelled with a Qwen4 rejection.
+            legacy_model = root / 'legacy'
+            legacy_model.mkdir()
+            (legacy_model / 'config.json').write_text(
+                json.dumps({'model_type': 'other_family'}))
+            with patch('budian.service_profile._vllm_engine_root', return_value=None):
+                legacy = Config(kv_cache_dtype='fp8_e5m2')
+                legacy.repository.path = str(legacy_model)
+                summary = service_profile(legacy)
+            self.assertIsNone(summary['kv_dtype_policy'])
+            self.assertFalse(any('qwen4_qsa' in warning for warning in summary['warnings']))
+            self.assertEqual(summary['kv_geometry'], None)
+
     def test_pinned_qsa_source_declares_connector_unsupported(self):
         import ast
         source = Path(os.environ.get('VLLM_NEW_SNAPSHOT', '/root/workspace/vllm-diff/new')) / (
