@@ -360,6 +360,11 @@ def recommend(report, hardware, config):
         except (ValueError, TypeError):
             geometry, kv_per_token = None, None
             warnings.append("kv_geometry_unavailable")
+        if accounting["kv_cache_dtype"] is None:
+            # Preserve the capability report without claiming a usable KV layout.
+            geometry = {"kv_cache_dtype": None, "kv_bytes_per_token_per_sequence": None,
+                        "requested_kv_cache_dtype": accounting["declared_kv_cache_dtype"],
+                        "unavailable": accounting["fallback_reason"]}
         linear_state = linear_state_accounting(profile, config)
         if linear_state is not None:
             # The recurrent state is not free: it lives in the same KV cache
@@ -420,7 +425,7 @@ def recommend(report, hardware, config):
             "linear_state_total_bytes": linear_state_total,
             "note": ("linear-attention recurrent state shares the KV cache pool and is "
                      "deducted once per concurrency slot")}
-        if accounting["kv_cache_dtype"] == "nvfp4" or accounting.get("declared_kv_cache_dtype") == "nvfp4":
+        if accounting["kv_cache_dtype"] in (None, "nvfp4") or accounting.get("declared_kv_cache_dtype") == "nvfp4":
             # Report the engine gate separately from the Blackwell default.
             nvfp4_policy, nvfp4_warnings = _nvfp4_kv_policy(profile, hardware)
             result["nvfp4_kv_policy"] = nvfp4_policy

@@ -366,8 +366,10 @@ class Qwen4ConsumerTests(unittest.TestCase):
         ada = {"gpus": [{"name": "L40S", "total_mib": 46000, "free_mib": 46000,
                          "compute_capability": "8.9"}]}
         result = recommend(report, ada, Config())
-        # Ada passes the engine gate (qsa.py:443-451) but is outside Oryn's
-        # SM100-only default; both facts are distinct.
+        # Ada supports NVFP4 storage but the INT4 preset cannot use that layout.
+        self.assertEqual(result["kv_geometry"]["requested_kv_cache_dtype"], "int4")
+        self.assertIsNone(result["kv_bytes_per_token_per_sequence"])
+        self.assertIsNone(result["gpu_recommendations"][0]["estimated_context_at_requested_concurrency"])
         self.assertIn("nvfp4_kv_engine_supported_not_oryn_default_outside_sm100",
                       result["warnings"])
         self.assertTrue(result["nvfp4_kv_policy"]["engine_supported"])
