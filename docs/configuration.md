@@ -76,7 +76,7 @@ Apple 的 init 和新建 serve 配置会将 max_num_seqs=1、activation_dtype=au
 | `serving_mode` | `standard` | Standard 或 Ultra Fast；CLI `--mode standard/ultra`。见 [模式策略](standard-ultra.md)。 |
 | `gpu_memory_utilization` | `null` | 自动采用 Standard 0.85 / Ultra 0.92；显式比例保持优先，启动还受实测 2GiB 余量约束。 |
 | `admission_max_concurrency` | `null` | 前端准入上限，显式值须不超过引擎 max_num_seqs；自动值按 Standard/Ultra 确定，不热改引擎。 |
-| `kv_cache_dtype` | `"auto"` | auto 对声明 profile 采用其 engine 默认（Qwen4 上游 recipe 的 `nvfp4`），否则随激活 dtype；bfloat16 显式 BF16；`fp8`/`fp8_e4m3` 需后端支持；Qwen4 上 `fp8_e5m2` 不进 argv（回落 `fp8`，reason `qwen4_qsa_rejects_fp8_e5m2`），预检与直接 worker 启动均以可操作错误阻断；`nvfp4` 仅对声明该默认的目标有意义，**只在 SM100 家族自动采用**，其他架构自动回落 `fp8` 并告警（显式请求保留 + warning），显式请求落在 QSA 不接受的几何（如 head_dim≠256）时预检阻断。 |
+| `kv_cache_dtype` | `"auto"` | auto 对声明 profile 采用其 engine 默认（Qwen4 上游 recipe 的 `nvfp4`），否则随激活 dtype；bfloat16 显式 BF16；`fp8`/`fp8_e4m3` 需后端支持；Qwen4 上 `fp8_e5m2` 不进 argv（回落 `fp8`，reason `qwen4_qsa_rejects_fp8_e5m2`），预检与直接 worker 启动均以可操作错误阻断，`oryn service-plan` 同步在 `warnings`/`kv_dtype_policy` 中报告；`nvfp4` 仅对声明该默认的目标有意义，**只在 SM100 家族自动采用**，其他架构自动回落 `fp8` 并告警（显式请求保留 + warning），显式请求落在 QSA 不接受的几何（如 head_dim≠256）时预检阻断。 |
 | `indexer_kv_dtype` | `null` | 稀疏 indexer cache dtype（Qwen4 声明 `fp8`）；null 用 profile 默认。以 `--attention-config.indexer_kv_dtype <值>` 两个 argv 项传给引擎。 |
 | `trust_remote_code` | `null` | null 用 profile 默认（Qwen4=true，官方 tokenizer 参考实现需要）；true/false 显式强制 `--trust-remote-code` / 不加。 |
 | `disable_flashinfer_autotune` | `null` | null 用 profile 默认（Qwen4=true）；true 时加 `--disable-flashinfer-autotune` 加快启动，代价是放弃最佳 prefill 调优。上游注册 `--enable-flashinfer-autotune`，`FlexibleArgumentParser` 的 `EnableDisableAction` 派生该 `--disable-` 别名（静态审计见 [升级差异 §6.4](vllm-upgrade-diff.md)）。 |

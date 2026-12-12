@@ -161,7 +161,9 @@ class CoreTests(unittest.TestCase):
             p = Path(d) / "config.json"
             Config().save(p)
             self.assertEqual(load(p).repository.path, "")
-            self.assertTrue(load(p).repository.download_dir.startswith(d))
+            # load() resolves symlinks (macOS /var -> /private/var), so compare
+            # against the resolved fixture directory rather than its spelling.
+            self.assertTrue(load(p).repository.download_dir.startswith(str(Path(d).resolve())))
 
     def test_invalid_backend_and_path_types_are_rejected_at_validation(self):
         for name, value in (("moe_backend", None), ("safety_model_path", []), ("safety_base_path", 1),
