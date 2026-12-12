@@ -8,9 +8,11 @@
 
 > observe 模式还在请求释放块前、native manager 锁内尝试观察 GPU 块到 CPU chunk 的映射。该观察按 group 和 `blocks_per_chunk` 校验完整块、前缀哈希、实时块表及 CPU ready 状态；任意传输、reset fence 或当前批次写入未完成时不报告副本。它只累加进程内计数，结果不能授权回收；如果请求结束时仍有传输在飞，完成后原始块表可能已经释放，该路径不会补报。固定 Qwen4 QSA 后端对 connector 的兼容性与 GPU 数据一致性仍未验证。
 
+> 2026-12-12 软件复核：**观察与记账的软件部分已实现**——所有权分配/抢占事件补丁、GPU 池复用/别名/reset 事件补丁、空闲唤醒补丁、`budian/session_kv_copy_observation.py` 的块→chunk 只读观察，以及 `SessionAwareManager` 对新 `commit_hits`/`on_step_end` 协议的适配；对应 CPU 合同测试见 `tests/test_session_kv_ownership_patch.py`、`test_session_kv_pool_patch.py`、`test_session_kv_idle_integration.py`、`test_session_kv_copy_observation.py`、`test_session_kv_manager.py::StepProtocolTests`。这些补丁均默认不应用，事件覆盖故意保持 incomplete。**仍待 GPU/多进程验证**：真实 QSA connector 兼容性、D2H/H2D 数值与时刻、共享前缀/复用/抢占时序、Mamba 状态、多 engine 定时器，以及 `enforce` 所需的 GPU/CPU 回收器绑定。`enforce` 继续拒绝启动，不能把观察计数当成回收安全。
+
 > **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
 
-> 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
+> 状态（2026-12-12）：**软件观察/记账层与接入骨架已实现，逐会话强制执行和 GPU/多进程验收未完成**。策略层、执行层、新 offload 协议适配、ownership/pool 事件观察、空闲唤醒与 copy observation 有 CPU 合同测试；真实 GPU→RAM→GPU 搬运、Mamba 状态覆盖和 `enforce` 回收器均未验收。本文 §4 的 `ecd1e125` 接口映射保留为历史记录。
 >
 > 前置阅读：`docs/zdr-memory-kv.md`、`docs/blackwell-host-kv.md`、固定上游 `ecd1e12553e66b9a318e7e5259cbe3b5b07f2a77`。
 
@@ -23,7 +25,7 @@
 2. **新快照的 offload 协议变化（`ecd1e125` → `1c6a23c`）**，会直接影响本文 §4/§6.1/§6.2 的接线：
    - `OffloadingManager.prepare_store(keys, req_context, trigger=…)` 新增 `trigger` 关键字（`vllm/v1/kv_offload/cpu/manager.py:305`）；
    - 调度器不再直接调用 `manager.complete_load/complete_store`，改为 `commit_hits(...)`（`offloading/scheduler.py:1068,1255`）+ `manager.on_step_end(StepEndContext)`（`scheduler.py:1787,1796`）；native 在 `on_step_end` 内收尾（`cpu/manager.py:613-624`）。
-   - 因此现有 `budian/session_kv_manager.py` 的纯委托包装与 `complete_load/complete_store` 覆写在升级后**静默失准**（`complete_store` 新签名要求 `trigger=`/`success=`，且 wrapper 覆写会被 native 的 `self.complete_*` 绕过）。这是 P0 改造项，见 [vLLM 升级差异](vllm-upgrade-diff.md) §3、§5。
+   - 因此当时 `budian/session_kv_manager.py` 的纯委托包装与 `complete_load/complete_store` 覆写在升级后会**静默失准**（`complete_store` 新签名要求 `trigger=`/`success=`，且 wrapper 覆写会被 native 的 `self.complete_*` 绕过）。这是当时的 P0 改造项；2026-12-12 已适配 `commit_hits`/`on_step_end` 与关键字参数，见 §6.1 与 [vLLM 升级差异](vllm-upgrade-diff.md) §5.1。
 3. **host RAM 要求**：Qwen4 的 20B n-gram/PLE 表默认 host 常驻：FP8 变体 **20.5 GB**、BF16 变体 **41 GB**，再加每引擎运行时余量；4080/4090/5090/RTX PRO 6000 的 host RAM 都不能低于此值 + 数 GiB。CPU KV 池预算（本文 §1 的 `cpu_kv_cache_gib`）必须与 n-gram 表共享同一 host RAM 上限，不能分别按「最多一半 RAM」各自预算。
 4. **Qwen4 的 MTP/AV 默认**：MTP 固定 3 drafts + `index_share_for_mtp_iteration=true`；native adaptive verification 模型级关闭（reason `qsa_pending_verification`）。若未来把 AV 打开，`query_start_loc` 的设备端变长语义会进入 `on_step_end`/step 记账路径，需要重新验证（`pending_verification`）。
 5. **硬件分层**：sm120（5090 / RTX PRO 6000 Blackwell）不能用 Qwen4 NVFP4 KV（`qsa.py:443-451`，major=12 被拒），回载的 GPU 端 KV 只能是 bf16/fp8；SM100 才自动 nvfp4。5090/4080 官方 FP8 装不下，必须 4-bit 或换卡（见 [四卡硬件矩阵](qwen4-hardware-matrix.md)）。
@@ -177,7 +179,7 @@ class SessionKVRegistry:
 
 执行器的真实调用点应由 connector 适配器放在 `on_schedule_end`（scheduler 序列内）。本阶段只交付并测试执行层本身，**没有**接入上游 connector。
 
-`budian/session_kv_manager.py` 提供 `SessionAwareManager`：对原生 `OffloadingManager` 的纯委托包装，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。
+`budian/session_kv_manager.py` 提供 `SessionAwareManager`：包装原生 `OffloadingManager`，把 `on_new_request/lookup/touch/prepare_load/complete_load/complete_store/on_request_finished/on_schedule_end` 映射到 tracker/executor。2026-12-12 起它同时适配新版 `commit_hits`/`on_step_end(StepEndContext)` 收尾协议，并按 native 签名转发 `prepare_store(trigger=)` 与 `complete_store(trigger=, success=)`；旧 manager 保留旧回调回退。其余 manager 接口（`reset_cache`、`get_stats`、`config_info`、`take_events`、`shutdown`、`has_pending_work` 以及 `lock`）通过 `__getattr__` 与属性原样转发，避免包装后缺少 scheduler 需要的调用面。会话值从 `req_context.kv_transfer_params['_oryn_session']` 读取后立即哈希，原值不保存。
 
 **客户端无法伪造会话命名空间**：网关 `normalize` 的 `ENGINE_FIELDS`（含 `kv_transfer_params`）会直接拒绝自带这些字段的请求（400），`extra_body` 同样被拒绝；服务端注入必须走内部路径，且只注入自己的摘要。
 
@@ -208,9 +210,10 @@ class SessionKVRegistry:
 
 - 配置 `session_kv_mode = off | observe | enforce`，默认 `off`；非 `off` 要求启用 CPU 池与 KV retention。
 - `host_kv.plan` 在非 `off` 时把 spec 切到 `SessionKVOffloadingSpec`（`budian.session_kv_spec`），并把模式、GPU/CPU 周期写入 `kv_connector_extra_config`。
-- spec 构建失败或参数非法时记录异常并返回原生 `CPUOffloadingManager`，服务继续以普通 CPU offload 运行。
+- observe 模式下 spec 构建失败或参数非法时记录异常并返回原生 `CPUOffloadingManager`，服务继续以普通 CPU offload 运行。
 - 网关在 `normalize` 之后注入 `kv_transfer_params['_oryn_session'] = 会话原值`（`normalize` 已拒绝客户端提交的 ENGINE_FIELDS）。
-- `enforce` 需要绑定 GPU block evictor 与 CPU 逐 key 回收；当前未提供，工厂会拒绝构建并回退原生。
+- `observe` 会选择 `SessionKVObservingConnector`，只读采集副本与空闲观察；`off` 保持原生 spec。
+- `enforce` 需要绑定 GPU block evictor 与 CPU 逐 key 回收；当前未提供，preflight 直接报错，spec factory 也会拒绝构建，不会静默回退成“看似 enforce”。
 
 ## 7. Sweep 执行顺序（实现时）
 
@@ -290,8 +293,8 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 |---|---|---|---|
 | P0.1 | 策略层 `budian/session_kv.py` + 单元测试 | CPU 测试全绿、无跳过 | **完成**：21 项 |
 | P0.2 | 执行层 `budian/session_kv_runtime.py`：请求映射、活跃复核、失败保持、批量上限 | CPU 测试全绿 | **完成**：17 项 |
-| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **spec 注册、配置开关、网关注入已编码**；GPU block 桥接与 CPU 逐 key 回收未完成 |
-| P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | 阻塞：无 GPU/权重 |
+| P0.3 | connector 适配器 + 引擎安全点接入（`on_schedule_end` / `on_step_end` / 私有 utility） | 真实上游 CPU 方法联测 + 合成 engine 审计 | **软件已完成**：spec/配置/网关注入、step 协议、ownership/pool 事件、空闲唤醒、copy observation 均有 CPU 合同测试；**仍缺**生产回收器绑定、权威全事件覆盖和真实 connector/多进程验证 |
+| P0.4 | GPU 验收 | 真机 D2H/H2D 与热命中数据 | **blocked**：无 GPU/权重；`enforce` 保持拒绝启动 |
 
 ## 12. 明确不做的事
 

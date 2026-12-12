@@ -20,7 +20,7 @@
 - MTP：**1 层**，`mtp.hybrid=true`。
 - 权重：官方只有 **BF16** 与 **FP8** 两个变体；无官方 4-bit/NVFP4/INT4。
 
-引擎前提：Qwen4 需要 **vLLM main（最小 commit `937ab38`）或官方 `vllm/vllm-openai:qwen4` 镜像**；截至 2026-12-05 任何已发布 tag 都不含该支持。Oryn 锁定快照已升到 `1c6a23c270ec8278efe23a0bdec04487c4718e5a` 并记录在 `docs/upstream-lock.json`；源码级支持判定通过（`budian/model_profile.py:engine_support`），**但没有 GPU 实测**。
+引擎前提：Qwen4 需要 **vLLM main（最小 commit `937ab38`）或官方 `vllm/vllm-openai:qwen4` 镜像**；截至 2026-12-05 任何已发布 tag 都不含该支持。Oryn 锁定快照现为 `e6cb0014d5d6295c3cd09dc73208b024e8937d7e`（`previous_commit=1c6a23c270ec8278efe23a0bdec04487c4718e5a`），记录在 `docs/upstream-lock.json` 与 `upstream/SOURCES.json`；源码级支持判定通过（`budian/model_profile.py:engine_support`），**但没有 GPU 实测**。
 
 精度与 KV 目标（来自官方 recipe，属声明默认值）：
 
@@ -37,7 +37,7 @@
 | sm120 | RTX 5090 与 RTX PRO 6000（sm120）**都不能用 Qwen4 原生 NVFP4 KV**（QSA 要求 capability major ∈ {8,9,10}） | [硬件矩阵](qwen4-hardware-matrix.md) §2.3/§2.4 |
 | MegaMoE | `deep_gemm_mega_moe` 仅 SM90/SM100；上述四张卡都不满足，只能用标准 FusedMoE（`moe_backend=auto`） | [硬件矩阵](qwen4-hardware-matrix.md) §3 |
 | 模型 dtype | 必须 BF16（QSA 直接校验）；`fp8_e5m2` KV 被 QSA 拒绝；不支持 DCP/PCP、DBO/ubatch、KV 量化插件 | [vLLM 支持取证](qwen4-vllm-support.md) §3.2；[硬件矩阵](qwen4-hardware-matrix.md) §3 |
-| Oryn 上下文上限 | `CONTEXT_LIMIT=264*1024`（270,336 token）仍未放开；1M 目前只能通过 `auto_fit_context=true`（argv `--max-model-len -1`）让上游按显存决定，固定 1M 配置需另行决定是否放开 | `budian/config.py:10` |
+| Oryn 上下文上限 | 默认 `CONTEXT_LIMIT=384*1024`（393,216 token）用于准入/预算上限；`max_model_len` 本身可显式配置到 `NATIVE_CONTEXT_CEILING=1_048_576`，因此 1M 需显式 `--max-model-len 1048576`（或 `auto_fit_context=true` 时由 `--max-model-len -1` 让上游按显存决定），不是只能 `auto` | `budian/config.py:10-12,346` |
 | 引擎可用性 | 已发布 vLLM 不可用；`pip install vllm` 得不到 Qwen4 支持；专用镜像 `vllm/vllm-openai:qwen4`（`pip: false`） | [vLLM 支持取证](qwen4-vllm-support.md) §8 |
 
 ## 3. 服务与调度目标（沿用既有方向，替换模型相关假设）
@@ -59,15 +59,24 @@
 6. 协议与多模态：真实工具调用/思考块解析、图片输入；视频列为未支持。
 7. 性能与质量：TTFT/TPOT/吞吐/稳定性与 GSM8K/AIME 类质量入口；报告原始指标与未通过项，不写"已验收/已提速"。
 
-## 5. 当前缺口（未完成/待实测）
+## 5. 当前缺口（2026-12-12 状态）
 
-- 没有任何 Qwen4 权重 + GPU 的启动、forward、质量或性能实测。
-- 官方 FP8/BF16 在 4090 48GB / RTX PRO 6000 96GB 的真实可用上下文与峰值显存未测。
-- 4-bit（社区 W4A16/NVFP4）加载链未验证；4080/5090 的"可跑"仅停留在算式。
-- Qwen4 + NVFP4 KV 的实机可用性（sm89 未验证、sm120 明确拒绝）；MegaMoE 与 Qwen4 的组合未验证。
-- Qwen4 MTP 收益、是否额外占 KV、adaptive verification 可行性未测。
-- N-gram/PLE host 表在 Oryn 部署形态下的 host RAM 预算与启动时间未测。
-- Oryn 264K `max_model_len` 硬上限未放开，1M 固定配置不可用（只能 `auto`）。
-- 视频输入未在网关支持。
+状态口径：`已落地（软件）` 表示当前 `main` 有代码与 CPU 测试；`待实现（软件）` 表示不依赖 GPU 仍可推进；`blocked` 表示缺真实权重/GPU；`pending` 表示需实机测量。配置或 CPU 测试通过不等于硬件验收。
+
+**已落地（软件，仍待实机）**
+
+- Qwen4 profile、`engine_support` 的 registry/适配层判据、serve 默认 argv、384K/auto-fit（`--max-model-len -1`）、KV dtype 族级回落、固定深度 MTP 与 `qwen4` parser 默认（`budian/model_profile.py`、`budian/runtime.py`、`budian/speculation.py`；`tests/test_qwen4_serve.py`、`tests/test_qwen4_mtp.py`）。
+- 会话 KV 的 observe 接线：step 协议、ownership/pool 事件、空闲唤醒和 copy observation（`budian/session_kv_*`；见 [缺口清单](session-kv-wiring-gaps.md)）。全部默认关闭，`enforce` 仍拒绝启动。
+
+| 缺口 | 状态 | 依据/下一步 |
+| --- | --- | --- |
+| 没有任何 Qwen4 权重 + GPU 的启动、forward、质量或性能实测 | **blocked** | 需真实权重与目标 GPU；当前只有源码/CPU 证据 |
+| 官方 FP8/BF16 在 4090 48GB / RTX PRO 6000 96GB 的可用上下文与峰值显存 | **blocked** | 按 §2 算式实测，记录峰值与失败条件 |
+| 4-bit（社区 W4A16/NVFP4）加载链 | **blocked** | `budian/int4.py` 只有识别/建议路由；原生 INT4×INT4 与 PLE loader 未实现/未验证 |
+| Qwen4 + NVFP4 KV、MegaMoE 组合 | **blocked** | sm89 未验证、sm120 明确拒绝；需 SM100 实机 |
+| Qwen4 MTP 收益、额外 KV 占用、adaptive verification 可行性 | **blocked** | 当前固定深度 3，AV 族级关闭；需配对实机测量 |
+| N-gram/PLE host 表在部署形态下的 RAM 预算与启动时间 | **pending** | 需真实权重与 host 配置测量 |
+| Oryn 264K `max_model_len` 硬上限与 1M 固定配置 | **待实现（软件）** | `budian/config.py` 仍为 264K；1M 只能 `auto_fit_context`，放开需单独决定并补回归测试 |
+| 视频输入网关支持 | **待实现（软件）** | 目前只接内联图片；`video_url`/`fps` 未支持 |
 
 路线中的功能是计划；没有对应权重、硬件和原始数据的结论保持 `pending_verification`，不应被描述为已交付。
