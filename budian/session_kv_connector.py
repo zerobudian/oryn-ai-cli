@@ -27,6 +27,7 @@ class SessionKVObservingConnector(OffloadingConnector):
         self._ownership_key = secrets.token_bytes(32)
         self._ownership_enabled = self.connector_scheduler is not None
         self._oryn_closed = False
+        self._cpu_copy_observation_failed = False
 
     def oryn_idle_timeout(self):
         """Optional patched-engine deadline; never starts an eviction."""
@@ -198,6 +199,17 @@ class SessionKVObservingConnector(OffloadingConnector):
             except Exception:
                 # Do not log hashes, request identifiers or exception details.
                 logger.warning('session KV block observation unavailable; native offloading continues')
+            try:
+                # Same scheduler thread, before core frees its block table.
+                # The native manager lock protects the CPU chunk state and
+                # scheduler transfer snapshot throughout the observation.
+                with manager.lock:
+                    manager.observe_finished_cpu_copies(request.request_id, scheduler, kv_manager)
+                self._cpu_copy_observation_failed = False
+            except Exception:
+                if not self._cpu_copy_observation_failed:
+                    logger.warning('session KV CPU copy observation unavailable; native offloading continues')
+                    self._cpu_copy_observation_failed = True
         if self._ownership_enabled:
             try:
                 self._ownership.release(self._opaque(b'request\0', request.request_id))

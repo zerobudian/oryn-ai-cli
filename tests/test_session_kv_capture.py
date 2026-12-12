@@ -177,6 +177,35 @@ class ConnectorHookTests(ManagerCaptureTests):
                 connector.request_finished_all_groups(request, ([1],))
         self.assertNotIn('private-hash', ' '.join(logs.output))
 
+    def test_finish_observes_cpu_copy_while_manager_lock_is_held(self):
+        source = (Path(__file__).resolve().parents[1] / 'budian/session_kv_connector.py').read_text()
+        definition = next(node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
+        class Base:
+            def __init__(self, *_args):
+                self.connector_scheduler = SimpleNamespace(manager=None)
+            def request_finished_all_groups(self, request, block_ids):
+                return False, None
+        namespace = {'OffloadingConnector': Base, 'SessionAwareManager': SessionAwareManager,
+                     'logger': logging.getLogger(__name__), 'OwnershipIndex': OwnershipIndex,
+                     'hashlib': hashlib, 'hmac': hmac, 'secrets': secrets}
+        exec(compile(ast.Module(body=[definition], type_ignores=[]), '<connector>', 'exec'), namespace)
+        connector = namespace['SessionKVObservingConnector'](None, None, None)
+        connector.connector_scheduler = SimpleNamespace(manager=self.manager)
+        connector._kv_cache_manager = object()
+        connector._ownership_enabled = False
+        self.manager.on_new_request(context())
+        def observe(req_id, scheduler, kv_manager):
+            self.assertTrue(self.manager.lock.locked())
+            self.assertEqual(req_id, 'r1')
+            self.assertIs(scheduler, connector.connector_scheduler)
+            self.assertIs(kv_manager, connector._kv_cache_manager)
+            return 0
+        with patch.object(self.manager, 'observe_finished_blocks', return_value=0), \
+             patch.object(self.manager, 'observe_finished_cpu_copies', side_effect=observe) as callback:
+            self.assertEqual(connector.request_finished_all_groups(SimpleNamespace(request_id='r1'), ([],)),
+                             (False, None))
+        callback.assert_called_once()
+
     def test_ownership_hooks_preserve_native_return_and_reset_generation(self):
         source = (Path(__file__).resolve().parents[1] / 'budian/session_kv_connector.py').read_text()
         definition = next(node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))

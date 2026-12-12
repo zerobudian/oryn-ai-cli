@@ -6,6 +6,8 @@
 
 > 新增 `budian/session_kv_gpu.py`：对 GPU 块校验完整别名快照、引用、未物化状态和调用方提供的独占归属/CPU 副本/传输保护判断，再调用固定哈希的 `BlockPool.evict_blocks`。显式 observe 模式使用外部 connector 在请求结束时采集 GPU 块快照，但只作观察；共享块完整归属、回收器绑定和空闲 sweep 仍未实现。CPU 测试使用上游方法主体和合成块，不能证明实际调度与传输时序。
 
+> observe 模式还在请求释放块前、native manager 锁内尝试观察 GPU 块到 CPU chunk 的映射。该观察按 group 和 `blocks_per_chunk` 校验完整块、前缀哈希、实时块表及 CPU ready 状态；任意传输、reset fence 或当前批次写入未完成时不报告副本。它只累加进程内计数，结果不能授权回收；如果请求结束时仍有传输在飞，完成后原始块表可能已经释放，该路径不会补报。固定 Qwen4 QSA 后端对 connector 的兼容性与 GPU 数据一致性仍未验证。
+
 > **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
 
 > 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。

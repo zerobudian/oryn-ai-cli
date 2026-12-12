@@ -143,7 +143,8 @@ class SessionAwareManager:
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
                           'committed_hits': 0, 'completed_loads': 0, 'completed_stores': 0,
-                          'late_completions': 0, 'skipped_group_keys': 0}
+                          'late_completions': 0, 'skipped_group_keys': 0,
+                          'observed_cpu_copy_chunks': 0, 'cpu_copy_truncations': 0}
 
     @property
     def mode(self):
@@ -517,6 +518,23 @@ class SessionAwareManager:
         if claims:
             self._tracker.registry.touch(digest, claims=claims, now=self._clock())
         return len(claims)
+
+    def observe_finished_cpu_copies(self, req_id, scheduler, kv_manager):
+        """Count lock-scoped GPU/CPU mappings, without retaining them.
+
+        Caller holds native manager.lock and runs before request block release.
+        Counts are observation only and never authorize cache invalidation.
+        """
+        if self._mode != 'observe':
+            return 0
+        digest = self._tracker.digest_for(req_id) or self._finished.get(req_id)
+        if digest is None or self._tracker.registry.get(digest) is None:
+            return 0
+        from .session_kv_copy_observation import observe_complete_copies
+        result = observe_complete_copies(scheduler, self._native, kv_manager, req_id)
+        self._counters['observed_cpu_copy_chunks'] += len(result.chunks)
+        self._counters['cpu_copy_truncations'] += int(result.truncated)
+        return len(result.chunks)
 
     def reset_cache(self):
         """Invalidate observed claims whenever native cache reset is attempted."""
