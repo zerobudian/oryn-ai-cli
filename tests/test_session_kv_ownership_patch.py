@@ -233,6 +233,25 @@ class ConnectorOwnershipEventTests(unittest.TestCase):
         self.assertEqual(connector._ownership.stats()['active_requests'], 0)
         self.assertFalse(connector._ownership.stats()['complete'])
 
+    def test_reset_discards_previously_complete_authority(self):
+        connector, pool = self.connector()
+        connector._ownership = OwnershipIndex(complete_from_empty_pool=True)
+        request = SimpleNamespace(request_id='request', kv_transfer_params={'_oryn_session': 'secret'})
+        connector.oryn_ownership_event(request, None, 'started')
+        connector.oryn_ownership_event(request, self.blocks(pool), 'allocated')
+        connector.oryn_ownership_event(request, None, 'finished')
+        self.assertTrue(connector._ownership.stats()['complete'])
+        connector.oryn_ownership_event(None, None, 'reset')
+        self.assertFalse(connector._ownership.stats()['complete'])
+        self.assertEqual(connector._ownership.stats()['blocks'], 0)
+        fresh = SimpleNamespace(request_id='fresh', kv_transfer_params={'_oryn_session': 'secret'})
+        connector.oryn_ownership_event(fresh, None, 'started')
+        connector.oryn_ownership_event(fresh, self.blocks(pool), 'hit')
+        connector.oryn_ownership_event(fresh, None, 'finished')
+        self.assertFalse(connector._ownership.stats()['complete'])
+        self.assertFalse(connector._ownership.exclusively_idle(
+            1, frozenset((b'hash',)), connector._opaque(b'session\0', 'secret')))
+
     def test_native_reuse_is_applied_after_release(self):
         connector, pool = self.connector()
         request = SimpleNamespace(request_id='request', kv_transfer_params={})

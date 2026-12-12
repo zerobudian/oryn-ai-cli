@@ -56,6 +56,14 @@ class OwnershipIndex:
         """Lose authority permanently for this generation, without dropping observations."""
         self._complete = False
 
+    def reset(self):
+        """Drop all observations after a native reset; authority never returns."""
+        self._complete = False
+        self._references = 0
+        self._requests.clear()
+        self._request_blocks.clear()
+        self._blocks.clear()
+
     def begin(self, request_digest, session_digest=None):
         """Begin an identified or anonymous request; repeated begin is idempotent."""
         try:
