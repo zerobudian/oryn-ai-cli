@@ -125,6 +125,9 @@ class Config:
     vision_max_image_bytes: int = 16 * 1024 * 1024
     vision_max_image_pixels: int = 20_000_000
     vision_max_total_pixels: int = 40_000_000
+    vision_max_videos: int = 4
+    vision_max_video_bytes: int = 8 * 1024 * 1024
+    vision_max_total_video_bytes: int = 16 * 1024 * 1024
     mtp_enabled: bool | None = None
     mtp_draft_tokens: int | None = None
     mtp_index_share: bool | None = None
@@ -262,7 +265,9 @@ class Config:
                 not 1 <= self.admission_token_budget <= CONTEXT_LIMIT * 64):
             raise ValueError(f'admission_token_budget must be 1..{CONTEXT_LIMIT * 64} or null')
         for name, maximum in (('vision_max_images', 64), ('vision_max_image_bytes', 256 * 1024 * 1024),
-                              ('vision_max_image_pixels', 1_000_000_000), ('vision_max_total_pixels', 2_000_000_000)):
+                              ('vision_max_image_pixels', 1_000_000_000), ('vision_max_total_pixels', 2_000_000_000),
+                              ('vision_max_videos', 64), ('vision_max_video_bytes', 256 * 1024 * 1024),
+                              ('vision_max_total_video_bytes', 512 * 1024 * 1024)):
             value = getattr(self, name)
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f'{name} must be an integer in 1..{maximum}')

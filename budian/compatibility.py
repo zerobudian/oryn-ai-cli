@@ -145,6 +145,10 @@ def normalize(body, path, mode="compatible"):
                             if 'detail' in part['image_url'] and part['image_url']['detail'] != detail:
                                 raise ValueError('conflicting image detail settings')
                             part['image_url']['detail'] = detail
+                    elif isinstance(part, dict) and part.get("type") == "video_url":
+                        # The canonical form is {"type":"video_url","video_url":{"url":...}}.
+                        if isinstance(part.get("video_url"), str):
+                            part["video_url"] = {"url": part["video_url"]}
             for key in list(message):
                 if key not in {"role", "content", "name", "tool_calls", "tool_call_id", "reasoning", "reasoning_content"}:
                     message.pop(key)

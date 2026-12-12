@@ -32,7 +32,8 @@ class GpuHarnessTests(unittest.TestCase):
         self.assertEqual(kwargs["dtype"], "bfloat16")
         self.assertEqual(kwargs["kv_cache_dtype"], "auto")
         self.assertEqual(kwargs["mm_processor_cache_gb"], 0)
-        self.assertEqual(kwargs['limit_mm_per_prompt'], {'image': config.vision_max_images})
+        self.assertEqual(kwargs['limit_mm_per_prompt'],
+                         {'image': config.vision_max_images, 'video': config.vision_max_videos})
         from budian.runtime import command
         argv=command(config,{},plan)
         self.assertEqual(json.loads(argv[argv.index('--limit-mm-per-prompt')+1]),kwargs['limit_mm_per_prompt'])

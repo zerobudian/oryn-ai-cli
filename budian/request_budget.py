@@ -23,7 +23,7 @@ def estimated_prompt(body, limit):
     payload = {key: body[key] for key in ('prompt', 'messages', 'tools') if key in body}
     for message in body.get('messages', []):
         content = message.get('content')
-        if isinstance(content, list) and any(p.get('type') == 'image_url' for p in content):
+        if isinstance(content, list) and any(p.get('type') in ('image_url', 'video_url') for p in content):
             return PromptBudget(limit, False, limit, 'visual_budget_backend_checks_actual_tokens')
     size = len(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode())
     return PromptBudget(min(limit, size + 64), False, limit, 'utf8_framing_estimate')

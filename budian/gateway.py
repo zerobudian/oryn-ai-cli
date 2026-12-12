@@ -22,6 +22,7 @@ from .compatibility import normalize, FIELDS
 from .responses import to_chat, from_chat, stream_from_chat
 from .host_kv import runtime_pressure, CacheCycles
 from .vision import validate_inline, ImageInputError, update_ascii
+from .video import VideoBatch, VideoInputError, part_fps
 from .admission import Admission, AdmissionError, metric_values
 from .request_budget import backend_token_count, estimated_prompt, prompt_budget, StreamTiming, SSEGate
 from .performance import PerformanceStats, usage_counts, append_snapshot, RequestCounter
@@ -602,6 +603,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                 return error("messages must be a nonempty array of objects", 400)
             image_count = 0
             validated_images = {}
+            videos = VideoBatch(config)
             for message in messages:
                 if not isinstance(message.get("role"), str) or message["role"] not in {"system", "developer", "user", "assistant", "tool", "function"}:
                     return error("invalid message role", 400)
@@ -612,7 +614,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                     for part in content:
                         if not isinstance(part, dict):
                             return error("invalid content part", 400)
-                        if not isinstance(part.get("type"), str) or part["type"] not in {"text", "image_url"}:
+                        if not isinstance(part.get("type"), str) or part["type"] not in {"text", "image_url", "video_url"}:
                             return error("unsupported content part", 400)
                         if part.get("type") == "text" and not isinstance(part.get("text"), str):
                             return error("invalid text content", 400)
@@ -630,6 +632,21 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                                 if url not in validated_images:
                                     validated_images[url] = validate_inline(url, config.vision_max_image_bytes)
                             except ImageInputError as exc:
+                                return error(str(exc), exc.status_code)
+                        if part.get("type") == "video_url":
+                            if not config.vision_enabled:
+                                return error("vision is not validated for this checkpoint", 400)
+                            if selected(config) != "vllm":
+                                return error('video input requires the vLLM backend', 400)
+                            video = part.get("video_url")
+                            if isinstance(video, str):
+                                video = part["video_url"] = {"url": video}
+                            if not isinstance(video, dict):
+                                return error('video_url must be an inline Base64 object or string', 400)
+                            try:
+                                part_fps(part)
+                                videos.add(video.get("url"))
+                            except VideoInputError as exc:
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
@@ -790,8 +807,14 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                 if isinstance(message.get("content"), list):
                     for part in message["content"]:
                         if part["type"] == "image_url":
-                            mm_used = True
-                            part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), part["image_url"]["url"]).hexdigest() if caching and image_retention else secrets.token_hex(32)
+                            media_url = part["image_url"]["url"]
+                        elif part["type"] == "video_url":
+                            video = part["video_url"]
+                            media_url = video["url"] if isinstance(video, dict) else video
+                        else:
+                            continue
+                        mm_used = True
+                        part["uuid"] = update_ascii(hmac.new(body["cache_salt"].encode(), digestmod=hashlib.sha256), media_url).hexdigest() if caching and image_retention else secrets.token_hex(32)
             if config.retention in {'data_retention', 'logs_and_kv'}:
                 log_write = asyncio.create_task(asyncio.to_thread(append_request_log, config.state_dir, body, request_log_lock))
                 await asyncio.shield(log_write)

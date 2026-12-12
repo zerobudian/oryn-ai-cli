@@ -79,7 +79,8 @@ def engine_kwargs(config, plan):
     kwargs.update(host['engine_options'])
     if config.vision_enabled:
         kwargs["mm_processor_cache_gb"] = 0
-        kwargs['limit_mm_per_prompt'] = {'image': config.vision_max_images}
+        kwargs['limit_mm_per_prompt'] = {'image': config.vision_max_images,
+                                         'video': config.vision_max_videos}
     mtp = speculation_plan(config)
     if mtp['mode'] != 'disabled':
         kwargs["speculative_config"] = mtp["speculative_config"]

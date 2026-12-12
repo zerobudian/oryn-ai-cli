@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,21 @@ import httpx
 from budian.config import Config
 from budian.gateway import create_app, cache_pressure
 from budian.session_kv import SESSION_KEY
+
+
+def video_url(format='MP4', payload=None):
+    if payload is None:
+        payload = (b'\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2'
+                   if format == 'MP4' else
+                   b'\x1aE\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x1fB\x86\x81\x01'
+                   b'B\xf7\x81\x01B\xf2\x81\x04B\xf3\x81\x08')
+    mime = {'MP4': 'mp4', 'WEBM': 'webm'}[format]
+    return 'data:video/' + mime + ';base64,' + base64.b64encode(payload).decode('ascii')
+
+
+def video_part(url, **extra):
+    return {'type': 'video_url', 'video_url': {'url': url}, **extra}
+
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -263,6 +279,140 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code,413)
         self.assertEqual(self.seen,[])
         self.assertEqual(self.seen, [])
+
+    async def test_video_parts_pass_through_in_canonical_and_string_forms(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        url = video_url()
+        part = video_part(url, fps=2)
+        response = await self.client.post('/v1/chat/completions', json={
+            'messages': [{'role': 'user', 'content': [part]}]})
+        self.assertEqual(response.status_code, 200, response.text)
+        sent = json.loads([r for r in self.seen if r.url.path == '/v1/chat/completions'][-1].content)
+        sent_part = sent['messages'][0]['content'][0]
+        self.assertEqual(sent_part['type'], 'video_url')
+        self.assertEqual(sent_part['video_url'], {'url': url})
+        self.assertEqual(sent_part['fps'], 2)
+        self.assertRegex(sent_part['uuid'], r'^[0-9a-f]{64}$')
+        # Compatibility mode also accepts the string shorthand.
+        response = await self.client.post('/v1/chat/completions', json={
+            'messages': [{'role': 'user', 'content': [{'type': 'video_url', 'video_url': url}]}]})
+        self.assertEqual(response.status_code, 200, response.text)
+        sent = json.loads([r for r in self.seen if r.url.path == '/v1/chat/completions'][-1].content)
+        self.assertEqual(sent['messages'][0]['content'][0]['video_url'], {'url': url})
+
+    async def test_invalid_video_inputs_are_rejected_before_backend(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        png = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\0' * 16).decode()
+        for url in ('https://example.invalid/video.mp4', 'file:///tmp/video.mp4',
+                    '/tmp/video.mp4', 'data:video/mp4;base64,not%%%base64',
+                    'data:video/mp4;base64,' + png, []):
+            with self.subTest(url=url):
+                before = len(self.seen)
+                response = await self.client.post('/v1/chat/completions', json={
+                    'messages': [{'role': 'user', 'content': [video_part(url)]}]})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(len(self.seen), before)
+        for part in ({'type': 'video_url'}, {'type': 'video_url', 'video_url': ['x']}):
+            response = await self.client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'user', 'content': [part]}]})
+            self.assertEqual(response.status_code, 400)
+
+    async def test_video_count_byte_and_total_limits(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        url = video_url()
+        size = len(base64.b64decode(url.split(',', 1)[1]))
+        body = {'messages': [{'role': 'user', 'content': [video_part(url), video_part(url)]}]}
+        self.config.vision_max_videos = 1
+        response = await self.client.post('/v1/chat/completions', json=body)
+        self.assertEqual(response.status_code, 413)
+        self.config.vision_max_videos = 4
+        self.config.vision_max_total_video_bytes = size * 2 - 1
+        response = await self.client.post('/v1/chat/completions', json=body)
+        self.assertEqual(response.status_code, 413)
+        self.config.vision_max_total_video_bytes = 16 * 1024 * 1024
+        self.config.vision_max_video_bytes = 2
+        response = await self.client.post('/v1/chat/completions', json=body)
+        self.assertEqual(response.status_code, 413)
+        self.assertFalse([r for r in self.seen if r.url.path == '/v1/chat/completions'])
+
+    async def test_video_fps_bounds_are_validated(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        url = video_url()
+        for fps in (0, 121, 120.5, True, '2', []):
+            with self.subTest(fps=fps):
+                response = await self.client.post('/v1/chat/completions', json={
+                    'messages': [{'role': 'user', 'content': [video_part(url, fps=fps)]}]})
+                self.assertEqual(response.status_code, 400)
+        for part in (video_part(url, fps=2) | {'video_url': {'url': url, 'fps': 3}},
+                     {'type': 'video_url', 'video_url': {'url': url, 'fps': 0}}):
+            response = await self.client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'user', 'content': [part]}]})
+            self.assertEqual(response.status_code, 400)
+        response = await self.client.post('/v1/chat/completions', json={
+            'messages': [{'role': 'user', 'content': [video_part(url, fps=120)]}]})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_video_requires_enabled_vision_and_vllm_backend(self):
+        url = video_url()
+        body = {'messages': [{'role': 'user', 'content': [video_part(url)]}]}
+        self.assertEqual((await self.client.post('/v1/chat/completions', json=body)).status_code, 400)
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'mlx'
+        self.assertEqual((await self.client.post('/v1/chat/completions', json=body)).status_code, 400)
+        self.assertFalse(self.seen)
+
+    async def test_video_prompt_budget_is_estimated_without_tokenize(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        self.config.adaptive_admission = True
+        self.config.admission_token_counting = 'exact'
+        observed = []
+        def handler(request):
+            observed.append(request.url.path)
+            if request.url.path == '/tokenize':
+                return httpx.Response(200, json={'count': 8, 'max_model_len': 32768})
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'ok'}}]})
+        app = create_app(self.config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            response = await client.post('/v1/chat/completions', json={
+                'messages': [{'role': 'user', 'content': [video_part(video_url())]}]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['x-oryn-token-budget'], 'estimated')
+        self.assertNotIn('/tokenize', observed)
+
+    async def test_video_uuid_session_salt_and_multimodal_reset(self):
+        self.config.vision_enabled = True
+        self.config.inference_backend = 'vllm'
+        url = video_url()
+        body = {'messages': [{'role': 'user', 'content': [video_part(url)]}]}
+        await self.client.post('/v1/chat/completions', json=body)
+        await self.client.post('/v1/chat/completions', json=body)
+        chats = [r for r in self.seen if r.url.path == '/v1/chat/completions']
+        uuids = [json.loads(r.content)['messages'][0]['content'][0]['uuid'] for r in chats]
+        self.assertNotEqual(uuids[0], uuids[1])  # ZDR uses request-local random UUIDs.
+        self.assertTrue(any(r.url.path == '/reset_mm_cache' for r in self.seen))
+        self.assertTrue(any(r.url.path == '/reset_encoder_cache' for r in self.seen))
+
+        self.config.retention = 'data_retention'
+        captured = []
+        def handler(request):
+            if request.url.path == '/v1/chat/completions':
+                captured.append(json.loads(request.content))
+            return httpx.Response(200, json={'choices': []})
+        app = create_app(self.config, 'private', httpx.MockTransport(handler))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer test-key'}) as client:
+            for session in ('one', 'one', 'two'):
+                await client.post('/v1/chat/completions', json=body,
+                                  headers={'X-Budian-Session': session})
+        retained = [row['messages'][0]['content'][0]['uuid'] for row in captured]
+        self.assertEqual(retained[0], retained[1])
+        self.assertNotEqual(retained[0], retained[2])
 
     async def test_inference_timeout_still_returns_error(self):
         async def handler(request):

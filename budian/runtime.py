@@ -220,7 +220,8 @@ def command(config, report, execution=None, host=None, config_path=None):
     if host['enabled']:
         cmd += ['--kv-transfer-config', json.dumps(host['engine_options']['kv_transfer_config'])]
     if config.vision_enabled:
-        cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt', json.dumps({'image': config.vision_max_images})]
+        cmd += ["--mm-processor-cache-gb", "0", '--limit-mm-per-prompt',
+                json.dumps({'image': config.vision_max_images, 'video': config.vision_max_videos})]
     elif target and profile.vision:
         # Skip the vision tower for text-only serving; the checkpoint still
         # declares it, so the skip must be an explicit engine flag.
@@ -505,7 +506,9 @@ def preflight(config):
         expected['mtp_cpu_cost_optimization'] = config.mtp_cpu_cost_optimization
     if config.vision_enabled:
         expected['vision_limits'] = {name: getattr(config, name) for name in
-                                     ('vision_max_images', 'vision_max_image_bytes')}
+                                     ('vision_max_images', 'vision_max_image_bytes',
+                                      'vision_max_videos', 'vision_max_video_bytes',
+                                      'vision_max_total_video_bytes')}
     if cuda['applicable']:
         expected['cuda_version_policy'] = cuda
     expected["protocol"] = resolve_protocol(config)

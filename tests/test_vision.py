@@ -12,6 +12,9 @@ from PIL import Image
 from budian.config import Config
 from budian.vision import (BASE64_CHUNK, ImageBatch, ImageInputError, ImageLimitError,
                            decode_image, update_ascii, validate_inline)
+from budian.video import (VideoBatch, VideoInputError, VideoLimitError, part_fps,
+                          validate_fps, validate_inline as validate_video_inline,
+                          validate_video)
 
 
 def image_url(size=(8,8), color=(12,34,56), format='PNG'):
@@ -19,6 +22,17 @@ def image_url(size=(8,8), color=(12,34,56), format='PNG'):
     Image.new('RGB',size,color).save(data,format=format)
     mime={'PNG':'png','JPEG':'jpeg','WEBP':'webp'}[format]
     return 'data:image/'+mime+';base64,'+base64.b64encode(data.getvalue()).decode('ascii')
+
+
+def video_url(format='MP4', payload=None):
+    if payload is None:
+        payload = (b'\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2'
+                   if format == 'MP4' else
+                   b'\x1aE\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x1fB\x86\x81\x01'
+                   b'B\xf7\x81\x01B\xf2\x81\x04B\xf3\x81\x08')
+    mime = {'MP4': 'mp4', 'WEBM': 'webm'}[format]
+    return 'data:video/' + mime + ';base64,' + base64.b64encode(payload).decode('ascii')
+
 
 
 class ImageValidationTests(unittest.TestCase):
@@ -132,3 +146,88 @@ class ImageValidationTests(unittest.TestCase):
                 engine._configure_memory(Path(root))
             self.assertEqual(engine.memory['memory_limit_bytes'],4 << 30)
         finally:engine.executor.shutdown(wait=True)
+
+
+class VideoValidationTests(unittest.TestCase):
+    @staticmethod
+    def size(url):
+        return len(base64.b64decode(url.split(',', 1)[1]))
+
+    def test_valid_mp4_and_webm_containers(self):
+        for format in ('MP4', 'WEBM'):
+            url = video_url(format)
+            self.assertEqual(validate_video_inline(url, 1024), self.size(url))
+        # The declared MIME must agree with the container magic.
+        with self.assertRaises(VideoInputError):
+            validate_video_inline(video_url('MP4').replace('video/mp4', 'video/webm'), 1024)
+        for payload in (b'\x89PNG\r\n\x1a\n' + b'\0' * 16, b'GIF89a' + b'\0' * 16,
+                        b'RIFF0000WEBP'):
+            with self.subTest(payload=payload[:8]), self.assertRaises(VideoInputError):
+                validate_video_inline(video_url('MP4', payload), 1024)
+
+    def test_urls_paths_and_bad_base64_are_rejected(self):
+        for url in ('https://example.invalid/video.mp4', 'file:///tmp/video.mp4',
+                    '/tmp/video.mp4', 'videos/local.mp4'):
+            with self.subTest(url=url), self.assertRaises(VideoInputError):
+                validate_video_inline(url, 1024)
+        for payload in ('', '!!!!', 'AAAA=AAA', '====', 'AA=A', 'AAAA====', 'éAAA', 'AAA'):
+            with self.subTest(payload=payload), self.assertRaises(VideoInputError):
+                validate_video_inline('data:video/mp4;base64,' + payload, 1024)
+        middle = 'AAAA' * (BASE64_CHUNK // 4 - 1) + 'AA==' + 'AAAA'
+        with self.assertRaises(VideoInputError):
+            validate_video_inline('data:video/mp4;base64,' + middle, BASE64_CHUNK)
+
+    def test_byte_limits(self):
+        url = video_url()
+        size = self.size(url)
+        self.assertEqual(validate_video_inline(url, size), size)
+        with self.assertRaises(VideoLimitError):
+            validate_video_inline(url, size - 1)
+        with self.assertRaises(VideoLimitError):
+            validate_video(url, Config(vision_max_video_bytes=size), remaining_bytes=size - 1)
+
+    def test_batch_count_total_and_dedup(self):
+        first, second = video_url(), video_url('WEBM')
+        with patch('budian.video.validate_inline', wraps=validate_video_inline) as validate:
+            batch = VideoBatch(Config())
+            batch.add(first)
+            batch.add(second)
+            batch.add(first)
+            self.assertEqual(validate.call_count, 2)
+        self.assertEqual(len(batch.urls), 3)
+        self.assertEqual(batch.total_bytes, 2 * self.size(first) + self.size(second))
+        batch = VideoBatch(Config(vision_max_videos=1))
+        batch.add(first)
+        with self.assertRaises(VideoLimitError):
+            batch.add(second)
+        size = self.size(first)
+        batch = VideoBatch(Config(vision_max_total_video_bytes=size * 2 - 1))
+        batch.add(first)
+        with self.assertRaises(VideoLimitError):
+            batch.add(first)  # duplicate occurrences still consume the total budget
+        with self.assertRaises(VideoInputError):
+            VideoBatch(Config()).add(['not', 'a', 'url'])
+
+    def test_fps_bounds_conflicts_and_placements(self):
+        self.assertEqual(validate_fps(1), 1)
+        self.assertEqual(validate_fps(120), 120)
+        self.assertEqual(validate_fps(2.5), 2.5)
+        self.assertIsNone(validate_fps(None))
+        for value in (0, 120.5, 121, True, '2', float('nan'), float('inf'), []):
+            with self.subTest(value=value), self.assertRaises(VideoInputError):
+                validate_fps(value)
+        self.assertEqual(part_fps({'type': 'video_url', 'video_url': {'url': 'x', 'fps': 2}}), 2)
+        self.assertEqual(part_fps({'type': 'video_url', 'video_url': 'x', 'fps': 3}), 3)
+        self.assertEqual(part_fps({'type': 'video_url',
+                                   'video_url': {'url': 'x', 'fps': 4}, 'fps': 4}), 4)
+        with self.assertRaises(VideoInputError):
+            part_fps({'type': 'video_url', 'video_url': {'url': 'x', 'fps': 2}, 'fps': 3})
+        with self.assertRaises(VideoInputError):
+            part_fps({'type': 'video_url', 'video_url': {'url': 'x', 'fps': 0}})
+
+    def test_invalid_video_resource_options_fail_config_validation(self):
+        for kwargs in ({'vision_max_videos': True}, {'vision_max_videos': 0},
+                       {'vision_max_video_bytes': 0}, {'vision_max_video_bytes': 2**100},
+                       {'vision_max_total_video_bytes': -1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                Config(**kwargs).validate()
