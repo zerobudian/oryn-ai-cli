@@ -15,7 +15,7 @@ import time
 
 from .hardware import detect, host_ngram_requirement, recommend
 from .model import inspect_model, native_loading
-from .optimization import resolve, selected_devices, effective_kv_dtype
+from .optimization import declared_profile, resolve, selected_devices, effective_kv_dtype
 from .decision_models import local_manifest
 from .protocol import resolve_protocol
 from .speculation import plan as speculation_plan, installed_support
@@ -54,27 +54,7 @@ def write_metadata(path, value, *, durable=False):
 
 
 def model_profile(config, report=None):
-    """Declared serving profile for the configured target, or ``None``.
-
-    Uses the inspected report when available, then the repository id of a
-    declared target (before weights exist), then the local checkpoint's own
-    ``config.json``.  Never imports vLLM and never invents a profile.
-    """
-    if isinstance(report, dict):
-        profile = model_profiles.resolve(report)
-        if profile is not None:
-            return profile
-    profile = model_profiles.for_repo_id(getattr(config.repository, "repo_id", ""))
-    if profile is not None:
-        return profile
-    path = getattr(config.repository, "path", "")
-    if not path:
-        return None
-    try:
-        from .model import json_object
-        return model_profiles.resolve(json_object((Path(path) / "config.json").read_text()))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return None
+    return declared_profile(config, report)
 
 
 def installed_engine_root():
@@ -94,6 +74,19 @@ def installed_engine_root():
     return None
 
 
+def installed_qsa_sm12_nvfp4_support(root):
+    """Probe the installed source for the Qwen4 SM12x NVFP4 QSA path."""
+    if not root:
+        return False
+    base = Path(root) / 'models' / 'qwen4_exp' / 'nvidia'
+    try:
+        qsa = (base / 'qsa.py').read_text(encoding='utf-8')
+        kernel = base / 'ops' / 'qsa_nvfp4_triton.py'
+        return kernel.is_file() and 'qsa_nvfp4_triton(' in qsa and 'has_device_capability(110)' in qsa
+    except OSError:
+        return False
+
+
 def engine_environment(config, report=None):
     """Backend environment declared by the target's upstream recipe.
 
@@ -104,6 +97,20 @@ def engine_environment(config, report=None):
     environment = {}
     if profile is not None and profile.engine is not None:
         environment.update({str(name): str(value) for name, value in profile.engine.environment.items()})
+    qwen4 = bool(profile is not None and (model_profiles.is_qwen4(profile.model_type)
+                                          or model_profiles.is_qwen4(profile.text_model_type)))
+    metadata = report.get('native_loading') if isinstance(report, dict) else None
+    if metadata is None and qwen4 and getattr(config.repository, 'path', ''):
+        metadata = native_loading(config.repository.path)
+    nvfp4 = isinstance(metadata, dict) and metadata.get('format') == 'NVFP4' and metadata.get('supported')
+    automatic = (config.kv_cache_dtype == 'auto' and config.moe_backend == 'auto'
+                 and config.quantization_override is None)
+    if qwen4 and (config.model_identity == 'oryn' or (nvfp4 and automatic)):
+        # Upstream #59460 prevents scheme fallback; b12x's override otherwise
+        # forces 16-bit activations even for an NVFP4 W4A4 checkpoint. These
+        # controls do not prove QSA precision or prevent every emulation path.
+        environment['VLLM_STRICT_QUANT_SCHEME'] = '1'
+        environment['VLLM_B12X_MOE_FP4_FORCE_A16'] = '0'
     if config.vllm_rust_frontend is not None:
         environment['VLLM_USE_RUST_FRONTEND'] = '1' if config.vllm_rust_frontend else '0'
     return environment
@@ -143,13 +150,15 @@ def engram_config_value(config, profile):
     if explicit is not None:
         value = dict(explicit)
         if declared and target:
+            storage = ('disk' if value.get('disk_offload', False) else
+                       'ram' if value.get('cpu_offload', True) else 'gpu')
             return value, {"source": "config", "value": value,
-                           "cpu_offload": value.get("cpu_offload", True)}
+                           "cpu_offload": storage == 'ram', "storage": storage}
         return None, {"source": "config", "value": value, "ignored": True,
                       "reason": "engram_config_ignored_without_declared_ngram_layers"}
     if declared and target:
         value = {"cpu_offload": True}
-        return value, {"source": "model_profile", "value": value, "cpu_offload": True,
+        return value, {"source": "model_profile", "value": value, "cpu_offload": True, "storage": "ram",
                        "note": "explicit host offload; upstream defaults cpu_offload to True but Oryn "
                                "does not rely on that default"}
     return None, None
@@ -184,7 +193,7 @@ def command(config, report, execution=None, host=None, config_path=None):
            "--dtype", config.activation_dtype, "--max-model-len", max_model_len,
            "--max-num-seqs", str(config.max_num_seqs), "--tensor-parallel-size", str(config.tensor_parallel_size),
            "--gpu-memory-utilization", str(utilization),
-           "--kv-cache-dtype", kv_cache_dtype,
+           *(["--kv-cache-dtype", kv_cache_dtype] if kv_cache_dtype else []),
            "--no-enable-log-requests"]
     # Upstream recipe base args / accelerator switches declared by the target.
     trust_remote_code = config.trust_remote_code
@@ -259,6 +268,25 @@ def command(config, report, execution=None, host=None, config_path=None):
     return cmd
 
 
+def qwen4_precision_problems(config, declared, execution, kv_dtype=None):
+    """Keep direct worker launches subject to the same QSA limits as preflight."""
+    if declared is None or not (model_profiles.is_qwen4(declared.model_type) or
+                                model_profiles.is_qwen4(declared.text_model_type)):
+        return []
+    if kv_dtype is None:
+        kv_dtype, _ = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
+    problems = []
+    if config.activation_dtype != 'bfloat16':
+        problems.append('Qwen4 QSA requires bfloat16 activation dtype; its sensitive layers remain BF16')
+    if config.model_identity == 'oryn':
+        problems.append('strict Oryn native 4-bit trunk and KV arithmetic is not verified in the pinned engine')
+    if (config.model_identity == 'oryn' and kv_dtype == 'nvfp4'
+            and any(str(gpu.get('compute_capability', '')).startswith('12.')
+                    for gpu in execution.get('selected_gpus', []))):
+        problems.append('strict Oryn native FP4 compute is unavailable: the pinned SM12x QSA kernel decodes NVFP4 KV to FP16 before attention arithmetic')
+    return problems
+
+
 def preflight(config):
     if selected(config) == 'mlx':
         from .apple import preflight as apple_preflight
@@ -282,13 +310,23 @@ def preflight(config):
     kv_dtype, kv_policy = target_kv_dtype(config, declared, execution.get("selected_gpus") or [])
     visible = selected_devices(hardware)
     problems = list(execution["problems"])
-    # Auto-fit targets the declared native context; the argv stays -1 and the
-    # engine sizes KV itself.  Without a declared target, the historical
-    # CONTEXT_LIMIT default is unchanged.
-    context_target = (declared.native_context
-                      if (config.auto_fit_context and declared is not None and declared.native_context)
-                      else config.max_model_len)
+    if config.session_kv_mode == 'enforce':
+        problems.append('session KV enforcement is unavailable: native GPU block ownership and CPU eviction are not yet bound')
+    problems.extend(qwen4_precision_problems(config, declared, execution, kv_dtype))
+    ple_dtype = (report.get('ple_embedding_dtype') or report.get('text_config', {}).get('ple_embedding_dtype') or
+                 (report.get('native_loading') or {}).get('ple_embedding_dtype'))
+    if qwen4_target and ple_dtype not in (None, 'nvfp4', 'float8_e4m3fn'):
+        problems.append(f'installed Qwen4 PLE loader does not support declared format {ple_dtype!r}; refusing an incompatible load')
+    # The engine fits available KV capacity; the configured policy ceiling is
+    # enforced by the worker before the service becomes ready.
+    context_target = config.max_model_len
     capability_warnings = []
+    if (qwen4_target and kv_dtype == 'nvfp4'
+            and any(str(gpu.get('compute_capability', '')).startswith('12.')
+                    for gpu in execution.get('selected_gpus', []))):
+        capability_warnings.append('SM12x QSA stores NVFP4 KV but decodes it to FP16 for attention; 4-bit KV storage does not prove FP4 attention arithmetic')
+    if qwen4_target and config.cpu_kv_cache_gib != 0:
+        capability_warnings.append('Qwen4 QSA CPU KV connector compatibility is unverified: the backend declares no per-layer connector support; native offload copies cache pages globally and requires GPU validation')
     if execution.get("attention_backend_ignored"):
         # Qwen4's QSA layers bind their own attention backend, so the flag never
         # reaches them; command() omits it and this warning records why.
@@ -311,6 +349,13 @@ def preflight(config):
         capability = gpus[0].get("compute_capability") if gpus else None
         quantization_route = four_bit_route(
             metadata, capability, tensor_parallel_size=config.tensor_parallel_size)
+        if ((config.kv_cache_dtype == 'auto' or config.model_identity == 'oryn') and isinstance(metadata, dict)
+                and metadata.get('format') in ('INT4', 'INT4_ONLINE', 'W4A16', 'W4A4')
+                and any(str(gpu.get('compute_capability')) == '8.9' for gpu in gpus)):
+            problems.append('Ada INT4 preset requires Qwen4 QSA INT4 KV support, which the pinned engine does not provide')
+        if (config.model_identity == 'oryn' and isinstance(metadata, dict)
+                and metadata.get('bits') == 4 and metadata.get('activation_bits') == 16):
+            problems.append('strict Oryn native 4-bit compute is unavailable for this W4A16 checkpoint: its activations use 16-bit arithmetic')
         if quantization_route["supported"]:
             capability_warnings.append(
                 "quantization_route_pending_verification: declared %s on capability %s maps to %s "
@@ -322,7 +367,11 @@ def preflight(config):
             capability_warnings.append(
                 "declared_quantization_route_unavailable: %s (%s)"
                 % (quantization_route["format"], quantization_route["reason"]))
-    host_requirement = host_ngram_requirement(declared, hardware)
+    engram, engram_policy = engram_config_value(config, declared)
+    # Disk offload takes precedence over cpu_offload in the upstream engine.
+    # An explicitly GPU- or disk-resident table is not a resident RAM table.
+    host_requirement = (None if engram_policy and engram_policy.get('storage') in ('disk', 'gpu')
+                        else host_ngram_requirement(declared, hardware))
     if host_requirement is not None and host_requirement.get("below_requirement"):
         # Declared host n-gram table plus reserve; surfaced, never silently ignored.
         # Only an actual shortfall warns: an 80 GB host holding the 41 GB BF16
@@ -334,7 +383,6 @@ def preflight(config):
             f"{host_requirement['host_ngram_bytes']} bytes + {host_requirement['reserve_bytes']} bytes "
             f"reserve = {host_requirement['required_bytes']} bytes; detected MemAvailable "
             f"{host_requirement['available_bytes']} bytes (MemTotal {host_requirement['total_bytes']} bytes)")
-    engram, engram_policy = engram_config_value(config, declared)
     if engram_policy is not None and engram_policy.get("ignored"):
         capability_warnings.append(
             "engram_config_ignored_without_declared_ngram_layers: --engram-config is only forwarded "
@@ -344,10 +392,10 @@ def preflight(config):
         capability_warnings.append(
             f"max_model_len_above_profile_native_context: requested {config.max_model_len}, declared "
             f"native context {declared.native_context}; the engine may refuse or clamp it (pending_verification)")
-    if qwen4_target and hardware.get("gpus"):
+    if qwen4_target and kv_dtype is not None and hardware.get("gpus"):
         # Reuse the recommendation's declared KV geometry and GPU budget (it
         # already uses config.max_num_seqs); no concurrency number is invented here.
-        # The effective dtype (after the QSA gate / SM100-only default fallback)
+        # The effective dtype (after the QSA hardware gate)
         # is what the argv mounts, so the budget warning must not estimate the
         # declared NVFP4 bytes on hardware that will run FP8 KV.
         try:
@@ -390,6 +438,11 @@ def preflight(config):
                         "other checkpoints need their own engine evidence")
     if not hardware["packages"]["vllm"]:
         problems.append("vLLM not installed")
+    elif (qwen4_target and kv_dtype == 'nvfp4' and any(
+            str(gpu.get('compute_capability', '')).startswith('12.')
+            for gpu in execution.get('selected_gpus', []))
+            and not installed_qsa_sm12_nvfp4_support(installed_engine_root())):
+        problems.append('installed vLLM lacks the Qwen4 SM12x NVFP4 QSA path; install the pinned source or a compatible build')
     if not hardware["packages"].get("torch") or not (hardware.get("cuda_runtime") or {}).get("available"):
         problems.append("CUDA-enabled PyTorch runtime unavailable or unverified")
     if importlib.util.find_spec('flashinfer') is not None and shutil.which('ninja') is None:
@@ -432,6 +485,11 @@ def preflight(config):
                 "gpu_memory_utilization": config.gpu_memory_utilization, "retention": config.retention,
                 "vision_enabled": config.vision_enabled}
     expected["execution_signature"] = execution["signature"]
+    engine_env = engine_environment(config, report)
+    if 'VLLM_STRICT_QUANT_SCHEME' in engine_env:
+        expected['quantization_engine_environment'] = {
+            name: engine_env[name] for name in
+            ('VLLM_STRICT_QUANT_SCHEME', 'VLLM_B12X_MOE_FP4_FORCE_A16')}
     if (kv_policy["source"] == "model_profile" or kv_policy.get("warning") or
             kv_policy.get("reason")):
         # Remember the declared default, the detected hardware and any fallback
@@ -498,7 +556,7 @@ def preflight(config):
     if awq_experiment:
         checks += ['awq_chunked_installed_source', 'awq_chunked_cuda_bitwise',
                    'awq_chunked_loading_stability', 'awq_chunked_memory_benchmark']
-    if kv_dtype != "auto":
+    if kv_dtype not in (None, "auto"):
         checks += ["kv_scale_quality"]
     if memory_kv_enabled(config):
         checks += ["cache_salt_isolation", "idle_prefix_reset", "state_cache_coverage"]
@@ -526,7 +584,7 @@ def preflight(config):
     if config.verification_mode == "verified":
         problems.extend(evidence_problems)
     warnings = evidence_problems if config.verification_mode == "standard" else []
-    if kv_policy.get("reason"):
+    if kv_dtype is not None and kv_policy.get("reason"):
         # Capability fallbacks are reported, never silently applied to evidence.
         if kv_policy.get("engine_supported") is False:
             message = ("KV cache dtype fell back from %s to %s because the Qwen4 QSA "
@@ -535,7 +593,7 @@ def preflight(config):
         else:
             message = ("KV cache dtype fell back from %s to %s: %s (NVFP4 KV is "
                        "engine-supported there but Oryn's default selects it only on "
-                       "the SM100 family; pending_verification)"
+                       "Blackwell; pending_verification)"
                        % (kv_policy["requested"], kv_dtype, kv_policy["reason"]))
         warnings = list(warnings) + [message]
         if kv_policy.get("note"):

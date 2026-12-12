@@ -377,9 +377,8 @@ class Qwen4ConsumerTests(unittest.TestCase):
         sm120 = {"gpus": [{"name": "RTX 5090", "total_mib": 32000, "free_mib": 32000,
                            "compute_capability": "12.0"}]}
         result = recommend(report, sm120, Config())
-        self.assertIn("qsa_nvfp4_kv_unsupported_on_sm120", result["warnings"])
-        self.assertFalse(result["nvfp4_kv_policy"]["engine_supported"])
-        self.assertEqual(result["nvfp4_kv_policy"]["reason"], "qsa_nvfp4_kv_unsupported_on_sm120")
+        self.assertTrue(result["nvfp4_kv_policy"]["engine_supported"])
+        self.assertTrue(result["nvfp4_kv_policy"]["oryn_default_selected"])
         sm100 = {"gpus": [{"name": "B200", "total_mib": 180000, "free_mib": 180000,
                            "compute_capability": "10.0"}]}
         result = recommend(report, sm100, Config())
@@ -593,10 +592,10 @@ class Qwen4Nvfp4GateTests(unittest.TestCase):
 
     def test_nvfp4_gate_matches_qsa_head_dim_and_major_checks(self):
         from budian.optimization import nvfp4_kv_capable, nvfp4_kv_supported
-        for capability in ("8.9", "9.0", "10.0", "10.1", "10.3"):
+        for capability in ("8.9", "9.0", "10.0", "10.1", "10.3", "11.0", "12.0", "12.1"):
             with self.subTest(capability=capability):
                 self.assertTrue(nvfp4_kv_supported([capability], 256))
-        for capability in ("12.0", "12.1", "11.0", "7.5"):
+        for capability in ("7.5", "8.0", "13.0"):
             with self.subTest(capability=capability):
                 self.assertFalse(nvfp4_kv_supported([capability], 256))
         # head_dim is part of the QSA condition, not a documentation detail.
@@ -605,7 +604,7 @@ class Qwen4Nvfp4GateTests(unittest.TestCase):
         self.assertFalse(nvfp4_kv_supported([], 256))
         self.assertFalse(nvfp4_kv_supported([None], 256))
         self.assertTrue(nvfp4_kv_supported(["10.0", "10.3"], 256))
-        self.assertFalse(nvfp4_kv_supported(["10.0", "12.0"], 256))
+        self.assertTrue(nvfp4_kv_supported(["10.0", "12.0"], 256))
         self.assertTrue(nvfp4_kv_capable(["9.0"]))
 
 

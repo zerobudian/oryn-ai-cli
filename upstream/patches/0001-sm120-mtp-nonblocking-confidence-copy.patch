@@ -9,10 +9,10 @@
  
  from collections import defaultdict
  from collections.abc import Iterable, Iterator
-@@ -140,6 +142,10 @@
+@@ -240,6 +242,10 @@
          self.num_speculative_steps = req_states.num_speculative_steps
          device = req_states.device
-         self._copy_stream = torch.cuda.Stream(device)
+         self._copy_stream = new_d2h_stream(device)
 +        self._nonblocking_confidence_copy = (
 +            os.environ.get("ORYN_MTP_NONBLOCKING_D2H") == "1"
 +            and torch.cuda.get_device_capability(device) == (12, 0)
@@ -20,10 +20,10 @@
  
          self.num_bonus_tokens = num_bonus_tokens
          # Rejection sampling verifies logits in one contiguous chunk; the
-@@ -260,8 +266,13 @@
+@@ -387,8 +393,13 @@
          copying them to the CPU, where a later step's budget reads them."""
          num_reqs = input_batch.num_reqs
-         ready_idx = self._stale_idx ^ 1
+         ready_idx = (self._stale_idx + 1) % len(self._stale_confidences)
 -        with gpu_sync_allowed():
 -            self._copy_events[ready_idx].synchronize()
 +        if self._nonblocking_confidence_copy:
@@ -33,11 +33,11 @@
 +        else:
 +            with gpu_sync_allowed():
 +                self._copy_events[ready_idx].synchronize()
-         if self._pending_resets:
-             self._stale_confidences[ready_idx].np[self._pending_resets] = 1.0
-             self._pending_resets.clear()
-@@ -269,7 +280,8 @@
-         # slot they were reading before.
+         if resets := self._pending_resets[ready_idx]:
+             self._stale_confidences[ready_idx].np[resets] = 1.0
+             resets.clear()
+@@ -396,7 +407,8 @@
+         # overwrites the slot they were reading before.
          self._stale_idx, write_idx = ready_idx, self._stale_idx
  
 -        self._confidence_probs[input_batch.idx_mapping] = confidence_probs[:num_reqs]

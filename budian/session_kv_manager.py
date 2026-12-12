@@ -35,6 +35,7 @@ chunk, and this module does not claim session support for Mamba state.
 import inspect
 import logging
 import math
+from collections import deque
 
 from .session_kv import SESSION_KEY
 from .session_kv_runtime import SessionEvictionExecutor, SessionRequestTracker
@@ -125,15 +126,25 @@ class SessionAwareManager:
         self._skip_groups = frozenset(groups)
         self._native_has_touch = callable(getattr(native, 'touch', None))
         self._native_store_trigger = _accepts_keyword(native.prepare_store, 'trigger')
+        self._native_store_drain = _accepts_keyword(native.prepare_store, 'drain')
         self._native_complete_trigger = _accepts_keyword(native.complete_store, 'trigger')
         self._native_complete_success = _accepts_keyword(native.complete_store, 'success')
         self._pending = {}
         self._finished = {}
+        # Loads can finish after on_request_finished. Keep their exact record
+        # until completion, independently of the bounded finished-ID cache.
+        self._load_pins = {}
+        # Store jobs may finish out of order. The scheduler completes the
+        # deduplicated accepted key set and trigger returned by prepare_store.
+        self._store_pins = {}
+        # A read-only idle observation is emitted at most once per revision.
+        self._idle_observed = {}
         self._last_observe_log = None
         self._counters = {'buffered_keys': 0, 'flushes': 0, 'observed_plans': 0,
                           'stale_requests': 0, 'observe_logs': 0,
                           'committed_hits': 0, 'completed_loads': 0, 'completed_stores': 0,
-                          'late_completions': 0, 'skipped_group_keys': 0}
+                          'late_completions': 0, 'skipped_group_keys': 0,
+                          'observed_cpu_copy_chunks': 0, 'cpu_copy_truncations': 0}
 
     @property
     def mode(self):
@@ -188,9 +199,18 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if not isinstance(req_id, str) or not req_id:
             raise ValueError('req_context must carry a request id')
+        if (any(key[0] == req_id for key in self._load_pins)
+                or any(key[0] == req_id for key in self._store_pins)):
+            raise ValueError('request id cannot be reused while a transfer is in flight')
         self._finished.pop(req_id, None)
+        already_active = self._tracker.is_active(req_id)
         self._tracker.start(req_id, self.session(req_context), self._clock())
-        return self._native.on_new_request(req_context)
+        try:
+            return self._native.on_new_request(req_context)
+        except BaseException:
+            if not already_active:
+                self._tracker.finish(req_id, self._clock())
+            raise
 
     def _owned_keys(self, keys):
         """Drop keys of groups whose chunks are not session-owned token KV.
@@ -265,21 +285,62 @@ class SessionAwareManager:
         req_id = getattr(req_context, 'req_id', None)
         if req_id is None:
             return
-        # A completed load always releases the pin, even when the transfer
-        # failed; only a successful load proves the keys are resident.
-        self._tracker.unpin(req_id)
+        job = self._load_job(req_context)
+        pending = self._load_pins.get(job)
+        if not pending:
+            return
+        digest, record, _context = pending.popleft()
+        if not pending:
+            del self._load_pins[job]
         self._counters['completed_loads'] += 1
+        # A rotation or explicit forget may have replaced the record. Never
+        # unpin or claim keys for a newer session with a reused request ID.
+        if digest is None or self._tracker.registry.get(digest) is not record:
+            return
+        self._tracker.registry.unpin(digest, self._clock())
         if success:
-            self._buffer(req_id, keys)
-            self._flush(req_id)
+            owned = self._owned_keys(keys)
+            if owned:
+                self._tracker.registry.touch(digest, keys=owned, now=self._clock())
+                if self._tracker.digest_for(req_id) != digest:
+                    self._counters['late_completions'] += 1
 
-    def _record_store(self, keys, req_context):
+    @staticmethod
+    def _store_job(req_context, keys, trigger):
+        # The pinned scheduler carries the same ReqContext object to the
+        # completion. Its identity prevents a duplicate late completion from
+        # consuming an identically named newer request's transfer.
+        return req_context.req_id, id(req_context), trigger, frozenset(keys)
+
+    def _load_job(self, req_context):
+        return req_context.req_id, id(req_context) if self._step_protocol else None
+
+    def _record_store(self, keys, req_context, *, trigger=None, success=True):
         req_id = getattr(req_context, 'req_id', None)
         if req_id is None:
             return
         self._counters['completed_stores'] += 1
-        self._buffer(req_id, keys)
-        self._flush(req_id)
+        job = self._store_job(req_context, keys, trigger)
+        pending = self._store_pins.get(job)
+        if pending:
+            digest, record, _context = pending.popleft()
+            if not pending:
+                del self._store_pins[job]
+            if digest is None or self._tracker.registry.get(digest) is not record:
+                return
+            self._tracker.registry.unpin(digest, self._clock())
+            if success:
+                owned = self._owned_keys(keys)
+                if owned:
+                    self._tracker.registry.touch(digest, keys=owned, now=self._clock())
+                    if self._tracker.digest_for(req_id) != digest:
+                        self._counters['late_completions'] += 1
+            return
+        # Old manager versions and synthetic wrappers may not expose accepted
+        # keys at prepare time. Never invent ownership for unmatched v1 jobs.
+        if success and not self._step_protocol:
+            self._buffer(req_id, keys)
+            self._flush(req_id)
 
     def lookup(self, key, req_context):
         result = self._native.lookup(key, req_context)
@@ -331,14 +392,20 @@ class SessionAwareManager:
         if self._mode == 'off':
             return self._native.prepare_load(keys, req_context)
         req_id = getattr(req_context, 'req_id', None)
+        digest = self._tracker.digest_for(req_id) if req_id is not None else None
+        record = self._tracker.registry.get(digest) if digest is not None else None
         if req_id is not None:
             self._tracker.pin(req_id)
         try:
-            return self._native.prepare_load(keys, req_context)
+            result = self._native.prepare_load(keys, req_context)
         except BaseException:
             if req_id is not None:
                 self._tracker.unpin(req_id)
             raise
+        if req_id is not None:
+            job = self._load_job(req_context)
+            self._load_pins.setdefault(job, deque()).append((digest, record, req_context))
+        return result
 
     def complete_load(self, keys, req_context):
         keys = tuple(keys)
@@ -348,7 +415,7 @@ class SessionAwareManager:
         self._record_load(keys, req_context)
         return result
 
-    def prepare_store(self, keys, req_context, *, trigger=None):
+    def prepare_store(self, keys, req_context, *, trigger=None, drain=False):
         """Forward the new keyword-only ``trigger: StoreTrigger``.
 
         vLLM ``1c6a23c`` always passes it as a keyword
@@ -356,9 +423,26 @@ class SessionAwareManager:
         signature, which is why the forward is conditional on introspection.
         """
         keys = tuple(keys)
+        kwargs = {}
         if self._native_store_trigger:
-            return self._native.prepare_store(keys, req_context, trigger=trigger)
-        return self._native.prepare_store(keys, req_context)
+            kwargs['trigger'] = trigger
+        if self._native_store_drain:
+            kwargs['drain'] = drain
+        elif drain:
+            raise ValueError('native offloading manager does not support draining stores')
+        result = self._native.prepare_store(keys, req_context, **kwargs)
+        if self._mode != 'off' and result is not None:
+            accepted = getattr(result, 'keys_to_store', None)
+            req_id = getattr(req_context, 'req_id', None)
+            if accepted and req_id is not None:
+                accepted = tuple(dict.fromkeys(accepted))
+                digest = self._tracker.digest_for(req_id)
+                record = self._tracker.registry.get(digest) if digest is not None else None
+                if digest is not None:
+                    self._tracker.registry.pin(digest)
+                job = self._store_job(req_context, accepted, trigger)
+                self._store_pins.setdefault(job, deque()).append((digest, record, req_context))
+        return result
 
     def complete_store(self, keys, req_context, *, trigger=None, success=True):
         keys = tuple(keys)
@@ -373,8 +457,7 @@ class SessionAwareManager:
             result = self._native.complete_store(keys, req_context)
         if self._mode == 'off':
             return result
-        if success:
-            self._record_store(keys, req_context)
+        self._record_store(keys, req_context, trigger=trigger, success=success)
         return result
 
     def on_step_end(self, context):
@@ -395,8 +478,9 @@ class SessionAwareManager:
             keys = tuple(getattr(transfer, 'keys', ()) or ())
             if getattr(transfer, 'trigger', None) is None:
                 self._record_load(keys, req_context, success=getattr(transfer, 'success', True))
-            elif getattr(transfer, 'success', True):
-                self._record_store(keys, req_context)
+            else:
+                self._record_store(keys, req_context, trigger=transfer.trigger,
+                                   success=getattr(transfer, 'success', True))
         return result
 
     def on_request_finished(self, req_context):
@@ -414,6 +498,87 @@ class SessionAwareManager:
                     self._finished[req_id] = digest
                     while len(self._finished) > FINISHED_DIGEST_LIMIT:
                         self._finished.pop(next(iter(self._finished)))
+
+    def observe_finished_blocks(self, req_id, kv_manager, block_groups):
+        """Observe still-bound GPU blocks; caller holds the native lock.
+
+        This is only an alias snapshot, not proof of exclusive ownership or
+        completed CPU transfer. It must never enable enforce by itself.
+        """
+        if self._mode != 'observe':
+            return 0
+        digest = self._tracker.digest_for(req_id) or self._finished.get(req_id)
+        record = self._tracker.registry.get(digest) if digest is not None else None
+        if record is None:
+            return 0
+        from .session_kv_capture import MAX_CLAIMS, capture_finished_blocks
+        capacity = self._tracker.registry.remaining_claim_capacity(MAX_CLAIMS)
+        claims = capture_finished_blocks(kv_manager, block_groups, self._skip_groups,
+                                         self._tracker.registry.generation, max_claims=capacity)
+        if claims:
+            self._tracker.registry.touch(digest, claims=claims, now=self._clock())
+        return len(claims)
+
+    def observe_finished_cpu_copies(self, req_id, scheduler, kv_manager):
+        """Count lock-scoped GPU/CPU mappings, without retaining them.
+
+        Caller holds native manager.lock and runs before request block release.
+        Counts are observation only and never authorize cache invalidation.
+        """
+        if self._mode != 'observe':
+            return 0
+        digest = self._tracker.digest_for(req_id) or self._finished.get(req_id)
+        if digest is None or self._tracker.registry.get(digest) is None:
+            return 0
+        from .session_kv_copy_observation import observe_complete_copies
+        result = observe_complete_copies(scheduler, self._native, kv_manager, req_id)
+        self._counters['observed_cpu_copy_chunks'] += len(result.chunks)
+        self._counters['cpu_copy_truncations'] += int(result.truncated)
+        return len(result.chunks)
+
+    def reset_cache(self):
+        """Invalidate observed claims whenever native cache reset is attempted."""
+        try:
+            return self._native.reset_cache()
+        finally:
+            self._tracker.registry.rotate(self._tracker.registry.generation + 1)
+            self._tracker.invalidate_all()
+            self._pending.clear()
+            self._finished.clear()
+            self._idle_observed.clear()
+
+    def _unobserved_deadlines(self):
+        candidates = self._tracker.registry.observable_deadlines()
+        live = {digest for digest, _revision, _deadline in candidates}
+        self._idle_observed = {digest: revision for digest, revision in self._idle_observed.items()
+                               if digest in live}
+        return tuple((digest, revision, deadline) for digest, revision, deadline in candidates
+                     if self._idle_observed.get(digest) != revision)
+
+    def observe_idle_timeout(self):
+        """Seconds to the next unseen idle observation; caller holds lock."""
+        if self._mode != 'observe':
+            return None
+        candidates = self._unobserved_deadlines()
+        if not candidates:
+            return None
+        return max(0.0, min(deadline for _, _, deadline in candidates) - self._clock())
+
+    def observe_idle_due(self):
+        """Record due observation counts without evicting; caller holds lock."""
+        if self._mode != 'observe':
+            return False
+        now = self._clock()
+        due = [(digest, revision) for digest, revision, deadline in self._unobserved_deadlines()
+               if deadline <= now]
+        for digest, revision in due:
+            self._idle_observed[digest] = revision
+        self._counters['observed_plans'] += len(due)
+        if due and (self._last_observe_log is None or now - self._last_observe_log >= 60):
+            logger.info('session KV observe: %d due plans, %d total', len(due), self._counters['observed_plans'])
+            self._last_observe_log = now
+            self._counters['observe_logs'] += 1
+        return True
 
     def on_schedule_end(self, context):
         result = self._native.on_schedule_end(context)

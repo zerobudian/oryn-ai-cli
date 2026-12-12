@@ -1,5 +1,13 @@
 # 逐会话 KV 生命周期：设计与实施边界（2026-11-21）
 
+> 2026-12-10 更新：CPU 状态机现在从 GPU 阶段实际结束时起算完整的 1800 秒 host 窗口；无压力、准时回收时为 T0+600 秒进入 host 阶段、T0+2400 秒到期。`enforce` 缺少真实 GPU/CPU 回收器时会拒绝启动。真实逐会话块归属、设备迁移和 GPU 实测仍未完成，默认全局代次策略并不提供这一合同。新锁定 vLLM `e6cb0014` 含 SM12x QSA NVFP4 KV 路径，取代下文历史版本对 SM12x 的否定判断。
+
+> 2026-12-11 更新：新增未接线的 CPU 逐键失效原语 `budian/session_kv_cpu.py`。它只接受固定哈希的原生 manager/LRU、调用方提供的独占归属判断，以及空闲、已就绪、无租约的块；调用方必须已持有原生锁。测试执行了从固定源码提取的 `_invalidate` 函数，但其 policy、chunk 和锁环境均为测试替身。这不代表真实 manager 集成、GPU 回收或空闲 sweep 已完成。
+
+> 新增 `budian/session_kv_gpu.py`：对 GPU 块校验完整别名快照、引用、未物化状态和调用方提供的独占归属/CPU 副本/传输保护判断，再调用固定哈希的 `BlockPool.evict_blocks`。显式 observe 模式使用外部 connector 在请求结束时采集 GPU 块快照，但只作观察；共享块完整归属、回收器绑定和空闲 sweep 仍未实现。CPU 测试使用上游方法主体和合成块，不能证明实际调度与传输时序。
+
+> observe 模式还在请求释放块前、native manager 锁内尝试观察 GPU 块到 CPU chunk 的映射。该观察按 group 和 `blocks_per_chunk` 校验完整块、前缀哈希、实时块表及 CPU ready 状态；任意传输、reset fence 或当前批次写入未完成时不报告副本。它只累加进程内计数，结果不能授权回收；如果请求结束时仍有传输在飞，完成后原始块表可能已经释放，该路径不会补报。固定 Qwen4 QSA 后端对 connector 的兼容性与 GPU 数据一致性仍未验证。
+
 > **当前目标模型：Qwen4-35B-A3B（2026-12-05）**。事实：`model_type=qwen4_moe`（text 侧 `qwen4_moe_text`），40 层 hybrid —— **30×Gated DeltaNet 线性注意力 + 10×Qwen Sparse Attention（QSA）**；256 experts / top-8 + 1 shared；原生 **1,048,576** 上下文；**1 层 MTP**（官方推荐 3 drafts + `index_share_for_mtp_iteration=true`）。权重：BF16 105.84 GiB（GPU 72.7 GB + host n-gram 41 GB）/ 官方 FP8 60.2 GB（GPU 39.7 GB + host 20.5 GB）。来源见 [Qwen4 模型事实](qwen4-model-facts.md)、[vLLM 支持取证](qwen4-vllm-support.md)、[四卡硬件矩阵](qwen4-hardware-matrix.md)。**旧模型数字只作历史，未实测项一律 `pending_verification`。**
 
 > 状态：**设计稿，未实现，未验收**。本文只定义合同、接口与测试计划；不包含新的运行时行为，也不声称 GPU→RAM→GPU 搬运已通过。
@@ -49,7 +57,7 @@
 T0  请求命中/写入 S 的 prefix → GPU 阶段计时重置
 T0+600s（GPU 空闲）→ 计划移除 S 的 GPU prefix hash；CPU 副本保留
    └ 命中 CPU 副本并回载 GPU → 回到 GPU 阶段，计时重置
-T0+1800s（CPU 空闲）→ 计划释放 S 的 CPU chunk
+T0+2400s（GPU 阶段结束后 CPU 空闲 1800s）→ 计划释放 S 的 CPU chunk
 压力事件 → 在安全点优先回收最旧的安全会话（可早于 TTL）
 ```
 
@@ -71,7 +79,7 @@ T0+1800s（CPU 空闲）→ 计划释放 S 的 CPU chunk
 3. **不重复释放**：释放是幂等的；同一块第二次释放只能是 no-op。
 4. **失败不推进**：任何上游错误都必须保持"仍到期"，并让准入继续按现有逻辑阻塞或降级。
 5. **不猜测布局**：只处理 connector 实际报告过的块；不对 attention/SWA/Mamba/MTP 的布局做假设。
-6. **ZDR**：注册表只保存摘要、块 ID、计时与计数；不保存 token、文本、内容哈希或图片特征。
+6. **ZDR**：会话原值、token、文本与图片特征不保存；offload key 和 observe 模式的 GPU 前缀哈希别名暂存在进程内存，可能关联内容，不能写入日志、指标或持久化。GPU 快照全局最多 32768 个块，每块最多 8 个别名，超限块不采集；reset 时失效，进程结束后消失。
 
 ## 4. 上游接口映射（固定 commit）
 
@@ -241,7 +249,7 @@ oryn_session_kv_sweep_seconds
 CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 
 1. 600s 边界：599 不回收，600 只出 GPU 计划。
-2. 1800s 边界：CPU 计划只在 GPU 阶段完成后产生。
+2. host 阶段满 1800s 后才生成 CPU 计划；准时回收时为 T0+2400s。
 3. 命中重置：一次成功命中后，两个 deadline 都重新开始。
 4. 活跃保护：`active_refs > 0` 与 `prepare_load` 保护窗内不出计划。
 5. 代次失效：旧 generation 的 claim 不产生任何上游调用。
@@ -251,7 +259,7 @@ CPU、确定性时钟、无 GPU（必须标注为 CPU 证据）：
 9. 块复用：block_id 被重新分配后，旧 claim 不误删新块。
 10. 压力：压力事件可早于 TTL，顺序为最旧安全会话优先。
 11. 注册表上限：超过 N 个会话时有界回收。
-12. ZDR：注册表/指标/日志中不出现会话原值或内容哈希。
+12. ZDR：会话原值不进入注册表；进程内保存的 offload key / 前缀哈希不出现在日志、指标或持久化。
 13. 与原生 manager 的 CPU 方法联测：用真实 `CPUOffloadingManager`/`BlockPool` 的 CPU 路径，mock 必须显式标记。
 14. 配置关闭：`cpu_kv_cache_gib=0` 或 `--no-kv-retention` 时行为与当前基线一致。
 15. 随机序列不变量：begin/finish/hit/touch/pin/unpin/expire/complete/rotate 的 20 组种子、每组 400 步，断言不产生活跃/阻塞/过期计划、计划与归属一致、代次一致；同种子可重放。

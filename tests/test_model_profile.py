@@ -5,13 +5,11 @@ summary) rely on: declared geometry, registry lookup and strict rejection of
 inconsistent declarations.  Nothing here asserts a measured speed or memory
 saving.
 """
-import copy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from budian import model_profile
 from budian.model_profile import (
     FULL_ATTENTION, LINEAR_ATTENTION, QWEN4_35B_A3B, TARGET_MODEL, describe,
     engine_support, for_model_type, for_repo_id, from_model_config, is_qwen4, resolve)

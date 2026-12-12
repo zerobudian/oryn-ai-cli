@@ -29,10 +29,12 @@ def main():
     tree = ast.parse(file.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AdaptiveVerificationManager')
     node = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'get_num_tokens')
-    scope = {'np': np}
+    group = SimpleNamespace(broadcast_object=lambda value, src=0: value)
+    scope = {'np': np, 'get_tp_group': lambda: group}
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(file), 'exec'), scope)
     original = scope['get_num_tokens']
     av_cpu.np = np
+    av_cpu.get_tp_group = lambda: group
     results = []
     for batch, steps in ((1, 1), (8, 1), (64, 1), (8, 4), (32, 8), (64, 32)):
         rng = np.random.default_rng(7)
@@ -91,7 +93,7 @@ def main():
     result = {'upstream_commit':spec['upstream_commit'], 'source_sha256':spec['original_sha256'],
               'numpy':np.__version__, 'results':results,
               'single_step_probability_operation_only':operation,
-              'scope':'actual pinned NumPy CPU selector with synthetic batch state; allocations/timing only; no CUDA/Metal/Oryn, GPU speedup, MTP quality or NVFP4 validation'}
+              'scope':'actual pinned NumPy CPU selector with synthetic batch state and single-rank broadcast; allocations/timing only; no CUDA/Metal/Oryn, GPU speedup, MTP quality or NVFP4 validation'}
     Path(args.output).parent.mkdir(parents=True,exist_ok=True)
     Path(args.output).write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(results))

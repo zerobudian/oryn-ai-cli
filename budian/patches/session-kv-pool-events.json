@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "upstream_commit": "e6cb0014d5d6295c3cd09dc73208b024e8937d7e",
+  "path": "vllm/v1/core/block_pool.py",
+  "original_sha256": "af268a97ef2420926dc5373ffb1c27385aed9b023028ae37e9ec489c1c7b5dce",
+  "patched_sha256": "5add45313c925f3f7c38d9d64e1de55d21f1446d32879472ff3688410f37761d",
+  "default_enabled": false,
+  "target": "Non-destructive GPU pool reuse, alias mutation and successful reset events; incomplete ownership cannot authorize eviction",
+  "replacements": [
+    {
+      "before": "    def get_new_blocks(self, num_blocks: int) -> list[KVCacheBlock]:\n",
+      "after": "    def oryn_set_ownership_observer(self, callback) -> None:\n        # Optional, scheduler-thread-only observer. It never owns pool state.\n        if callback is not None and not callable(callback):\n            raise TypeError(\"ownership observer must be callable or None\")\n        self._oryn_ownership_observer = callback\n\n    def _oryn_ownership_event(self, event, block=None) -> None:\n        callback = getattr(self, \"_oryn_ownership_observer\", None)\n        if callback is None:\n            return\n        try:\n            callback(event, block)\n        except Exception:\n            # Never alter native memory management because observation failed.\n            self._oryn_ownership_observer = None\n            logger.warning(\"session KV pool observation unavailable; scheduling continues\")\n\n    def get_new_blocks(self, num_blocks: int) -> list[KVCacheBlock]:\n"
+    },
+    {
+      "before": "        ret: list[KVCacheBlock] = self.free_block_queue.popleft_n(num_blocks)\n\n        if self._reuse_watchers:\n",
+      "after": "        ret: list[KVCacheBlock] = self.free_block_queue.popleft_n(num_blocks)\n\n        if getattr(self, \"_oryn_ownership_observer\", None) is not None:\n            for block in ret:\n                self._oryn_ownership_event(\"reuse\", block)\n\n        if self._reuse_watchers:\n"
+    },
+    {
+      "before": "        block.reset_hash()\n        return removed_hashes\n",
+      "after": "        block.reset_hash()\n        self._oryn_ownership_event(\"aliases\", block)\n        return removed_hashes\n"
+    },
+    {
+      "before": "        self.cached_block_hash_to_block.insert(block_hash_with_group_id, block)\n\n    def move_block_hashes(",
+      "after": "        self.cached_block_hash_to_block.insert(block_hash_with_group_id, block)\n        self._oryn_ownership_event(\"aliases\", block)\n\n    def move_block_hashes("
+    },
+    {
+      "before": "        # Remove all hashes so that no new blocks will hit. Clear in place: a\n",
+      "after": "        self._oryn_ownership_event(\"reset\")\n\n        # Remove all hashes so that no new blocks will hit. Clear in place: a\n"
+    }
+  ]
+}

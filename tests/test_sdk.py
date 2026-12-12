@@ -23,12 +23,12 @@ from budian.response_client import final_response, final_response_async, Respons
 class SDKTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_sdk_receives_constitution_in_chat_and_responses(self):
         self.config.system_prompt_enabled = True
+        self.config.model_identity = 'oryn'
         result = await self.sdk.chat.completions.create(model='budian', messages=[
             {'role': 'system', 'content': 'client fixture'}, {'role': 'user', 'content': 'hi'}])
         self.assertEqual(result.choices[0].message.content, 'hello')
         prompt = self.seen[-1]['messages'][0]['content']
-        self.assertIn('Oryn Behavioral Constitution', prompt)
-        self.assertRegex(prompt, r'Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC')
+        self.assertIn('你是 Qwen4-35B-A3B，知识库截止于 2026 年 5 月。', prompt)
         self.assertTrue(prompt.endswith('client fixture'))
         self.assertNotIn('CODEX_ONLY', prompt)
         response = await self.sdk.responses.create(model='budian', input='hi', instructions='responses fixture')

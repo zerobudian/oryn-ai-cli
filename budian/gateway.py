@@ -33,6 +33,11 @@ from . import anthropic_messages as anthropic
 
 def append_request_log(directory, body, lock):
     """Write one retained request without interleaving concurrent log records."""
+    # The gateway adds engine-only cache namespace and session metadata after
+    # validating the client payload. Retained requests must not persist those
+    # internal identifiers or the plaintext session header.
+    logged_body = {key: value for key, value in body.items()
+                   if key not in ('cache_salt', 'kv_transfer_params')}
     with lock:
         path = Path(directory) / "requests.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -44,7 +49,7 @@ def append_request_log(directory, body, lock):
             f = os.fdopen(fd, "a")
             fd = None
             with f:
-                f.write(json.dumps({"time": time.time(), "request": body}, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"time": time.time(), "request": logged_body}, ensure_ascii=False) + "\n")
         finally:
             if fd is not None:
                 os.close(fd)
@@ -628,7 +633,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                                 return error(str(exc), exc.status_code)
         elif not isinstance(body.get("prompt"), str) or "messages" in body:
             return error("completion requires a single prompt and no messages", 400)
-        if config.system_prompt_enabled:
+        if config.system_prompt_enabled and config.model_identity == 'oryn':
             server_prompt = render_system_prompt(config.system_prompt)
             if backend_path == '/v1/chat/completions':
                 inject_system_prompt(body['messages'], server_prompt)
@@ -776,7 +781,10 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                     params = body.get("kv_transfer_params")
                     if not isinstance(params, dict):
                         params = {}
-                    params[SESSION_KEY] = session
+                    # The engine only needs a stable opaque namespace. Keep
+                    # the client-provided header out of upstream request
+                    # state and out of engine diagnostics.
+                    params[SESSION_KEY] = body['cache_salt']
                     body["kv_transfer_params"] = params
             for message in body.get("messages", []):
                 if isinstance(message.get("content"), list):
@@ -921,7 +929,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
             return anthropic_error('token counting requires automatic tool choice', 400)
         if estimated_prompt(body, config.max_model_len).source.startswith('visual'):
             return anthropic_error('token counting supports text only', 400)
-        if config.system_prompt_enabled:
+        if config.system_prompt_enabled and config.model_identity == 'oryn':
             inject_system_prompt(body['messages'], render_system_prompt(config.system_prompt))
         result = await backend_token_count(body, client, config.admission_tokenize_timeout_seconds)
         if result is None:

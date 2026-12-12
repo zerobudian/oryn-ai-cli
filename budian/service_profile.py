@@ -5,7 +5,6 @@ from pathlib import Path
 
 from . import model_profile
 from .backends import selected
-from .config import CONTEXT_LIMIT
 from .hardware import profile_kv_geometry
 from .model import json_object
 from .modes import resource_policy
@@ -118,12 +117,12 @@ def profile(config):
             'model_profile': derived_profile, 'kv_geometry': kv_geometry,
             'engine_defaults': engine_defaults, 'engine_ready': engine_ready,
             'tokenizer_files_present': tokenizer_present, 'template_source': template['source'],
-            'protocol': protocol, 'system_prompt_enabled': config.system_prompt_enabled,
-            'system_prompt_source': 'server_config' if config.system_prompt_enabled else 'client_only',
+            'protocol': protocol, 'system_prompt_enabled': config.system_prompt_enabled and config.model_identity == 'oryn',
+            'system_prompt_source': 'server_config' if config.system_prompt_enabled and config.model_identity == 'oryn' else 'client_only',
             'sampling': {'temperature': config.temperature, 'top_p': config.top_p,
                          'default_output_tokens': config.max_output_tokens,
                          'source': 'server_defaults_client_overridable'},
-            'context': {'target_tokens': config.max_model_len, 'policy_ceiling_tokens': CONTEXT_LIMIT,
+            'context': {'target_tokens': config.max_model_len, 'policy_ceiling_tokens': config.max_model_len,
                         'auto_fit': config.auto_fit_context},
             'kv_dtype': config.kv_cache_dtype, 'vision_enabled': config.vision_enabled,
             'resources': resource_policy(config), 'warnings': warnings,

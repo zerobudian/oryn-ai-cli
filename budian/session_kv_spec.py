@@ -12,8 +12,9 @@ Enable through ``kv_connector_extra_config``:
       ...
     }
 
-Any failure while building the wrapper logs and returns the native CPU
-manager, so the server keeps starting with plain offloading behaviour.
+Observe-mode setup failures fall back to the native CPU manager. Enforce-mode
+failures abort startup so that a requested retention policy is never silently
+replaced with ordinary offloading.
 
 Hybrid models (Qwen4: 30 GDN layers + the PLE short_conv layer, both
 ``MambaSpec``; ``vllm/models/qwen4_exp/nvidia/model.py:1008-1022``) have
@@ -49,5 +50,8 @@ class SessionKVOffloadingSpec(CPUOffloadingSpec):
             return build_session_manager(native, self.extra_config, time.monotonic,
                                          secret=os.urandom(32), skip_groups=skip_groups)
         except Exception:
+            if self.extra_config.get('session_kv_mode') == 'enforce':
+                logger.exception('session KV enforce unavailable; refusing to start without eviction')
+                raise
             logger.exception('session KV manager disabled; falling back to the native CPU manager')
             return native

@@ -22,7 +22,7 @@ from pathlib import Path
 from .model import json_object
 
 QWEN4_MODEL_TYPES = ("qwen4_moe", "qwen4_moe_text")
-FOUR_BIT_FORMATS = ("INT4", "W4A16", "NVFP4", "MXFP4", "FP4")
+FOUR_BIT_FORMATS = ("INT4", "W4A16", "W4A4", "NVFP4", "MXFP4", "FP4")
 EIGHT_BIT_FORMATS = ("W8A8", "W8A16", "FP8_BLOCK", "FP8")
 # Checkpoint-packed formats that vLLM's native loaders / ModelOpt handle; the
 # rest are declarations we must not present as loadable.
@@ -88,27 +88,76 @@ def _components(quant):
     algo = algo.upper() if isinstance(algo, str) else None
     if algo:
         bits = 4 if "4" in algo else (8 if "8" in algo else None)
+        # NVFP4 alone describes the recipe, not the arithmetic selected by a
+        # mixed-precision per-layer dispatcher or a particular kernel.
+        activation_bits = (16 if 'W4A16' in algo else 8 if 'W4A8' in algo else
+                           4 if algo == 'NVFP4' else None)
+        # ModelOptNvFp4Config treats all-null activation groups as W4A16
+        # even when the global algorithm says NVFP4. Mixed widths cannot
+        # establish a uniform W4A4 route.
+        groups = quant.get("config_groups", recipe.get("config_groups"))
+        if algo == "NVFP4" and groups:
+            widths = set()
+            for group in groups.values() if isinstance(groups, dict) else ():
+                if not isinstance(group, dict):
+                    widths.add(None)
+                    continue
+                act = group.get("input_activations")
+                if act is None:
+                    widths.add(16)
+                elif (isinstance(act, dict) and act.get("type") == "float"
+                      and type(act.get("num_bits")) is int):
+                    widths.add(act["num_bits"])
+                else:
+                    widths.add(None)
+            activation_bits = next(iter(widths)) if len(widths) == 1 else None
         return {"quant_algo": algo, "bits": bits, "strategy": None, "group_size": None,
-                "activation_bits": None, "format": str(recipe.get("quant_format") or quant.get("format") or "")}
+                "activation_bits": activation_bits,
+                "format": str(recipe.get("quant_format") or quant.get("format") or "")}
     groups = quant.get("config_groups")
-    weights = activations = None
+    weights = None
+    selected_groups = []
     strategy = group_size = None
     if isinstance(groups, dict):
         for group in groups.values():
             if not isinstance(group, dict):
                 continue
             candidate = group.get("weights")
-            if isinstance(candidate, dict) and (weights is None or candidate.get("num_bits") == 4):
+            if not isinstance(candidate, dict):
+                continue
+            if weights is None or (weights.get("num_bits") != 4 and candidate.get("num_bits") == 4):
                 weights = candidate
+                selected_groups = [group]
                 strategy = candidate.get("strategy")
                 group_size = candidate.get("group_size")
-            if isinstance(group.get("input_activations"), dict):
-                activations = group["input_activations"]
+            elif candidate.get("num_bits") == weights.get("num_bits"):
+                selected_groups.append(group)
+                if (candidate.get("strategy"), candidate.get("group_size")) != (strategy, group_size):
+                    strategy = group_size = None
     bits = weights.get("num_bits") if isinstance(weights, dict) else None
-    activation_bits = activations.get("num_bits") if isinstance(activations, dict) else None
+    # Pair activations with the selected weight group. Combining the weights
+    # from one group with another group's activations invents a nonexistent
+    # quantization route for mixed-precision checkpoints.
+    activation_widths = set()
+    activation_types = set()
+    weight_types = set()
+    for group in selected_groups:
+        activations = group.get("input_activations")
+        width = 16 if activations is None else (
+            activations.get("num_bits") if isinstance(activations, dict) else None)
+        activation_widths.add(width if type(width) is int else None)
+        activation_kind = activations.get("type") if isinstance(activations, dict) else None
+        activation_types.add(activation_kind if isinstance(activation_kind, str) else None)
+        kind = group["weights"].get("type")
+        weight_types.add(kind if isinstance(kind, str) else None)
+    activation_bits = next(iter(activation_widths)) if len(activation_widths) == 1 else None
+    activation_type = next(iter(activation_types)) if len(activation_types) == 1 else None
+    weight_type = next(iter(weight_types)) if len(weight_types) == 1 else None
     return {"quant_algo": None, "bits": bits if type(bits) is int else None,
             "strategy": strategy, "group_size": group_size if type(group_size) is int else None,
             "activation_bits": activation_bits if type(activation_bits) is int else None,
+            "activation_type": activation_type,
+            "weight_type": weight_type,
             "format": str(quant.get("format") or "")}
 
 
@@ -117,17 +166,21 @@ def _classify_compressed_tensors(quant, components):
     bits = components["bits"]
     group_size = components["group_size"]
     strategy = components["strategy"]
-    if "nvfp4" in fmt or (bits == 4 and group_size == 16 and strategy == "tensor_group"):
+    weight_type = components.get("weight_type")
+    if weight_type == "float" and ("nvfp4" in fmt or (bits == 4 and group_size == 16 and strategy == "tensor_group")):
         return "NVFP4"
-    if "mxfp4" in fmt or (bits == 4 and group_size == 32 and strategy == "tensor_group"):
+    if weight_type == "float" and ("mxfp4" in fmt or (bits == 4 and group_size == 32 and strategy == "tensor_group")):
         return "MXFP4"
     if bits == 4:
         # A 4-bit weight group without an activation declaration is W4A16; an
         # explicitly 8-bit activation pair is W4A8 and NOT a 4-bit route.
-        if components["activation_bits"] in (None, 16):
+        if components["activation_bits"] == 16:
             return "W4A16"
         if components["activation_bits"] == 8:
             return "W4A8"
+        if (components["activation_bits"] == 4 and components.get("weight_type") == "int"
+                and components.get("activation_type") == "int"):
+            return "W4A4"
         return None
     if bits == 8:
         if components["activation_bits"] == 8:
@@ -176,6 +229,10 @@ def _classify(quant):
     bits = 4 if fmt in ("INT4", "W4A16", "W4A4", "NVFP4", "MXFP4", "FP4", "INT4_ONLINE") else 8
     return {"format": fmt, "method": method or "unknown", "bits": bits,
             "group_size": components["group_size"], "strategy": components["strategy"],
+            "activation_bits": (16 if method in ('awq', 'gptq') or fmt == 'W4A16'
+                                else None if method == 'compressed-tensors' and fmt == 'NVFP4'
+                                and components['activation_bits'] == 4 and components['activation_type'] != 'float'
+                                else components['activation_bits']),
             "online": method == "online" or fmt == "INT4_ONLINE"}
 
 
@@ -199,6 +256,7 @@ def declared(config):
     result = {
         "format": classified["format"], "method": classified["method"],
         "bits": classified["bits"], "group_size": classified["group_size"],
+        "activation_bits": classified["activation_bits"],
         "kernel_selection": "native_vllm_mixed_precision_dispatch",
         "verified": False,
         "note": "declared format only; vLLM must validate shapes, packing, scales, "
@@ -316,6 +374,9 @@ def four_bit_route(metadata, capability, *, tensor_parallel_size=1, expert_paral
     if fmt in ("AWQ", "GPTQ") or method in ("awq", "gptq"):
         return _route_result(False, "qwen4_exp_has_no_awq_gptq_adapter", pending=True,
                              route="unsupported", fmt=fmt, capability=capability)
+    if fmt == "W4A4":
+        return _route_result(False, "qwen4_int4_w4a4_kernel_not_available_in_pinned_engine",
+                             pending=True, route="unsupported", fmt=fmt, capability=capability)
     if fmt in EIGHT_BIT_FORMATS:
         # 8-bit fallback information only; not a 4-bit route.
         if family == "ada":
@@ -355,7 +416,7 @@ def four_bit_route(metadata, capability, *, tensor_parallel_size=1, expert_paral
             flags = _online_flags(metadata, "mxfp4")
         else:
             flags = []
-        flags += ["--moe-backend", "b12x", "--kv-cache-dtype", "fp8"]
+        flags += ["--moe-backend", "b12x", "--kv-cache-dtype", "nvfp4" if fmt == "NVFP4" else "fp8"]
         return _route_result(True, "qwen4_b12x_w4a16_w4a8_candidate_unverified", flags,
                              pending=True, route="b12x", fmt=fmt, capability=capability)
     if family == "sm90":
@@ -372,9 +433,9 @@ def four_bit_route(metadata, capability, *, tensor_parallel_size=1, expert_paral
                              route="standard_fusedmoe", fmt=fmt, capability=capability)
     # sm100
     if fmt == "NVFP4":
-        flags = ["--moe-backend", "deep_gemm_mega_moe", "--kv-cache-dtype", "nvfp4"]
-        return _route_result(True, "qwen4_megamoe_nvfp4_candidate_unverified", flags,
-                             pending=True, route="mega_moe", fmt=fmt, capability=capability)
+        flags = ["--kv-cache-dtype", "nvfp4"]
+        return _route_result(True, "qwen4_nvfp4_native_auto_candidate_unverified", flags,
+                             pending=True, route="nvfp4_auto", fmt=fmt, capability=capability)
     if fmt == "MXFP4":
         flags = _online_flags(metadata, "mxfp4")
         flags += ["--moe-backend", "deep_gemm_mega_moe", "--kv-cache-dtype", "nvfp4"]

@@ -69,7 +69,8 @@ class AVCpuTests(unittest.TestCase):
 
     def test_actual_upstream_budget_and_batch_plan_are_exactly_equal(self):
         baseline = upstream_method(original_source())
-        with patch.object(av_cpu, 'np', np):
+        group = SimpleNamespace(broadcast_object=lambda value, src=0: value)
+        with patch.object(av_cpu, 'np', np), patch.object(av_cpu, 'get_tp_group', lambda: group):
             for batch in (1, 4, 16, 64):
                 for steps in (1, 2, 4, 8, 32):
                     for seed in range(6):
@@ -81,6 +82,14 @@ class AVCpuTests(unittest.TestCase):
                             self.assertEqual(baseline(a, counts, drafts), av_cpu.get_num_tokens_cpu(b, counts, drafts))
                             self.assertEqual(a._batch_budget, b._batch_budget)
                             np.testing.assert_array_equal(a._stale_confidences[0].np, b._stale_confidences[0].np)
+
+    def test_budget_uses_broadcast_result(self):
+        instance = manager(4, 1)
+        group = SimpleNamespace(broadcast_object=lambda value, src=0: 0)
+        with patch.object(av_cpu, 'np', np), patch.object(av_cpu, 'get_tp_group', lambda: group):
+            av_cpu.get_num_tokens_cpu(instance, {str(i): 2 for i in range(4)},
+                                      {str(i): [1] for i in range(4)})
+        self.assertEqual(instance._batch_budget[2], 0)
 
     def test_single_step_elision_preserves_float64_values(self):
         rng = np.random.default_rng(9)
@@ -120,7 +129,8 @@ class AVCpuTests(unittest.TestCase):
             file = Path(directory)/'adaptive_verification.py'
             file.write_bytes(original_source())
             cls = type('Manager', (), {'get_num_tokens': upstream_method(original_source(), str(file))})
-            module = SimpleNamespace(__file__=str(file), np=np, AdaptiveVerificationManager=cls)
+            module = SimpleNamespace(__file__=str(file), np=np, AdaptiveVerificationManager=cls,
+                                     get_tp_group=lambda: None)
             with patch.dict('os.environ', {'ORYN_AV_CPU_COST_OPTIMIZATION':'1',
                                           'BUDIAN_RTX_COHORT_CAPABILITY':'12.0'}, clear=True), \
                     patch.object(av_cpu.importlib, 'import_module', return_value=module):

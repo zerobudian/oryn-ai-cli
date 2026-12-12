@@ -1,0 +1,53 @@
+--- a/vllm/v1/engine/core.py
++++ b/vllm/v1/engine/core.py
+@@ -1919,11 +1919,49 @@
+                     logger.debug("EngineCore waiting for work.")
+                     waited = True
+             block = self.process_input_queue_block
++            # Optional connector idle hook. Only an explicit connector with
++            # both methods changes queue waiting. The callback runs on the
++            # engine thread; it must hold the manager lock and recheck all
++            # session, ownership and transfer state before cache mutation.
++            connector = getattr(self.scheduler, "connector", None)
++            deadline = getattr(connector, "oryn_idle_timeout", None)
++            idle_callback = getattr(connector, "oryn_on_idle_timeout", None)
++            timeout = None
++            invoke_idle = False
++            if block and callable(deadline) and callable(idle_callback):
++                try:
++                    seconds = deadline()
++                except Exception:
++                    # Unknown deadline is not permission to evict. Wait for
++                    # new input or retry the probe after a bounded backoff.
++                    logger.error("Session KV idle deadline unavailable; retrying")
++                    timeout = 60.0
++                else:
++                    if type(seconds) in (int, float) and 0 <= seconds <= 3600:
++                        not_before = getattr(self, "_oryn_idle_retry_not_before", 0.0)
++                        timeout = max(1.0, seconds, not_before - time.monotonic())
++                        invoke_idle = True
+             try:
+                 with get_watch_dog().disable():
+-                    req = self.input_queue.get(block=block)
++                    if timeout is None:
++                        req = self.input_queue.get(block=block)
++                    else:
++                        req = self.input_queue.get(block=True, timeout=timeout)
+                 self._handle_client_request(*req)
+             except queue.Empty:
++                if (invoke_idle and self.is_running()
++                        and self.input_queue.empty()):
++                    try:
++                        completed = idle_callback()
++                    except Exception:
++                        completed = False
++                        logger.error("Session KV idle callback failed; retrying")
++                    if completed is True:
++                        self._oryn_idle_retry_not_before = 0.0
++                    else:
++                        # No confirmed sweep: retain state and avoid rapid
++                        # retries, but keep input and shutdown responsive.
++                        self._oryn_idle_retry_not_before = time.monotonic() + 60.0
+                 break
+             if not block:
+                 break

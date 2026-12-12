@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "upstream_commit": "1c6a23c270ec8278efe23a0bdec04487c4718e5a",
+  "upstream_commit": "e6cb0014d5d6295c3cd09dc73208b024e8937d7e",
   "path": "vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
-  "original_sha256": "2fd8fac1801dd8dca8cc55d488bb8ed6a21dbf4cdb999b5b95fbdf0e26eb6e0f",
-  "patched_sha256": "c40cd79c3ca5382da203a974e1d537242b6c52da5fd750acdd8e1be0d3dd7a8e",
+  "original_sha256": "aba547f48e0cc3518c0bf37f2c54794f45e5803bc5bf915263cda9e897fd35f9",
+  "patched_sha256": "77640823a4099b8875d2d33c1cfb8c441d912641d6909b6235c887f59a63e62d",
   "default_enabled": false,
   "target": "CPU cost-selection arithmetic only; automatic method binding reserved for all-SM120 adaptive MTP cohort",
   "replacements": [

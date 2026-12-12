@@ -1,0 +1,62 @@
+--- a/vllm/v1/core/block_pool.py
++++ b/vllm/v1/core/block_pool.py
+@@ -639,6 +639,7 @@
+             ):
+                 removed_hashes.append(block_hash)
+         block.reset_hash()
++        self._oryn_ownership_event("aliases", block)
+         return removed_hashes
+ 
+     def _emit_block_removed_events(
+@@ -677,6 +678,7 @@
+                 block_hash_with_group_id
+             )
+         self.cached_block_hash_to_block.insert(block_hash_with_group_id, block)
++        self._oryn_ownership_event("aliases", block)
+ 
+     def move_block_hashes(
+         self,
+@@ -699,6 +701,23 @@
+         if moved_hashes:
+             self._unmaterialized_block_ids.add(dst_block.block_id)
+ 
++    def oryn_set_ownership_observer(self, callback) -> None:
++        # Optional, scheduler-thread-only observer. It never owns pool state.
++        if callback is not None and not callable(callback):
++            raise TypeError("ownership observer must be callable or None")
++        self._oryn_ownership_observer = callback
++
++    def _oryn_ownership_event(self, event, block=None) -> None:
++        callback = getattr(self, "_oryn_ownership_observer", None)
++        if callback is None:
++            return
++        try:
++            callback(event, block)
++        except Exception:
++            # Never alter native memory management because observation failed.
++            self._oryn_ownership_observer = None
++            logger.warning("session KV pool observation unavailable; scheduling continues")
++
+     def get_new_blocks(self, num_blocks: int) -> list[KVCacheBlock]:
+         """Get new blocks from the free block pool.
+ 
+@@ -715,6 +734,10 @@
+             raise ValueError(f"Cannot get {num_blocks} free blocks from the pool")
+ 
+         ret: list[KVCacheBlock] = self.free_block_queue.popleft_n(num_blocks)
++
++        if getattr(self, "_oryn_ownership_observer", None) is not None:
++            for block in ret:
++                self._oryn_ownership_event("reuse", block)
+ 
+         if self._reuse_watchers:
+             self._notify_reuse(ret)
+@@ -912,6 +935,8 @@
+             )
+             return False
+ 
++        self._oryn_ownership_event("reset")
++
+         # Remove all hashes so that no new blocks will hit. Clear in place: a
+         # new map created after the startup gc.freeze() would not be frozen.
+         self.cached_block_hash_to_block.clear()

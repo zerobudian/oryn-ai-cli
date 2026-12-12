@@ -30,7 +30,16 @@ def serve(args):
     fresh = not path.exists()
     if fresh:
         path.parent.mkdir(parents=True, exist_ok=True)
-        Config().save(path)
+        initial = Config()
+        # Persist fresh vLLM defaults before any fetch or preflight can fail.
+        # Otherwise the retry sees an existing file and silently falls back to
+        # the dataclass's legacy fixed 32K context instead of adaptive 384K.
+        requested_backend = args.backend or initial.inference_backend
+        initial.inference_backend = requested_backend
+        if selected(initial) == 'vllm':
+            initial.max_model_len, initial.auto_fit_context = CONTEXT_LIMIT, True
+        initial.inference_backend = 'auto'
+        initial.save(path)
     config = load(path)
     for argument, field in (("host", "host"), ("port", "port"), ("backend_port", "backend_port"),
                             ("served_model_name", "served_model_name"), ("dtype", "activation_dtype"),
@@ -65,6 +74,10 @@ def serve(args):
             setattr(config.repository, field, getattr(args, argument))
     model = args.model_option or args.model
     if model:
+        # An explicit replacement is custom unless the operator identifies it
+        # as Oryn in the same invocation; do not carry an old identity forward.
+        if args.model_identity is None:
+            config.model_identity = 'custom'
         local = Path(model).expanduser()
         provider = args.provider or ("local" if local.is_dir() or model.startswith(("/", ".", "~")) else
                                      ("modelscope" if model.startswith("https://modelscope.cn/") else "auto"))
@@ -103,20 +116,15 @@ def serve(args):
         limit = inspect_model(config.repository.path)["text_config"].get("max_position_embeddings")
         if type(limit) is int and limit > 0:
             target = CONTEXT_LIMIT
-            if config.auto_fit_context:
-                # A declared target (Qwen4: 1,048,576) raises the auto-fit
-                # target; the argv still asks the engine for -1.  Profiles
-                # without a declared native context keep the historical 264K.
-                declared = runtime_profile(config)
-                if declared is not None and declared.native_context:
-                    target = declared.native_context
-            else:
+            if not config.auto_fit_context:
                 target = config.max_model_len
             config.max_model_len = min(target, limit)
     if args.api_key:
         os.environ[config.api_key_env] = args.api_key
     if args.system_prompt_enabled is not None:
         config.system_prompt_enabled = args.system_prompt_enabled
+    if args.model_identity is not None:
+        config.model_identity = args.model_identity
     config.validate()
     result = preflight(config)
     if not result["ready"]:
@@ -276,6 +284,8 @@ def main():
     server.add_argument("--host")
     server.add_argument('--backend', choices=['auto', 'vllm', 'mlx'])
     server.add_argument('--mode', choices=['standard', 'ultra'])
+    server.add_argument('--model-identity', choices=['oryn', 'custom'], default=None,
+                        help='identify Oryn weights explicitly; custom models receive no Oryn injection')
     server.add_argument('--system-prompt', dest='system_prompt_enabled', action=argparse.BooleanOptionalAction,
                         default=None, help='enable or disable the server constitutional injection')
     server.add_argument('--enable-vision', dest='vision_enabled', action=argparse.BooleanOptionalAction, default=None)
@@ -421,6 +431,8 @@ def main():
                 setattr(obj, parts[-1], value)
                 if obj is config.repository and changed:
                     field = parts[-1]
+                    if field in {'path', 'repo_id', 'revision', 'provider', 'modelscope_repo_id', 'modelscope_revision'}:
+                        config.model_identity = 'custom'
                     if field == "repo_id":
                         # A newly selected remote model must not silently serve
                         # the old downloaded directory or inherit its provenance.

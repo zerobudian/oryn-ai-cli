@@ -71,6 +71,8 @@ def native_loading(directory, config=None):
         return None
     algo = recipe.get("quant_algo")
     algo = algo.upper() if isinstance(algo, str) else None
+    mixed = bool(isinstance(method, str) and method.startswith('modelopt')
+                 and (method == 'modelopt_mixed' or algo == 'MIXED_PRECISION'))
     from . import int4  # lazy: int4 reuses json_object from this module
     if not int4.is_qwen4(config):
         # Original behaviour for non-Qwen4 checkpoints: only NVFP4 exports that
@@ -110,9 +112,20 @@ def native_loading(directory, config=None):
     classification = quant
     if isinstance(recipe, dict) and recipe is not quant:
         classification = dict(recipe)
+        if "config_groups" in quant:
+            classification["config_groups"] = quant["config_groups"]
         if method:
             classification["quant_method"] = method
     classified = int4.classify(classification)
+    if classified is None and mixed:
+        # A sidecar-only mixed export needs the loader hint even though its
+        # global recipe is MIXED_PRECISION. Accept it only when the per-layer
+        # declarations cover all routed experts with NVFP4 consistently.
+        from .model_profile import resolve as resolve_profile
+        from .optimization import _mixed_modelopt_expert_format
+        profile = resolve_profile(config)
+        if profile is not None and _mixed_modelopt_expert_format(root, profile) == 'NVFP4':
+            classified = {'format': 'NVFP4', 'activation_bits': 4}
     details = {"source": source, "ple_embedding_dtype": int4.ple_embedding_dtype(config),
                "qwen4_modules": int4.module_summary(quant), "pending_verification": True,
                "validation_scope": "excluded"}
@@ -131,6 +144,7 @@ def native_loading(directory, config=None):
     elif fmt == "NVFP4" and method == "compressed-tensors":
         loader = "compressed-tensors"
     accepted = {"format": fmt, "loader": loader,
+                "activation_bits": classified['activation_bits'],
                 "explicit_loader_required": loader is not None and not embedded,
                 "supported": True, "reason": "declared_native_format_pending_gpu_validation",
                 "status": "reserved_unverified"}
@@ -277,6 +291,7 @@ def inspect_model(directory, full_hash=False, *, include_fingerprint=True):
         "path": str(root), "fingerprint": fingerprint, "full_hash": full_hash,
         "architectures": config.get("architectures", []),
         "model_type": config.get("model_type"), "text_config": text_config,
+        "ple_embedding_dtype": text_config.get("ple_embedding_dtype", config.get("ple_embedding_dtype")),
         "vision_config": config.get("vision_config"), "mtp_config": text_config.get("mtp"),
         "quantization_config": config.get("quantization_config", text_config.get("quantization_config")),
         "native_loading": native_loading(root, config),

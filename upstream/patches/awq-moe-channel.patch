@@ -1,9 +1,9 @@
 --- a/vllm/model_executor/layers/quantization/auto_awq.py
 +++ b/vllm/model_executor/layers/quantization/auto_awq.py
-@@ -554,10 +554,15 @@
+@@ -565,10 +565,15 @@
+         params_dtype: torch.dtype,
          **extra_weight_attrs,
      ):
-         layer.input_dtype = self.input_dtype
 +        strategy = (
 +            FusedMoeWeightScaleSupported.CHANNEL.value
 +            if self.quant_config.group_size == -1
@@ -17,7 +17,7 @@
              }
          )
  
-@@ -587,8 +592,11 @@
+@@ -598,8 +603,11 @@
          layer.register_parameter("w2_qweight", w2_qweight)
          set_weight_attrs(w2_qweight, extra_weight_attrs)
  

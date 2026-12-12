@@ -1,6 +1,6 @@
 --- a/vllm/model_executor/layers/quantization/auto_awq.py
 +++ b/vllm/model_executor/layers/quantization/auto_awq.py
-@@ -89,6 +89,27 @@
+@@ -91,6 +91,27 @@
          layer.register_parameter(name, Parameter(value, requires_grad=False))
  
  
@@ -28,7 +28,7 @@
  def _convert_awq_to_standard_format(
      layer: torch.nn.Module,
      w_q_name: str,
-@@ -115,16 +136,24 @@
+@@ -117,16 +138,24 @@
      K, N_packed = qw.shape
      N = N_packed * pack_factor
  

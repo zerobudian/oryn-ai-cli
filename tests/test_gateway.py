@@ -20,7 +20,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.env = patch.dict(os.environ, {"BUDIAN_API_KEY": "test-key"})
         self.env.start()
         # Preserve the old static path as an explicit compatibility baseline.
-        self.config = Config(state_dir=self.temp.name, adaptive_admission=False, system_prompt_enabled=False)
+        self.config = Config(state_dir=self.temp.name, adaptive_admission=False, system_prompt_enabled=False, model_identity='oryn')
         self.seen = []
         async def handler(request):
             self.seen.append(request)
@@ -46,7 +46,14 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                                           json={'messages': [{'role': 'user', 'content': 'x'}]},
                                           headers={'X-Budian-Session': 'sess-1'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(self.seen[-1].content)['kv_transfer_params'], {SESSION_KEY: 'sess-1'})
+        upstream = json.loads(self.seen[-1].content)
+        opaque = upstream['kv_transfer_params'][SESSION_KEY]
+        self.assertEqual(opaque, upstream['cache_salt'])
+        self.assertNotEqual(opaque, 'sess-1')
+        await self.client.post('/v1/chat/completions',
+                               json={'messages': [{'role': 'user', 'content': 'x'}]},
+                               headers={'X-Budian-Session': 'sess-1'})
+        self.assertEqual(json.loads(self.seen[-1].content)['kv_transfer_params'][SESSION_KEY], opaque)
         response = await self.client.post('/v1/chat/completions',
                                           json={'messages': [{'role': 'user', 'content': 'x'}]})
         self.assertEqual(response.status_code, 200)
@@ -78,13 +85,13 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/v1/chat/completions', json={'messages': client_messages})
         self.assertEqual(response.status_code, 200)
         messages = json.loads(self.seen[-1].content)['messages']
-        self.assertRegex(messages[0]['content'], r'^Current UTC time: \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\nserver instructions\n\nclient instructions$')
+        self.assertEqual(messages[0]['content'], 'server instructions\n\nclient instructions')
         self.assertEqual(messages[1], client_messages[1])
         response = await self.client.post('/v1/chat/completions', json={'messages': [{'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
         system = json.loads(self.seen[-1].content)['messages'][0]
         self.assertEqual(system['role'], 'system')
-        self.assertTrue(system['content'].endswith('\n\nserver instructions'))
+        self.assertEqual(system['content'], 'server instructions')
         response = await self.client.post('/v1/completions', json={'prompt': 'raw prompt'})
         self.assertEqual(response.status_code, 200)
         raw = json.loads(self.seen[-1].content)
@@ -100,7 +107,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             {'role': 'user', 'content': 'hi'}]})
         self.assertEqual(response.status_code, 200)
         content = json.loads(self.seen[-1].content)['messages'][0]['content']
-        self.assertTrue(content[0]['text'].endswith('\n\nserver'))
+        self.assertEqual(content[0]['text'], 'server')
         self.assertEqual(content[1], {'type': 'text', 'text': 'client'})
 
     async def test_injected_prompt_is_included_in_backend_token_budget(self):
@@ -304,6 +311,24 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         p = Path(self.temp.name) / "requests.jsonl"
         self.assertIn("explicit log fixture", p.read_text())
         self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+
+    async def test_retained_content_excludes_internal_session_metadata(self):
+        self.config.retention = 'data_retention'
+        self.config.cpu_kv_cache_gib = 8
+        self.config.session_kv_mode = 'observe'
+        response = await self.client.post('/v1/chat/completions',
+            json={'messages': [{'role': 'user', 'content': 'retained fixture'}]},
+            headers={'X-Budian-Session': 'private-session-header'})
+        self.assertEqual(response.status_code, 200)
+        upstream = json.loads(self.seen[-1].content)
+        self.assertNotEqual(upstream['kv_transfer_params'][SESSION_KEY], 'private-session-header')
+        self.assertEqual(upstream['kv_transfer_params'][SESSION_KEY], upstream['cache_salt'])
+        logged = (Path(self.temp.name) / 'requests.jsonl').read_text()
+        self.assertIn('retained fixture', logged)
+        self.assertNotIn('private-session-header', logged)
+        record = json.loads(logged)['request']
+        self.assertNotIn('cache_salt', record)
+        self.assertNotIn('kv_transfer_params', record)
 
     async def test_slow_retention_write_does_not_block_loop_or_release_cancelled_slot_early(self):
         self.config.retention = 'data_retention'
@@ -510,6 +535,23 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.status_code, 400)
         self.assertEqual(self.seen, [])
         self.assertEqual((await self.post()).status_code, 200)
+
+
+class VllmSessionContractTests(unittest.TestCase):
+    def test_pinned_engine_passes_gateway_session_params_to_offload_manager(self):
+        root = Path(os.environ.get('VLLM_NEW_SNAPSHOT', '/workspace/vllm-current')) / 'vllm'
+        paths = [root / 'entrypoints/openai/chat_completion/protocol.py',
+                 root / 'entrypoints/openai/completion/protocol.py',
+                 root / 'v1/request.py',
+                 root / 'distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py']
+        if not all(path.is_file() for path in paths):
+            self.skipTest('pinned vLLM source snapshot is unavailable')
+        chat, completion, request, scheduler = (path.read_text() for path in paths)
+        for protocol in (chat, completion):
+            self.assertIn('extra_args["kv_transfer_params"] = self.kv_transfer_params', protocol)
+        self.assertIn('self.kv_transfer_params = sampling_params.extra_args.get(', request)
+        self.assertIn('kv_transfer_params=params,', scheduler)
+        self.assertIn('params = req.kv_transfer_params', scheduler)
 
 
 if __name__ == "__main__":

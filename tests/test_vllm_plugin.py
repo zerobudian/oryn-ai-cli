@@ -141,6 +141,48 @@ class QuantizationMetadataTests(unittest.TestCase):
         self.assertIsNone(checkpoint(""))
         self.assertIsNone(checkpoint("/definitely/missing"))
 
+    def test_mixed_precision_groups_keep_weight_activation_pairs(self):
+        from budian.int4 import classify
+        w4 = {"weights": {"type": "int", "num_bits": 4, "strategy": "group", "group_size": 128},
+              "input_activations": None}
+        w8 = {"weights": {"type": "int", "num_bits": 8},
+              "input_activations": {"type": "int", "num_bits": 8}}
+        for groups in ({"w4": w4, "w8": w8}, {"w8": w8, "w4": w4}):
+            result = classify({"quant_method": "compressed-tensors", "config_groups": groups})
+            self.assertEqual((result["format"], result["activation_bits"]), ("W4A16", 16))
+
+    def test_mixed_four_bit_activation_widths_do_not_invent_one_recipe(self):
+        from budian.int4 import classify
+        weight = {"type": "int", "num_bits": 4, "strategy": "group", "group_size": 128}
+        groups = {"a16": {"weights": weight, "input_activations": None},
+                  "a4": {"weights": weight, "input_activations": {"num_bits": 4}}}
+        self.assertIsNone(classify({"quant_method": "compressed-tensors", "config_groups": groups}))
+
+    def test_int4_w4a4_is_declared_but_not_claimed_as_a_supported_qwen4_route(self):
+        from budian.int4 import classify, four_bit_route
+        quant = {"quant_method": "compressed-tensors", "config_groups": {
+            "experts": {"weights": {"type": "int", "num_bits": 4, "strategy": "group", "group_size": 128},
+                        "input_activations": {"type": "int", "num_bits": 4}}}}
+        metadata = classify(quant)
+        self.assertEqual((metadata["format"], metadata["activation_bits"]), ("W4A4", 4))
+        route = four_bit_route(metadata, "8.9")
+        self.assertFalse(route["supported"])
+        self.assertEqual(route["reason"], "qwen4_int4_w4a4_kernel_not_available_in_pinned_engine")
+
+    def test_four_bit_float_activation_is_not_misclassified_as_integer_w4a4(self):
+        from budian.int4 import classify
+        quant = {"quant_method": "compressed-tensors", "config_groups": {
+            "experts": {"weights": {"type": "int", "num_bits": 4, "strategy": "group", "group_size": 128},
+                        "input_activations": {"type": "float", "num_bits": 4}}}}
+        self.assertIsNone(classify(quant))
+
+    def test_integer_group16_weights_are_not_misclassified_as_nvfp4(self):
+        from budian.int4 import classify
+        quant = {"quant_method": "compressed-tensors", "config_groups": {
+            "experts": {"weights": {"type": "int", "num_bits": 4, "strategy": "tensor_group", "group_size": 16},
+                        "input_activations": {"type": "int", "num_bits": 4}}}}
+        self.assertEqual(classify(quant)["format"], "W4A4")
+
 
 class FourBitRouteTests(unittest.TestCase):
     def route(self, fmt, capability, *, method=None, **kwargs):
@@ -169,7 +211,7 @@ class FourBitRouteTests(unittest.TestCase):
         self.assertEqual(value["route"], "b12x")
         self.assertIn("--moe-backend", value["engine_flags"])
         self.assertEqual(value["engine_flags"][value["engine_flags"].index("--moe-backend") + 1], "b12x")
-        self.assertEqual(value["engine_flags"][-2:], ["--kv-cache-dtype", "fp8"])
+        self.assertEqual(value["engine_flags"][-2:], ["--kv-cache-dtype", "nvfp4"])
         for kwargs in ({"tensor_parallel_size": 2}, {"expert_parallel": True}):
             rejected = self.route("NVFP4", "12.0", method="modelopt", **kwargs)
             self.assertFalse(rejected["supported"])
@@ -187,7 +229,8 @@ class FourBitRouteTests(unittest.TestCase):
         self.assertEqual(no_nvfp4["reason"], "mega_moe_sm90_supports_mxfp4_and_block_fp8_only")
         sm100 = self.route("NVFP4", "10.0", method="modelopt")
         self.assertTrue(sm100["supported"])
-        self.assertIn("deep_gemm_mega_moe", sm100["engine_flags"])
+        self.assertEqual(sm100["route"], "nvfp4_auto")
+        self.assertNotIn("deep_gemm_mega_moe", sm100["engine_flags"])
         self.assertIn("nvfp4", sm100["engine_flags"])
 
     def test_unavailable_or_unsupported_routes_are_named_not_guessed(self):

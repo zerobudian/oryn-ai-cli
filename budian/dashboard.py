@@ -14,7 +14,7 @@ import time
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
-from .config import CONTEXT_LIMIT, finite_number
+from .config import CONTEXT_LIMIT, NATIVE_CONTEXT_CEILING, finite_number
 from .performance import append_snapshot
 from .credentials import api_key
 
@@ -62,7 +62,7 @@ def supervisor_state(config):
         context = raw.get('context')
         if isinstance(context, dict):
             result['context'] = {field: value for field in ('target_tokens', 'effective_tokens')
-                                 if type(value := context.get(field)) is int and 0 < value <= CONTEXT_LIMIT}
+                                 if type(value := context.get(field)) is int and 0 < value <= NATIVE_CONTEXT_CEILING}
             reason = context.get('reason')
             if isinstance(reason, str) and reason in REASONS:
                 result['context']['reason'] = reason

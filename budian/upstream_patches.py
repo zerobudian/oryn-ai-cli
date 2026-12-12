@@ -10,7 +10,8 @@ import tempfile
 
 
 def manifest(name='mtp-sm120'):
-    if name not in {'mtp-sm120', 'av-cpu-costs', 'awq-sm89-chunked', 'awq-moe-channel'}:
+    if name not in {'mtp-sm120', 'av-cpu-costs', 'awq-sm89-chunked', 'awq-moe-channel', 'session-kv-idle-wakeup',
+                    'session-kv-ownership-events', 'session-kv-pool-events'}:
         raise ValueError('unknown upstream patch name')
     return json.loads((Path(__file__).parent / f'patches/{name}.json').read_text())
 

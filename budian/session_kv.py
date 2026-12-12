@@ -8,7 +8,8 @@ Invariants (see docs/session-kv-lifecycle.md):
   * active references and load/store windows are never planned for eviction;
   * claims from an older generation are dropped, never acted on;
   * a failed eviction keeps the record due instead of advancing its clock;
-  * no plaintext session value, token or content hash is stored.
+  * no plaintext session value or token is stored; optional prefix-hash alias
+    snapshots are memory-only and excluded from repr, metrics and logs.
 """
 from dataclasses import dataclass, field
 import math
@@ -31,17 +32,20 @@ def _finite(name, value):
 class BlockClaim:
     """A physical block reported by the connector.
 
-    The pinned ``BlockPool.evict_blocks`` removes every alias of a block id,
-    so no per-alias bookkeeping is needed here.
+    The optional snapshot captures all aliases at observation time. It is
+    retained only in memory and must never be emitted in logs or metrics.
     """
     block_id: int
     generation: int
+    aliases: frozenset = field(default_factory=frozenset, repr=False)
 
     def __post_init__(self):
         if type(self.block_id) is not int or self.block_id < 0:
             raise ValueError('block_id must be a non-negative integer')
         if type(self.generation) is not int or self.generation < 0:
             raise ValueError('generation must be a non-negative integer')
+        if not isinstance(self.aliases, frozenset):
+            raise ValueError('aliases must be an immutable snapshot')
 
 
 @dataclass
@@ -58,6 +62,7 @@ class SessionRecord:
     cpu_deadline: float = 0.0
     fail_count: int = 0
     blocked: bool = False
+    revision: int = 0
 
     @property
     def busy(self):
@@ -72,6 +77,7 @@ class EvictionPlan:
     block_ids: tuple = ()
     keys: tuple = ()
     reason: str = 'idle'
+    revision: int = 0
 
 
 class SessionKVRegistry:
@@ -96,6 +102,7 @@ class SessionKVRegistry:
         self._limit = limit
         self._generation = generation
         self._records = {}
+        self._revision = 0
         self._next_deadline = float('inf')
         self._expired = 0
         self._blocked = 0
@@ -105,6 +112,19 @@ class SessionKVRegistry:
     @property
     def generation(self):
         return self._generation
+
+    def _bump(self, record):
+        # Registry-wide monotonic revisions also distinguish a forgotten and
+        # subsequently recreated session with the same digest and generation.
+        self._revision += 1
+        record.revision = self._revision
+
+    def plan_is_current(self, plan):
+        """Recheck a planned eviction while holding the scheduler's state lock."""
+        record = self._records.get(plan.digest)
+        return bool(record is not None and not record.busy and not record.blocked
+                    and plan.generation == self._generation == record.generation
+                    and record.phase == plan.layer and record.revision == plan.revision)
 
     def _advance(self, record):
         """Lower the cached earliest deadline; never moves it later."""
@@ -144,6 +164,32 @@ class SessionKVRegistry:
     def get(self, digest):
         return self._records.get(digest)
 
+    def observable_deadlines(self):
+        """Snapshot idle plans for observation; no cache state is changed.
+
+        The caller must hold the same lock used for the registry. Records
+        without a real GPU claim or CPU key cannot produce a plan.
+        """
+        result = []
+        for record in self._records.values():
+            if record.busy or record.blocked or record.generation != self._generation:
+                continue
+            if record.phase == 'gpu' and any(
+                    claim.generation == self._generation for claim in record.claims.values()):
+                deadline = record.gpu_deadline
+            elif record.phase == 'cpu' and record.offload_keys:
+                deadline = record.cpu_deadline
+            else:
+                continue
+            result.append((record.digest, record.revision, deadline))
+        return tuple(result)
+
+    def remaining_claim_capacity(self, limit):
+        """Bound all sessions' in-memory GPU alias snapshots together."""
+        if type(limit) is not int or limit < 0:
+            raise ValueError('claim capacity must be a non-negative integer')
+        return max(0, limit - sum(len(record.claims) for record in self._records.values()))
+
     def begin(self, digest, now=None):
         """Start a request. Returns the record so callers can read deadlines."""
         digest = self._digest(digest)
@@ -165,6 +211,7 @@ class SessionKVRegistry:
             record.fail_count = 0
             self._expired = max(0, self._expired - 1)
         record.active_refs += 1
+        self._bump(record)
         if record.active_refs == 1:
             self._advance(record)
         return record
@@ -175,23 +222,32 @@ class SessionKVRegistry:
         if record is None:
             return
         record.active_refs = max(0, record.active_refs - 1)
+        self._bump(record)
         if record.active_refs == 0 and record.pins == 0 and record.phase != 'expired':
             now = self._now(now)
-            record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
+            if record.phase == 'cpu':
+                record.cpu_deadline = max(record.last_hit, now) + self._host_seconds
+            else:
+                record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
             self._advance(record)
 
     def pin(self, digest):
         record = self._records.get(digest)
         if record is not None:
             record.pins += 1
+            self._bump(record)
 
     def unpin(self, digest, now=None):
         record = self._records.get(digest)
         if record is not None:
             record.pins = max(0, record.pins - 1)
+            self._bump(record)
             if record.pins == 0 and record.active_refs == 0 and record.phase != 'expired':
                 now = self._now(now)
-                record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
+                if record.phase == 'cpu':
+                    record.cpu_deadline = max(record.last_hit, now) + self._host_seconds
+                else:
+                    record.gpu_deadline = max(record.last_hit, now) + self._gpu_seconds
                 self._advance(record)
 
     def _merge(self, record, claims, keys):
@@ -232,6 +288,7 @@ class SessionKVRegistry:
         if record.claims or record.offload_keys:
             record.phase = 'gpu'
         record.fail_count = 0
+        self._bump(record)
         self._advance(record)
         return record
 
@@ -253,6 +310,7 @@ class SessionKVRegistry:
         if record.claims or record.offload_keys:
             record.phase = 'gpu'
         record.fail_count = 0
+        self._bump(record)
         self._advance(record)
         return record
 
@@ -272,6 +330,7 @@ class SessionKVRegistry:
         record.gpu_deadline = now + self._gpu_seconds
         record.cpu_deadline = now + self._host_seconds
         record.fail_count = 0
+        self._bump(record)
         return record
 
     def expire(self, now=None, pressure=False, plan_only=False):
@@ -318,22 +377,25 @@ class SessionKVRegistry:
                     if plan_only:
                         continue
                     record.phase = 'cpu'
+                    self._bump(record)
                     record.gpu_deadline = now
+                    record.cpu_deadline = now + self._host_seconds
                     continue
                 due.append(EvictionPlan(digest=record.digest, layer='gpu',
                                         generation=self._generation, block_ids=ids,
-                                        reason='pressure' if pressure else 'idle'))
+                                        reason='pressure' if pressure else 'idle', revision=record.revision))
             else:
                 if not record.offload_keys:
                     if plan_only:
                         continue
                     record.phase = 'expired'
+                    self._bump(record)
                     self._expired += 1
                     continue
                 due.append(EvictionPlan(digest=record.digest, layer='cpu',
                                         generation=self._generation,
                                         keys=tuple(record.offload_keys),
-                                        reason='pressure' if pressure else 'idle'))
+                                        reason='pressure' if pressure else 'idle', revision=record.revision))
         due.sort(key=lambda plan: (self._records[plan.digest].last_hit, plan.digest))
         overflow = len(self._records) - self._blocked - self._limit
         if overflow > 0:
@@ -347,7 +409,7 @@ class SessionKVRegistry:
                            if record.phase == 'gpu' else {'keys': tuple(record.offload_keys)})
                 due.append(EvictionPlan(digest=record.digest, layer=record.phase,
                                         generation=self._generation,
-                                        reason='overflow', **payload))
+                                        reason='overflow', revision=record.revision, **payload))
         if not plan_only:
             self._recompute_deadline()
         return due
@@ -371,8 +433,11 @@ class SessionKVRegistry:
         if plan.generation != self._generation or record.generation != self._generation:
             self._counters['dropped_claims'] += 1
             return
+        if not self.plan_is_current(plan):
+            return
         if not success:
             record.fail_count += 1
+            self._bump(record)
             self._counters['failed_evictions'] += 1
             if not retryable:
                 if not record.blocked:
@@ -386,10 +451,15 @@ class SessionKVRegistry:
         if plan.layer == 'cpu' and record.phase != 'cpu':
             return
         record.fail_count = 0
+        self._bump(record)
         if plan.layer == 'gpu':
             record.phase = 'cpu'
             record.claims = {}
             record.gpu_deadline = now
+            # Host retention starts when the GPU phase actually ends, not at
+            # the last hit. Delayed/pressure evictions therefore get a full
+            # host window measured from their successful transition.
+            record.cpu_deadline = now + self._host_seconds
             self._counters['gpu_evictions'] += 1
             self._advance(record)
         else:

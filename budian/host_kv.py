@@ -118,16 +118,33 @@ def plan(config, memory=None):
     memory = memory_snapshot() if memory is None else memory
     if config.retention in ('zdr', 'kv') and memory.get('shm_filesystem') not in {'tmpfs', 'ramfs'}:
         raise ValueError('ZDR CPU KV requires verified RAM-backed /dev/shm; no disk fallback is allowed')
+    # The KV pool is sized before the model loads. Reserve the PLE table first,
+    # otherwise the pool and the resident table can independently fit while
+    # their combined allocations exhaust host RAM.
+    ple_bytes = 0
+    engram = config.engram_config or {}
+    if engram.get('cpu_offload', True) and not engram.get('disk_offload', False):
+        from .optimization import declared_profile
+        from .hardware import host_ngram_requirement
+        profile = declared_profile(config)
+        if profile is not None and profile.engram:
+            estimate = host_ngram_requirement(profile, None, reserve_bytes=0)
+            if estimate is not None:
+                ple_bytes = estimate['host_ngram_bytes']
     cap = max(0, min(memory['total_bytes'] // 2,
-                     memory['available_bytes'] - gib_bytes(host_reserve(config)),
+                     memory['available_bytes'] - gib_bytes(host_reserve(config)) - ple_bytes,
                      int(memory['shm_free_bytes'] * .8)))
     budget = cap if config.cpu_kv_cache_gib is None else gib_bytes(config.cpu_kv_cache_gib)
     if budget < GIB or budget > cap:
         raise ValueError('CPU KV pool must fit RAM/cgroup and /dev/shm with reserve, minimum 1 GiB; enlarge shm or reduce the budget')
-    return {'enabled': True, 'cpu_bytes': budget,
+    connector = {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
+                 'kv_connector_extra_config': _connector_config(config, budget)}
+    if config.session_kv_mode == 'observe':
+        connector.update(kv_connector='SessionKVObservingConnector',
+                         kv_connector_module_path='budian.session_kv_connector')
+    return {'enabled': True, 'cpu_bytes': budget, 'reserved_ple_bytes': ple_bytes,
             'storage_medium': 'ram_backed_shm' if memory.get('shm_filesystem') in ('tmpfs', 'ramfs') else 'shm_unverified',
-            'engine_options': {'kv_transfer_config': {'kv_connector': 'OffloadingConnector', 'kv_role': 'kv_both',
-                'kv_connector_extra_config': _connector_config(config, budget)}},
+            'engine_options': {'kv_transfer_config': connector},
             'gpu_cycle_seconds': config.gpu_kv_cycle_seconds, 'host_cycle_seconds': config.host_kv_cycle_seconds,
             'semantics': 'native block offload/load and LRU, bounded pool with global generation cleanup'}
 

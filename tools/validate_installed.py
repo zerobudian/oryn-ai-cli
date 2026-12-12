@@ -90,7 +90,10 @@ def main():
     check('legacy and Oryn entry points retained', all(importlib.metadata.entry_points(group='console_scripts',name=n)
           for n in ('oryn','oryn-bench','oryn-eval','budian','budian-bench','budian-eval')))
     check('new installed cache bridge denies missing backend key', asyncio.run(cache_auth()))
-    from budian.config import Config
+    from budian.config import CONTEXT_LIMIT, NATIVE_CONTEXT_CEILING, Config
+    check('installed context limits provide 384K default and explicit 1M',
+          CONTEXT_LIMIT == 384 * 1024 and NATIVE_CONTEXT_CEILING == 1_048_576)
+    Config(max_model_len=NATIVE_CONTEXT_CEILING).validate()
     try:
         Config(temperature=10**400).validate()
     except ValueError:
@@ -114,9 +117,10 @@ def main():
         check('native MTP default configured only when enabled', json.loads(cli('mtp-plan').stdout)['mode'] == 'disabled')
         check('CPU KV planning default disabled', json.loads(cli('host-kv-plan').stdout)['enabled'] is False)
         check('installed backend plan retains platform default', json.loads(cli('backend-plan').stdout)['backend'] in {'vllm','mlx'})
-        check('installed adaptive policy has explicit static rollback and a 264K ceiling',
-              json.loads(cli('admission-plan').stdout)['settings']['adaptive_admission'] is True
-              and json.loads(cli('admission-plan').stdout)['settings']['max_model_len'] <= 270336)
+        admission = json.loads(cli('admission-plan').stdout)['settings']
+        check('installed adaptive policy defaults to the 384K context target',
+              admission['adaptive_admission'] is True and admission['max_model_len'] == 384 * 1024
+              and config['auto_fit_context'] is True)
         check('stop idle service is harmless', cli('stop').returncode == 0)
     os.chdir(project.parent)
     with zipfile.ZipFile(wheel) as archive:

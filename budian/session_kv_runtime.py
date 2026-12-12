@@ -145,6 +145,15 @@ class SessionRequestTracker:
     def digest_for(self, req_id):
         return self._requests.get(req_id)
 
+    def is_active(self, req_id):
+        """Distinguish an isolated active request from an unknown request."""
+        return req_id in self._requests
+
+    def invalidate_all(self):
+        """Forget request bindings after the native cache generation resets."""
+        self._requests.clear()
+        self._started.clear()
+
     def stats(self):
         return {'active_requests': len(self._requests), **dict(self._counters)}
 
@@ -189,6 +198,10 @@ class SessionEvictionExecutor:
         return self._is_active is not None and any(self._is_active(block_id) for block_id in block_ids)
 
     def _run(self, plan, now):
+        # Planning happens before acquiring the optional scheduler lock. A
+        # request may have started, finished or hit the cache in between.
+        if not self._registry.plan_is_current(plan):
+            return 'skipped'
         if plan.layer == 'gpu':
             if self._active(plan.block_ids):
                 return 'skipped'

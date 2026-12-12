@@ -6,11 +6,24 @@ from unittest.mock import patch
 
 import httpx
 
-from budian.config import Config
+from budian.config import Config, NATIVE_CONTEXT_CEILING
 from budian.dashboard import ResourceSummary, create_app, last_interruption, resources, supervisor_state, public_configuration
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_context_limit_is_visible_in_supervisor_status(self):
+        import json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = Config(state_dir=directory)
+            (root / 'health.json').write_text(json.dumps({'phase': 'loading', 'context': {
+                'target_tokens': NATIVE_CONTEXT_CEILING,
+                'effective_tokens': NATIVE_CONTEXT_CEILING}}))
+            self.assertEqual(supervisor_state(config)['context'], {
+                'target_tokens': NATIVE_CONTEXT_CEILING,
+                'effective_tokens': NATIVE_CONTEXT_CEILING})
+
     async def test_independent_monitor_reads_key_created_after_startup(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
