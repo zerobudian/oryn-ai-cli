@@ -1,8 +1,8 @@
 # Qwen4 原生 4 位与 KV 调度：GPU 接手说明
 
-接手任务：在本项目的工作分支上完成 Qwen4-35B-A3B 的 Ada 和 Blackwell 原生路径，验证后更新 README 并合入 `oryn-ai-cli` 的 `main`。用户希望并行开发；按下述独立范围分工，最后统一做端到端验证。**当前任务尚未完成，不能把本文列出的候选当成已有能力。**
+接手任务：在本项目的工作分支上完成 Qwen4-35B-A3B 的 Ada 和 Blackwell 原生路径，验证后更新 README 并合入 `oryn-ai-cli` 的 `main`。用户希望并行开发；按下述独立范围分工，最后统一做端到端验证。**GPU 路径尚未完成，不能把本文列出的候选当成已有能力；软件配置、预检和 observe 接线已完成的部分见下文状态表。**
 
-当前工作分支为 `codex/qwen4-native-integration`，基于 `main` 的 `5408193`；接手时先确认分支是否已推送、远程 `main` 是否前进，并保留工作区已有改动。GPU 不在当前 Cloud 环境中，需在用户可访问的 GPU 环境执行下面的硬件步骤。
+当前复核基线为 `main` 的 `fdaf47e`（2026-12-12），文档工作树为 `codex/continue-docs`；本文写作时的 `codex/qwen4-native-integration`/`5408193` 只作历史交接记录。接手时仍应先确认远程 `main` 是否前进，并保留工作区已有改动。GPU 不在当前 Cloud 环境中，需在用户可访问的 GPU 环境执行下面的硬件步骤。
 
 ## 用户要求
 
@@ -29,10 +29,24 @@
 
 先查阅[固定版本支持矩阵](qwen4-upstream-support-matrix.md)，优先复用和适配已有上游实现。仅在确认已有算子无法满足目标后考虑新实现。
 
-1. **Ada INT4 主干与 PLE。** 为 Qwen4 的 grouped MoE／其他量化主干算子接入可运行的 INT4×INT4 实现，检查 shape、专家路由、packing、scale、zero point、TP 和 BF16 保留层。为 PLE 增加与目标预量化格式明确匹配的 loader、RAM 存储及查表解码；不要把在线 FP8 重量化或 W4A16 当成已有 INT4 原生路径。将实现接入 `budian/int4.py`、`budian/model.py` 和 `budian/runtime.py` 的实际派发及自检，未知格式拒绝猜测。
-2. **Blackwell NVFP4 计算。** 在固定 Qwen4 QSA 的 256 维、16 个 Q 头／2 个 KV 头、稀疏索引、分页和分块 scale 几何下，为 Q·K 与 P·V 实现并验证所要求的 FP4×FP4 计算；必须处理 Q 和 softmax 概率的量化、scale 与 mask，并验证 prefill 和 decode。NVFP4 KV 行当前为打包 E2M1 数据和每 16 个元素的 E4M3 scale。确认 MoE 所选实际模式为 NVFP4×NVFP4，防止 W4A16、W4A8 或模拟回退；验证 PLE 的 NVFP4 行加载和 RAM 查表。
-3. **复用现有 KV 调度。** 显式配置非零 CPU KV 池，在实际 QSA、索引器和 GDN/Mamba 混合状态下验证原生 CPUOffloadingSpec 的 D2H/H2D、前缀复用与周期清理。默认 CPU 池容量为零。按会话回收的实验补丁独立于现有调度，保持关闭。
-4. **配置及服务集成。** 自动预设已按 Ada INT4、Blackwell NVFP4 校验。SM100 和 SM12x 分别选择 cutlass 和 b12x。验证启动、直接 worker 和上下文重启后的真实算子与精度，核对 PLE RAM 与 VRAM 配额。保留 384K／1M、BF16 敏感层、精确宪法及自定义模型隔离的回归测试。
+状态口径（2026-12-12）：软件已完成项不再列为待办；硬件项一律标记 blocked/pending，配置或 CPU 测试通过不等于 GPU 路径完成。
+
+**软件已完成（可在当前 `main` 复核）**
+
+- Qwen4 profile 与 `engine_support` 使用 registry/适配层/parser 注册键，不再按路径猜测（`budian/model_profile.py`；`tests/test_qwen4_serve.py`）。
+- serve 的 Qwen4 默认 argv、384K/auto-fit、KV dtype 族级回落、固定深度 MTP 与 parser 默认已编码（`budian/runtime.py`、`budian/speculation.py`；`tests/test_qwen4_serve.py`、`tests/test_qwen4_mtp.py`）。
+- 会话 KV 的 observe 接线：step 协议、ownership/pool 事件、空闲唤醒、copy observation 均有 CPU 合同测试；全部默认关闭，`enforce` 仍拒绝启动（`budian/session_kv_*`；见 [缺口清单](session-kv-wiring-gaps.md)）。
+
+**仍未完成**
+
+| 项 | 软件状态 | 硬件状态 | 仍需工作 |
+| --- | --- | --- | --- |
+| Ada INT4 主干与 PLE | 量化识别/路由/拒绝猜测已有（`budian/int4.py`）；原生 INT4×INT4 与预量化 PLE loader 未实现 | **blocked**（无 SM89 GPU/权重） | 接入 grouped MoE 的 INT4×INT4、PLE 查表解码，按下文 GPU 清单验证 shape/scale/TP/BF16 保留层 |
+| Blackwell NVFP4 计算 | 未实现 Qwen4 QSA 的 FP4×FP4 Q·K/P·V | **blocked** | 在真实 Blackwell GPU 上处理量化 Q/softmax、scale/mask、分页几何，验证 prefill/decode 与 PLE 行加载；NVFP4 KV 是否可用以固定 QSA 守卫和[硬件矩阵](qwen4-hardware-matrix.md)为准 |
+| CPU KV 与逐会话回收 | 原生 offload 配置和 observe 已接线；GPU/CPU evictor 未绑定，`enforce` 拒绝启动 | **pending** | 真实 QSA/GDN 混合状态下的 D2H/H2D、前缀复用、周期清理；逐会话回收保持关闭 |
+| 配置与服务集成 | 预设/argv/preflight/CPU 回归已有；SM100 选 cutlass、SM12x 选 b12x | **blocked** | 启动、直接 worker、上下文重启后的真实算子与精度，PLE RAM/VRAM 配额 |
+
+详细验收覆盖面以下文“GPU 环境、构建与验证”及固定支持矩阵为准；在真实权重和 GPU 记录齐全前，不得移除运行期门禁或宣称 GPU 路径完成。
 
 ## GPU 环境、构建与验证
 
