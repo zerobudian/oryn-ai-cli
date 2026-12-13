@@ -44,7 +44,9 @@
 > 锁定状态更正（2026-12-12）：`docs/upstream-lock.json` 与 `upstream/SOURCES.json` 的当前
 > `commit` 已是 `e6cb0014…`，`1c6a23c…` 保存在 `previous_commit`。本节 1–3 条是 2026-12-05 对
 > `1c6a23c` 的取证记录，保留原文；其后 `av-cpu-costs`、`mtp-sm120` 与三个 `session-kv-*` 补丁清单
-> 已指向 `e6cb0014`，两个 AWQ 清单仍记录 `1c6a23c`，本轮未改动补丁或源码。
+> 已指向 `e6cb0014`，两个 AWQ 清单仍记录 `1c6a23c`，本轮未改动补丁或源码。另有一个默认关闭的
+> `qwen4-ple-checkpoint-compat` 补丁，用于社区 NVFP4 checkpoint 的打包 PLE 命名/global-scale 兼容，
+> 不属于上述 8 条升级待办，详见 [上游补丁说明](../upstream/patches/README.md)。
 
 ---
 

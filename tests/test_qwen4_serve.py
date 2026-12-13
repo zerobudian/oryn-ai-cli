@@ -682,6 +682,41 @@ class Qwen4PreflightBindingTests(unittest.TestCase):
                 self.assertFalse(any('Qwen4 QSA CPU KV connector compatibility is unverified' in p
                                      for p in result['warnings']))
 
+    def test_packed_ple_manifest_requires_the_preparation_step(self):
+        from test_core import fixture
+        from test_optimization import gpu
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'model'
+            model.mkdir()
+            fixture(model)
+            qwen4_config(model)
+            document = json.loads((model / 'config.json').read_text())
+            document['quantization_config'] = {
+                'quant_method': 'compressed-tensors', 'format': 'nvfp4-pack-quantized',
+                'config_groups': {'group_0': {'weights': {
+                    'num_bits': 4, 'type': 'float', 'strategy': 'tensor_group',
+                    'group_size': 16}, 'input_activations': {
+                    'num_bits': 4, 'type': 'float', 'strategy': 'tensor_group',
+                    'group_size': 16}}}}
+            (model / 'config.json').write_text(json.dumps(document))
+            (model / 'ple_manifest.json').write_text(json.dumps({
+                'model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0': {
+                    'rows': 10, 'cols': 128, 'group_size': 16,
+                    'layout': 'weight_packed + weight_scale (e4m3) + weight_global_scale',
+                    'dequant': 'fixture'}}))
+            config = Config(evidence_path=str(root / 'missing.json'))
+            config.repository.path = str(model)
+            hardware = {'gpus': [gpu(0, '10.0', 48000)],
+                        'packages': {'vllm': 'fixture', 'torch': 'fixture'},
+                        'cuda_runtime': {'available': True}, 'cuda_visible_devices': None}
+            with patch('budian.runtime.detect', return_value=hardware), \
+                 patch('budian.runtime.host_kv_plan',
+                       return_value={'enabled': False, 'engine_options': {}}):
+                result = preflight(config)
+            self.assertTrue(any('ple_embedding_dtype' in problem
+                                for problem in result['problems']))
+
     def test_ada_int4_preset_without_a_usable_kv_layout_blocks_preflight(self):
         # SM89's Qwen4 preset asks for INT4 KV, which the pinned QSA backend
         # does not implement. Strict startup must stop with a clear reason and

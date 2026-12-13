@@ -73,6 +73,39 @@ python tools/apply_upstream_patches.py --patch awq-sm89-chunked --source /path/t
 
 位级 CPU 测试使用原始归档中的真实上游函数，覆盖多种形状、2048 行分块边界、INT32 符号位、关闭开关和非 CUDA 基线路径，检查哈希门禁、统一 diff 与原样撤销。一轮单线程合成 CPU 对照见 [原始数据](../../docs/audit-redesign/awq-chunked-cpu.json)：8192×128 个打包 INT32 输入的输出 SHA256 相同；进程 RSS 高水位增量约 71.8 MiB 对 30.1 MiB，耗时约 249 ms 对 77 ms。RSS 是近似采样，单次 CPU 合成实验不能外推真实 4090 的显存峰值、启动速度或任何推理性能。尚未验证 CUDA 数值、真实 AWQ 权重、TP 分片、4090 48GB 或长期稳定性；候选保持默认关闭。
 
+## Qwen4 打包 PLE 命名兼容候选
+
+社区转换 `zerobudian/Qwen4-35B-A3B-NVFP4` 的 PLE 表使用
+`ngram_embedding.shard_<i>.weight_packed`、`shard_<i>.weight_scale` 和每 shard
+`shard_<i>.weight_global_scale`。固定 vLLM 的 PLE loader 只接受
+`shard_<i>.weight`、`shard_<i>.weight_scale` 和每层一个 `weight_scale_2`，
+因此直接加载会在 PLE 阶段失败。
+
+`qwen4-ple-checkpoint-compat` 是默认不应用的 NVIDIA PLE loader 补丁：把
+`weight_packed` 视为 `weight`，收集全部 shard 的 `weight_global_scale`，要求
+它们一致，并把倒数写入 `weight_scale_2`（compressed-tensors 存 encode scale，
+PLE decode 需要乘数）。不一致、非标量或零 scale 会拒绝加载，而不是猜测。
+
+```bash
+python tools/apply_upstream_patches.py --patch qwen4-ple-checkpoint-compat --source /path/to/vllm
+python tools/apply_upstream_patches.py --patch qwen4-ple-checkpoint-compat --source /path/to/vllm --apply
+# 停止服务；撤销后重新构建/安装或使用原版 wheel
+python tools/apply_upstream_patches.py --patch qwen4-ple-checkpoint-compat --source /path/to/vllm --revert
+```
+
+同时需要在该 checkpoint 的 `config.json` 声明 `text_config.ple_embedding_dtype:
+"nvfp4"`；可用只改 JSON 的工具：
+
+```bash
+python tools/prepare_qwen4_ple_checkpoint.py --checkpoint /path/to/NVFP4
+python tools/prepare_qwen4_ple_checkpoint.py --checkpoint /path/to/NVFP4 --apply
+```
+
+该补丁只针对固定 NVIDIA 源码 `e6cb0014`，CPU 测试覆盖 apply/revert、命名映射
+与 reciprocal 逻辑；**没有真实权重、GPU、数值或吞吐验证**。INT4 PLE 没有对应
+上游方法，不能用此补丁冒充支持。可读 diff：
+[qwen4-ple-checkpoint-compat.patch](qwen4-ple-checkpoint-compat.patch)。
+
 ## 0001：SM120 MTP 置信度非阻塞 D2H
 
 固定上游的 AdaptiveVerificationManager.record_confidences 每步等待另一份双缓冲 D2H event 完成，随后切换供 CPU 预算估计读取的缓冲。补丁增加显式开关：当 event 未完成时，刷新当前 GPU 置信度，但保持已完成的 CPU 估计、待重置列表和缓冲索引，不等待、不覆盖 in-flight staging buffer，也不再排入一份 D2H。event 完成后照常处理请求重置、换槽和复制。

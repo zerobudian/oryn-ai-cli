@@ -10,7 +10,7 @@
 | `Qwen/Qwen4-35B-A3B-FP8` | FP8（`quant_method=fp8`、128×128 block、dynamic activation） | 33 片约 60.17 GB；GPU 常驻约 39.7 GB，host n-gram 表约 20.5 GB |
 
 - ModelScope 镜像：<https://modelscope.cn/models/Qwen/Qwen4-35B-A3B>（元数据、分片大小与 HF 一致，但部分文本文件字节不同，引用以 HF 为准）。
-- **没有官方 4-bit / NVFP4 / INT4 / AWQ / GPTQ 变体**；社区有 NVFP4 / W4A16 等第三方权重，但能否在 vLLM main 上加载 = `pending_verification`（见 [vLLM 支持取证](qwen4-vllm-support.md) §5）。
+- **没有官方 4-bit / NVFP4 / INT4 / AWQ / GPTQ 变体**；社区有 NVFP4 / W4A16 等第三方权重。`zerobudian/Qwen4-35B-A3B-NVFP4`（W4A4）与 `zerobudian/Qwen4-35B-A3B-INT4`（W4A16）为私有仓库；前者需要 PLE 命名兼容补丁，后者 PLE 无固定 vLLM loader。见 [量化路径](qwen4-quantization.md) §7.1。
 - 加载该 checkpoint 需要 **vLLM main（`937ab38` 及之后）或官方 `vllm/vllm-openai:qwen4` 镜像**；已发布版本不行。Oryn 不会自动下载替代模型，也不会把社区量化版当成官方产物。
 
 默认配置中 `repository.repo_id` / `repository.path` 仍为空字符串 `""`（HF 主来源与 MC 备用来源都是），程序不会猜测仓库或下载替代模型。需要时显式配置：

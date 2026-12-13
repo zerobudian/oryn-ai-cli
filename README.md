@@ -10,7 +10,7 @@ A Budian project, powered by vLLM/CUDA and Apple MLX.
 |---|---|
 | 重点模式 | **Ultra**：单请求低延迟 / 多请求吞吐；Standard 保留 |
 | 目标模型 | **`Qwen/Qwen4-35B-A3B`**：MoE 35B 总参 / 3B 激活，40 层 hybrid（30 线性 + 10 稀疏全注意力），原生 1M 上下文，1 层 MTP，含视觉编码器。见 [Qwen4 目标模型说明](docs/qwen4-35b-a3b.md) |
-| 目标组合 | Blackwell：NVFP4 权重 + NVFP4 KV；Ada：INT4 权重 + INT4 KV。当前上游 Qwen4 QSA 尚未接入 INT4 KV，INT4 PLE 也未在锁定 vLLM 中确认，Ada 组合尚未完成 |
+| 目标组合 | Blackwell：NVFP4 权重 + NVFP4 KV；Ada：INT4 权重 + INT4 KV。当前上游 Qwen4 QSA 尚未接入 INT4 KV，INT4 PLE 也未在锁定 vLLM 中确认，Ada 组合尚未完成。社区转换 `zerobudian/Qwen4-35B-A3B-NVFP4`（W4A4）与 `...-INT4`（W4A16）已发布元数据；NVFP4 PLE 需可选命名兼容补丁，INT4 是 W4A16 且 PLE 需替换，均待权重与真机验收 |
 | 引擎 | 仓库包含 vLLM 源码快照 `e6cb0014`，其中含 Qwen4 Day 0 支持及 SM12x 的 NVFP4 QSA 路径；仍须安装匹配硬件的 vLLM 构建，源码归档不会自动安装引擎（见 `docs/upstream-lock.json`） |
 | 主力硬件 | Ada 和 Blackwell；真实权重、硬件容量、精度和性能仍需实机验收 |
 | Apple Silicon | 实验性兼容测试（MLX-LM / MLX-VLM） |

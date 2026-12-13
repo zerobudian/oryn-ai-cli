@@ -347,6 +347,17 @@ def preflight(config):
     # enforced by the worker before the service becomes ready.
     context_target = config.max_model_len
     capability_warnings = []
+    if qwen4_target and config.repository.path:
+        from . import ple_layout
+        try:
+            layout = ple_layout.inspect(config.repository.path,
+                                        tensor_names=report.get('tensors'))
+        except (OSError, ValueError, TypeError, RecursionError):
+            layout = None
+        if layout is not None and layout.present:
+            for issue in ple_layout.preparation_issues(
+                    layout, patch_support=ple_layout.installed_patch_support()):
+                (problems if issue['blocking'] else capability_warnings).append(issue['message'])
     if (qwen4_target and kv_dtype == 'nvfp4'
             and any(str(gpu.get('compute_capability', '')).startswith('12.')
                     for gpu in execution.get('selected_gpus', []))):

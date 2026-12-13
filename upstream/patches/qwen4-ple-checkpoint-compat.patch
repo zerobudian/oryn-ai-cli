@@ -1,0 +1,59 @@
+--- a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
++++ b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
+@@ -2,6 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Qwen4Exp n-gram embeddings with device, host, disk and peer storage."""
+ 
++import math
+ import mmap
+ import os
+ from collections.abc import Iterable
+@@ -685,6 +686,9 @@
+         )
+         # NVFP4 tables split their block scales into shards like the rows.
+         shard_parameters = ("weight", "weight_scale") if nvfp4_method else ("weight",)
++        # Optional compatibility for packed NVFP4 exports that keep the
++        # compressed-tensors parameter spelling and per-shard encode scale.
++        shard_global_scales: list[float] = []
+         shard_size = (
+             embedding.org_vocab_size + self.split_ngram_parts - 1
+         ) // self.split_ngram_parts
+@@ -705,6 +709,16 @@
+                 continue
+             if name.startswith(shard_prefix):
+                 shard_text, _, suffix = name[len(shard_prefix) :].partition(".")
++                if nvfp4_method is not None and suffix == "weight_global_scale":
++                    if loaded_weight.numel() != 1:
++                        raise ValueError(
++                            "NVFP4 PLE weight_global_scale must be a scalar, got "
++                            f"{tuple(loaded_weight.shape)}"
++                        )
++                    shard_global_scales.append(float(loaded_weight.item()))
++                    continue
++                if nvfp4_method is not None and suffix == "weight_packed":
++                    suffix = "weight"
+                 if not shard_text.isdigit() or suffix not in shard_parameters:
+                     regular_weights.append((name, loaded_weight))
+                     continue
+@@ -759,6 +773,21 @@
+                 )
+             regular_weights.append((name, loaded_weight))
+ 
++        if shard_global_scales:
++            scale = shard_global_scales[0]
++            if not math.isfinite(scale) or scale == 0:
++                raise ValueError(
++                    "NVFP4 PLE weight_global_scale must be finite and nonzero"
++                )
++            if any(value != scale for value in shard_global_scales[1:]):
++                raise ValueError(
++                    "NVFP4 PLE shards declare different weight_global_scale values; "
++                    "convert the checkpoint to one per-layer global scale"
++                )
++            # compressed-tensors stores an encode scale; PLE decode multiplies
++            # block scales by weight_scale_2, so store the reciprocal.
++            embedding.weight_scale_2.data.fill_(1.0 / scale)
++
+         if regular_weights:
+             loaded.update(AutoWeightsLoader(self).load_weights(regular_weights))
+             if isinstance(embedding, Qwen4ExpPLEPoolEmbedding):

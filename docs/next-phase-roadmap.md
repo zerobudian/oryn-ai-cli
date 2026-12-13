@@ -72,7 +72,7 @@
 | --- | --- | --- |
 | 没有任何 Qwen4 权重 + GPU 的启动、forward、质量或性能实测 | **blocked** | 需真实权重与目标 GPU；当前只有源码/CPU 证据 |
 | 官方 FP8/BF16 在 4090 48GB / RTX PRO 6000 96GB 的可用上下文与峰值显存 | **blocked** | 按 §2 算式实测，记录峰值与失败条件 |
-| 4-bit（社区 W4A16/NVFP4）加载链 | **blocked** | `budian/int4.py` 只有识别/建议路由；原生 INT4×INT4 与 PLE loader 未实现/未验证 |
+| 4-bit（社区 W4A16/NVFP4）加载链 | **部分软件支持，硬件 blocked** | NVFP4 packed PLE 命名兼容补丁与 `prepare_qwen4_ple_checkpoint.py` 已加入（默认关闭）；INT4 PLE 无上游 loader；权重与真机验收仍缺 |
 | Qwen4 + NVFP4 KV、MegaMoE 组合 | **blocked** | sm89 未验证、sm120 明确拒绝；需 SM100 实机 |
 | Qwen4 MTP 收益、额外 KV 占用、adaptive verification 可行性 | **blocked** | 当前固定深度 3，AV 族级关闭；需配对实机测量 |
 | N-gram/PLE host 表在部署形态下的 RAM 预算与启动时间 | **pending** | 需真实权重与 host 配置测量 |

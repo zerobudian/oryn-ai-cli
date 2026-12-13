@@ -137,6 +137,47 @@
 - 检索计数：`-NVFP4` 50（上限）、`-INT4` 14、`-GPTQ` 10、`-W4A16` 30、`-AWQ` 2、`-FP8` 32；`-FP4` 与 `-MXFP4` 两次查询均连接超时 → **pending**。
 - 所有社区权重均为第三方，非 Qwen 官方；结合 §5，**不得默认 Oryn 能加载**，需按仓库 README 的 vLLM/transformers 兼容声明逐项实测。
 
+### 7.1 2026-12-13：`zerobudian` 社区转换
+
+| 仓库 | 格式 | 计划大小 | 当前状态 |
+|---|---|---|---|
+| `zerobudian/Qwen4-35B-A3B-NVFP4` | compressed-tensors `nvfp4-pack-quantized`，W4A4，group 16 / E4M3 scale | 33.43 GiB / 33 shards | 元数据完整；权重分片在核对时尚未上传（`resolve` 404）；PLE 表为 128 个 packed NVFP4 shards |
+| `zerobudian/Qwen4-35B-A3B-INT4` | compressed-tensors `pack-quantized`，W4A16，group 128 / BF16 scale | 31.07 GiB / 33 shards | 同上；严格 Oryn 预设按 W4A16 拒绝；INT4 PLE 无固定 vLLM loader |
+
+这两个仓库都是私有仓库，Oryn 不会自动下载；需要显式设置 `repository.repo_id` 并提供 HF token。
+
+**NVFP4 PLE 兼容性。** 固定 vLLM 的 PLE loader 期望
+`ngram_embedding.shard_<i>.weight`、`shard_<i>.weight_scale` 和每层一个
+`ngram_embedding.weight_scale_2`；该 checkpoint 使用
+`shard_<i>.weight_packed`、`shard_<i>.weight_scale` 和每 shard 的
+`shard_<i>.weight_global_scale`。直接加载会在 PLE 阶段失败。可用：
+
+```bash
+# 1) 检查并在 config.json 声明 nvfp4 PLE（自动备份 config.json）
+python tools/prepare_qwen4_ple_checkpoint.py --checkpoint /path/to/NVFP4
+python tools/prepare_qwen4_ple_checkpoint.py --checkpoint /path/to/NVFP4 --apply
+
+# 2) 在独立 vLLM 源码树应用默认关闭的命名/global-scale 兼容补丁
+python tools/apply_upstream_patches.py --patch qwen4-ple-checkpoint-compat --source /path/to/vllm
+python tools/apply_upstream_patches.py --patch qwen4-ple-checkpoint-compat --source /path/to/vllm --apply
+# 重新构建/安装后再启动；不要对正在运行的实例热改源码
+```
+
+补丁把 `weight_packed` 当作 `weight`，并要求所有 shard 的
+`weight_global_scale` 相同；它把倒数写入 `weight_scale_2`（compressed-tensors
+存的是 encode scale，PLE decode 需要乘数）。不同 shard 的 global scale
+不一致时会拒绝加载，而不是猜测。
+
+**INT4 PLE。** 固定 vLLM 只有 unquantized / FP8 / NVFP4 PLE 方法，没有 INT4
+方法。INT4 仓库的 `ple_manifest.json` 在核对时还是 NVFP4 仓库的同一 blob
+（group 16 / E4M3 / `weight_global_scale`），与 INT4 README 的 group 128 /
+BF16 描述不一致。启用前必须修正 manifest，并把 PLE 替换为源 FP8 表或转换成
+NVFP4；否则只能使用 plain vLLM 并接受 PLE 不被识别。
+
+**边界：** 以上均为元数据/源码级检查；没有权重、GPU 或真实 engine。NVFP4
+W4A4 在 SM12x 的 QSA 仍将 KV 解码为 FP16 做 attention，不能据此宣称全链路
+FP4 计算已验收。
+
 ## 8. 历史 argv 草案（全部 pending_verification）
 
 以下命令是旧快照的研究记录，包含 FP8 KV、在线重量化等组合，不是本项目要求的 Ada INT4 / Blackwell NVFP4 严格预设。请以项目自检与本文顶部的当前版本更新为准。

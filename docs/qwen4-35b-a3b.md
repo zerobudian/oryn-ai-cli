@@ -129,7 +129,7 @@ KV 只发生在 **10 个 full-attention 层**（30 层线性注意力是每序�
 
 1. 四张目标卡的真实启动/forward 与显存峰值（本机无 GPU）。
 2. Qwen4 + `nvfp4` KV 的实机可用性：Ada（sm89）代码门禁允许但未验证；sm120 明确拒绝。
-3. 4-bit（社区 W4A16/NVFP4）checkpoint 在 vLLM main 的加载与正确性；官方只发 BF16/FP8。
+3. 4-bit（社区 W4A16/NVFP4）checkpoint 在 vLLM main 的加载与正确性；官方只发 BF16/FP8。`zerobudian` 的 NVFP4 W4A4 与 INT4 W4A16 转换已发布元数据，但权重上传、PLE 命名/格式兼容与真机验收仍 `pending`（见 [量化路径](qwen4-quantization.md) §7.1）。
 4. `deep_gemm_mega_moe` vs 默认 FusedMoE 的实测差异；sm120 上 `b12x`/`flashinfer_b12x` 与 Qwen4 的组合。
 5. MTP 1 层实际收益、是否额外占用 KV、adaptive verification 能否开启。
 6. N-gram/PLE host 表在 Oryn 部署形态下的 host RAM 预算与启动时间。
