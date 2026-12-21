@@ -1,6 +1,6 @@
 # Oryn AI CLI 更名记录（0.3.4）
 
-项目显示名为 **Oryn AI CLI**，GitHub 仓库为 **zerobudian/oryn-ai-cli**，Python 分发包为 **oryn-ai-cli**。Oryn 是项目品牌拼写，不声明为 Orion 的标准英文名称。项目归属仍为 A Budian project；自有代码继续采用 Apache-2.0。
+项目显示名为 **Oryn AI CLI**，GitHub 仓库为 **zerobudian/oryn-ai-cli**，Python 分发包为 **oryn-ai-cli**。Oryn 是项目品牌拼写，不声明为 Orion 的标准英文名称。项目归属仍为 A Budian project；自有代码采用 Apache 2.0 + NO CLAUDE License（ApacheNC-1.0）。
 
 安装和启动：
 

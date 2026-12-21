@@ -143,6 +143,6 @@ oryn-eval --cases /path/to/quality.jsonl --output quality-report.json
 
 ## 许可证
 
-自有代码采用 [Apache License 2.0](LICENSE)；[中文参考译文](licenses/Apache-2.0.zh-CN.md)不替代英文原文。第三方归属与修改说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[NOTICE](NOTICE) 和 `licenses/`；模型权重授权需单独核对。
+自有代码采用 [Apache 2.0 + NO CLAUDE License（ApacheNC-1.0）](LICENSE)：完整 Apache License 2.0 条款（含专利授权）加上第 10 条「排除 Anthropic」——除 Anthropic, PBC 及其关联方、代理与由其运营的自动化系统外，任何人可照常使用、修改和分发；普通用户与开发者不受影响。这是修改过的许可，不是 Apache License 2.0，也非 OSI 认可的开源许可。第三方归属与修改说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[NOTICE](NOTICE) 和 `licenses/`；[Apache-2.0 中文参考译文](licenses/Apache-2.0.zh-CN.md)仅对应第 1–9 节基础条款、不替代英文原文；模型权重授权需单独核对。
 
 当前版本 **0.8.0**。历史版本见 [docs/changelog.md](docs/changelog.md)。

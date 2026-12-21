@@ -1,9 +1,19 @@
 Oryn AI CLI — a Budian project, powered by vLLM
 Copyright 2026 zerobudian and Budian AI contributors.
 
-Budian's original source code is licensed under the Apache License, Version 2.0.
-Third-party code, dependencies, and model weights retain their own notices
-and license terms. See LICENSE, THIRD_PARTY_NOTICES.md, and licenses/.
+This product is licensed under the Apache 2.0 + NO CLAUDE License
+(ApacheNC-1.0; SPDX: LicenseRef-ApacheNC-1.0).
+See the LICENSE file for the full license text.
+
+ApacheNC-1.0 is the Apache License, Version 2.0 terms plus Section 10
+("Exclusion of Anthropic"): everyone except Anthropic, PBC and its affiliates
+and agents receives the Apache-2.0 grants. It is a modified license, not the
+Apache License 2.0, and is not OSI-approved.
+
+Budian's original source code is licensed under the ApacheNC-1.0. Third-party
+code, dependencies, and model weights retain their own notices and license
+terms; Section 10 of ApacheNC-1.0 does not limit rights granted by those
+licenses. See THIRD_PARTY_NOTICES.md and licenses/.
 
 Earlier versions of budian/openjev06.py adapted the OpenJev v0.3 prompt/readout and uncached
 scalar-head inference path from IamBusy/OpenJev-Vision, Apache-2.0,

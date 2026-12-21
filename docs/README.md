@@ -29,7 +29,7 @@
 | [API 与留存](getting-started.md#兼容-api缓存与本地决策) | OpenAI 子集、ZDR、429、决策超时放行 |
 | [本地决策真实 CPU 记录](gpu-and-local-decision.md) | OpenJev/decider 来源、已知误判与时延边界 |
 | [备份与恢复](backup-and-restore.md) | GitHub、维护者备份、哈希校验和恢复命令 |
-| [许可证](licensing-and-repository.md) | Apache-2.0、自有与第三方授权、私有转公开 |
+| [许可证](licensing-and-repository.md) | ApacheNC-1.0、自有与第三方授权、私有转公开 |
 | [项目宪法](constitution.md) | 长期宗旨和执行精神 |
 
 ## 当前审计与交付

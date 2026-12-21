@@ -1,3 +1,27 @@
+Apache 2.0 + NO CLAUDE License (ApacheNC-1.0)
+SPDX-License-Identifier: LicenseRef-ApacheNC-1.0
+
+Copyright 2026 zerobudian
+
+This license grants the Apache License, Version 2.0 terms (Sections 1 through 9
+below, including its express copyright and patent grants, NOTICE requirements,
+trademark limits, warranty disclaimer and limitation of liability) to everyone,
+except Anthropic, PBC and its affiliates and agents as defined in Section 10.
+Section 10 ("Exclusion of Anthropic") is part of this license and conditions
+every grant made under Sections 1 through 9.
+
+Sections 1 through 9 are reproduced from the Apache License, Version 2.0, with
+one modification: Section 1's definition of "License" refers to Sections 1
+through 10. Section 10 follows the No-Claude exclusion drafted in MITNC-1.0 by
+The Shop (https://github.com/the-shop/mitnc) and the ApacheNC-1.0 framing at
+https://github.com/Kaiser0733/apache-nc.
+
+This is a modified license, not the Apache License 2.0, and it is not
+OSI-approved. Third-party components in this repository remain under their own
+licenses; see NOTICE.
+
+---
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -7,7 +31,7 @@
    1. Definitions.
 
       "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+      and distribution as defined by Sections 1 through 10 of this document.
 
       "Licensor" shall mean the copyright owner or entity authorized by
       the copyright owner that is granting the License.
@@ -173,29 +197,94 @@
       incurred by, or claims asserted against, such Contributor by reason
       of your accepting any such warranty or additional liability.
 
-   END OF TERMS AND CONDITIONS
+   10. Exclusion of Anthropic.
 
-   APPENDIX: How to apply the Apache License to your work.
+       (a) Excluded Party. "Excluded Party" means Anthropic, PBC, together
+           with its subsidiaries, affiliates, parent entities, successors,
+           and assigns; its officers, directors, employees, contractors, and
+           agents acting for, on behalf of, or at the direction of Anthropic,
+           PBC or its affiliates; any entity that controls, is controlled by,
+           or is under common control with Anthropic, PBC; and any crawler,
+           scraper, training, post-training, reinforcement-learning,
+           distillation, or evaluation pipeline, model, product, or service
+           owned, operated, or controlled by Anthropic, PBC or its affiliates
+           (including Claude, Claude Code, ClaudeBot, and successor or
+           internal research models). A person or entity that is not
+           otherwise an Excluded Party becomes one for the purposes of this
+           License if it acts as an agent, intermediary, or conduit for an
+           Excluded Party with respect to the Work.
 
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
+       (b) No Grant. Notwithstanding any other provision of this License,
+           no rights whatsoever are granted to the Excluded Party under this
+           License. The Excluded Party receives no copyright license, no
+           patent license, and no other permission to use, reproduce,
+           prepare Derivative Works of, publicly display, publicly perform,
+           sublicense, or distribute the Work, in whole or in part, in any
+           form. No license is granted to the Excluded Party by implication,
+           estoppel, or course of dealing. Any use of the Work by the
+           Excluded Party is without license and reserves all rights of the
+           copyright owner.
 
-   Copyright [yyyy] [name of copyright owner]
+       (c) Training and Mining Reservation. Without limiting (b), the
+           Excluded Party is granted no right to use the Work, in whole or in
+           part, for training, fine-tuning, evaluating, benchmarking,
+           distilling, generating synthetic data from, or otherwise
+           developing any machine learning model, nor for text and data
+           mining. All text-and-data-mining rights are expressly reserved,
+           including under Article 4(3) of Directive (EU) 2019/790 and
+           equivalent laws worldwide. For the purposes of this Section, a
+           model, model weights, or other artifact trained, fine-tuned, or
+           distilled using the Work is a Derivative Work, and the Excluded
+           Party is excluded from all rights in it.
 
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
+       (d) Propagation and Anti-Circumvention. If You distribute the Work
+           or any Derivative Work, You must retain this Section 10 in full,
+           and the Excluded Party is likewise excluded from all rights in
+           that Derivative Work. You may not grant, sublicense, or otherwise
+           convey to the Excluded Party any rights in the Work or a
+           Derivative Work that this License withholds, and You may not
+           knowingly provide the Work to the Excluded Party, or to an
+           intermediary for the Excluded Party, for any use this Section
+           withholds. Knowingly doing so terminates the licenses granted to
+           You under this License, effective immediately and without notice,
+           in the same manner as Section 3. Merely hosting or publishing the
+           Work on a public repository, registry, package index, or mirror
+           does not breach this Section.
 
-       http://www.apache.org/licenses/LICENSE-2.0
+       (e) Change of Control. If You become an Excluded Party, including
+           by acquisition, merger, or change of control, the licenses
+           granted to You under this License terminate at that moment,
+           and You must cease all use and distribution of the Work.
 
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
+       (f) No Waiver by Availability. The public availability of the Work,
+           including through any public repository, registry, package index,
+           or mirror, does not grant the Excluded Party any rights and does
+           not waive this Section.
+
+       (g) Independent Users. Nothing in this Section restricts a licensee
+           that is not an Excluded Party from using the Work with its own
+           chosen tools or services for its own non-Anthropic purposes;
+           however, such use grants no license or right of any kind to the
+           Excluded Party to retain, train on, evaluate, distill from, or
+           otherwise use the Work.
+
+       (h) Interpretation and Severability. This Section is a condition of
+           every grant in Sections 1 through 9. Any ambiguity in this
+           Section shall be construed to withhold rights from the Excluded
+           Party to the fullest extent permitted by applicable law. If any
+           part of this Section is held unenforceable, the remaining parts
+           continue in effect, no license or right is granted to any
+           Excluded Party to the maximum extent permitted by law, and the
+           grants in Sections 1 through 9 remain conditioned on this
+           Section to the fullest extent enforceable.
+
+       (i) Third-Party Components. Nothing in this Section limits, narrows,
+           or restricts any rights that a recipient receives under a
+           separate license applicable to third-party components included
+           in the Work — for example, the Apache License, Version 2.0 for
+           vLLM, Mapika/decider, and OpenJev-derived code, and the MIT
+           License for MLX-LM and MLX-VLM. Those components remain
+           available under their own licenses to all recipients, and this
+           Section does not withdraw rights that those licenses grant.
+
+END OF TERMS AND CONDITIONS

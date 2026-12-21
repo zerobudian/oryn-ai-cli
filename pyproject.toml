@@ -7,7 +7,7 @@ name = "oryn-ai-cli"
 version = "0.8.0"
 description = "Oryn AI CLI: adaptive vLLM control plane for local FP4 and INT4 models"
 readme = "README.md"
-license = {file = "LICENSE"}
+license = { text = "ApacheNC-1.0 (Apache 2.0 + NO CLAUDE)" }
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "httpx>=0.27,<1", "uvicorn>=0.30,<1"]
 
