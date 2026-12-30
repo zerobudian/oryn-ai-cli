@@ -71,6 +71,29 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
         self.assertNotIn('secret', json.dumps(status))
 
+    async def test_burst_drains_after_queued_cancellation(self):
+        self.config.admission_queue_timeout_seconds = 5
+        unblock = asyncio.Event()
+
+        async def generation(request):
+            await unblock.wait()
+            return httpx.Response(200, json={'choices': []})
+
+        client = self.client(generation)
+        tasks = [asyncio.create_task(self.post(client)) for _ in range(12)]
+        try:
+            async with asyncio.timeout(3):
+                while len(self.app.state.admission.waiting) != 11:
+                    await asyncio.sleep(.005)
+            tasks[-1].cancel()
+            await asyncio.gather(tasks[-1], return_exceptions=True)
+        finally:
+            unblock.set()
+        responses = await asyncio.gather(*tasks[:-1])
+        self.assertEqual([r.status_code for r in responses], [200] * 11)
+        self.assertFalse(self.app.state.admission.waiting)
+        self.assertEqual(self.app.state.admission.reserved_tokens, 0)
+
     async def test_queue_full_timeout_and_cancel_all_release_waiters(self):
         self.config.admission_queue_size = 1
         entered, unblock = asyncio.Event(), asyncio.Event()

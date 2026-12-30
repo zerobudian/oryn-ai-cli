@@ -201,7 +201,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
     lock = asyncio.Lock()
     admission = Admission(config, clock())
     performance = PerformanceStats(time.monotonic())
-    changed = asyncio.Event()
+    waiters = {}
     preparing = 0
     last_pressure_clear = float('-inf')
     cache_counts = {'resets': 0, 'failed_resets': 0}
@@ -222,9 +222,15 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
     cycles = CacheCycles(epoch, config.gpu_kv_cycle_seconds, config.host_kv_cycle_seconds) if resources_blocked else None
 
     def notify():
-        nonlocal changed
-        changed.set()
-        changed = asyncio.Event()
+        # A successful start wakes the next eligible ticket. Avoid making
+        # every queued request contend for the lock on every release.
+        if maintenance_failed:
+            for event in waiters.values():
+                event.set()
+        elif waiters and not resources_blocked:
+            candidate = admission.choose(clock())
+            if candidate is not None and candidate.number in waiters:
+                waiters[candidate.number].set()
 
     async def owned_cleanup(awaitable):
         nonlocal maintenance_failed
@@ -498,6 +504,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
         nonlocal active
         async with lock:
             ticket = admission.enqueue(cost, tokens, budget.count, not budget.exact, clock())
+        wake = asyncio.Event()
         queue_deadline = min(deadline, time.monotonic() + config.admission_queue_timeout_seconds)
         try:
             while True:
@@ -512,9 +519,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                             await reset(scope)
                         if admission.start(ticket, clock()):
                             active += cost
+                            waiters.pop(ticket.number, None)
                             notify()
                             return ticket
-                    wake = changed
+                    wake.clear()
+                    waiters[ticket.number] = wake
                     retry = admission.retry_after()
                 remaining = queue_deadline - time.monotonic()
                 if remaining <= 0:
@@ -530,6 +539,7 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                       'queue_failed' if isinstance(exc, httpx.HTTPError) else 'cancelled_queue')
             async def remove_waiter():
                 async with lock:
+                    waiters.pop(ticket.number, None)
                     admission.cancel_wait(ticket, reason)
                     notify()
             await owned_cleanup(remove_waiter())
