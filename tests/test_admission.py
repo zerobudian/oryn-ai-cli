@@ -23,6 +23,21 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(a.limit, 3)
         self.assertEqual(a.reason, 'sustained_headroom')
 
+    def test_saturated_queue_rechecks_after_release_and_cancellation(self):
+        gate = Admission(Config(max_num_seqs=1, admission_queue_size=2), 0)
+        running = gate.enqueue(1, 100, 10, False, 0)
+        self.assertTrue(gate.start(running, 0))
+        oldest = gate.enqueue(1, 100, 10, False, 1)
+        newer = gate.enqueue(1, 20, 1, False, 2)
+        with self.assertRaisesRegex(AdmissionError, 'admission_queue_full'):
+            gate.enqueue(1, 10, 1, False, 3)
+        self.assertEqual(gate.waiting, [oldest, newer])
+        self.assertIsNone(gate.choose(30))
+        gate.cancel_wait(oldest)
+        self.assertIsNone(gate.choose(31))
+        gate.finish(running, 32)
+        self.assertTrue(gate.start(newer, 32))
+
     def test_queue_aging_reserves_capacity_for_large_n(self):
         a = Admission(Config(max_num_seqs=4), 0)
         run = a.enqueue(3, 100, 10, False, 0)

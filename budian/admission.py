@@ -195,8 +195,8 @@ class Admission:
         # An immediately runnable request does not consume queue capacity.
         self.waiting.append(ticket)
         self.revision += 1
-        if not self.can_start(ticket, now) and len(self.waiting) > self.config.admission_queue_size:
-            self.waiting.remove(ticket)
+        if len(self.waiting) > self.config.admission_queue_size and not self.can_start(ticket, now):
+            self.waiting.pop()
             self.revision += 1
             self.counts['rejected_queue_full'] += 1
             raise AdmissionError('admission_queue_full', self.retry_after())
@@ -215,8 +215,14 @@ class Admission:
         self._choice = None
         if not self.waiting:
             return None
-        oldest = min(self.waiting, key=lambda t: t.number)
-        active, reserved = self.active, self.reserved_tokens
+        # Every request needs at least one sequence. A release or limit
+        # change invalidates the cached choice, aging alone cannot free slots.
+        active = self.active
+        if active >= self.limit:
+            return None
+        # Enqueue appends in ticket order and removals preserve that order.
+        oldest = self.waiting[0]
+        reserved = self.reserved_tokens
         long_running = sum(t.prompt_tokens >= self.config.admission_long_prompt_tokens for t in self.running.values())
         def fits(item):
             solo = (not self.running and not self.pressured and self.metrics_at is not None and
