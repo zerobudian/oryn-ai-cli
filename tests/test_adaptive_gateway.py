@@ -224,6 +224,15 @@ class AdaptiveGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.state.admission.counts['failed'], 1)
         self.assertEqual(self.app.state.admission.active, 0)
 
+    async def test_finish_after_done_cannot_validate_an_incomplete_stream(self):
+        async def generation(request):
+            return httpx.Response(200, content=b'data: [DONE]\n\n'
+                                  b'data: {"choices":[{"finish_reason":"stop"}]}\n\n')
+        response = await self.post(self.client(generation), stream=True)
+        self.assertIn('ended without a terminal result', response.text)
+        self.assertNotIn('finish_reason', response.text)
+        self.assertEqual(self.app.state.admission.counts['failed'], 1)
+
     async def test_incomplete_stream_emits_explicit_error_and_releases_budget(self):
         async def generation(request):
             return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: [DONE]\n\n')

@@ -853,11 +853,11 @@ def create_app(config, backend_key, transport=None, clock=time.monotonic, servic
                     try:
                         async with asyncio.timeout(max(0, deadline - time.monotonic())):
                             async for chunk in upstream.aiter_bytes():
-                                if timing.feed(chunk):
+                                relayed = gate.feed(chunk)
+                                if relayed and timing.feed(relayed):
                                     observed_ttft = time.monotonic() - received_at
                                     async with lock:
                                         admission.first_token(time.monotonic() - started_io, clock())
-                                relayed = gate.feed(chunk)
                                 if relayed:
                                     yield relayed
                                 if gate.saw_done:

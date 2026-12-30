@@ -225,6 +225,25 @@ class AdmissionTests(unittest.TestCase):
         self.assertTrue(gate.saw_done)
         self.assertEqual(gate.pending, b'')
 
+    def test_gate_and_timing_are_independent_of_chunk_boundaries(self):
+        payload = (b'data: {"choices":[{"delta":{"content":"[DONE]"}}]}\r\n\r\n'
+                   b'data: {"choices":[{"index":0,"finish_reason":"stop"}]}\n\n')
+        wire = payload + b'data:\t[DONE] \r\n\r\nignored'
+        for size in range(1, len(wire) + 1):
+            gate, timing = SSEGate(), StreamTiming()
+            pieces = [gate.feed(wire[i:i+size]) for i in range(0, len(wire), size)]
+            self.assertEqual(b''.join(pieces), payload)
+            self.assertTrue(gate.saw_done)
+            self.assertEqual(sum(timing.feed(piece) for piece in pieces), 1)
+            self.assertTrue(timing.terminal)
+
+    def test_mid_line_done_after_cut_through_is_not_a_sentinel(self):
+        gate = SSEGate()
+        prefix = b'x' * 65537
+        self.assertEqual(gate.feed(prefix), prefix)
+        self.assertEqual(gate.feed(b'data: [DONE]\ndata: [DONE]\n'), b'data: [DONE]\n')
+        self.assertTrue(gate.saw_done)
+
     def test_large_sse_packet_resynchronizes_for_terminal_without_false_ttft(self):
         timing = StreamTiming()
         self.assertFalse(timing.feed(b'data: {"content":"'+b'x'*(1024*1024+1)))
