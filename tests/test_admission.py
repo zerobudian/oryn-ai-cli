@@ -23,6 +23,21 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(a.limit, 3)
         self.assertEqual(a.reason, 'sustained_headroom')
 
+    def test_saturated_queue_rechecks_after_release_and_cancellation(self):
+        gate = Admission(Config(max_num_seqs=1, admission_queue_size=2), 0)
+        running = gate.enqueue(1, 100, 10, False, 0)
+        self.assertTrue(gate.start(running, 0))
+        oldest = gate.enqueue(1, 100, 10, False, 1)
+        newer = gate.enqueue(1, 20, 1, False, 2)
+        with self.assertRaisesRegex(AdmissionError, 'admission_queue_full'):
+            gate.enqueue(1, 10, 1, False, 3)
+        self.assertEqual(gate.waiting, [oldest, newer])
+        self.assertIsNone(gate.choose(30))
+        gate.cancel_wait(oldest)
+        self.assertIsNone(gate.choose(31))
+        gate.finish(running, 32)
+        self.assertTrue(gate.start(newer, 32))
+
     def test_queue_aging_reserves_capacity_for_large_n(self):
         a = Admission(Config(max_num_seqs=4), 0)
         run = a.enqueue(3, 100, 10, False, 0)
@@ -209,6 +224,25 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(forwarded, payload)
         self.assertTrue(gate.saw_done)
         self.assertEqual(gate.pending, b'')
+
+    def test_gate_and_timing_are_independent_of_chunk_boundaries(self):
+        payload = (b'data: {"choices":[{"delta":{"content":"[DONE]"}}]}\r\n\r\n'
+                   b'data: {"choices":[{"index":0,"finish_reason":"stop"}]}\n\n')
+        wire = payload + b'data:\t[DONE] \r\n\r\nignored'
+        for size in range(1, len(wire) + 1):
+            gate, timing = SSEGate(), StreamTiming()
+            pieces = [gate.feed(wire[i:i+size]) for i in range(0, len(wire), size)]
+            self.assertEqual(b''.join(pieces), payload)
+            self.assertTrue(gate.saw_done)
+            self.assertEqual(sum(timing.feed(piece) for piece in pieces), 1)
+            self.assertTrue(timing.terminal)
+
+    def test_mid_line_done_after_cut_through_is_not_a_sentinel(self):
+        gate = SSEGate()
+        prefix = b'x' * 65537
+        self.assertEqual(gate.feed(prefix), prefix)
+        self.assertEqual(gate.feed(b'data: [DONE]\ndata: [DONE]\n'), b'data: [DONE]\n')
+        self.assertTrue(gate.saw_done)
 
     def test_large_sse_packet_resynchronizes_for_terminal_without_false_ttft(self):
         timing = StreamTiming()

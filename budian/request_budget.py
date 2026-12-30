@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass
 import json
+import re
 
 import httpx
 from .performance import usage_counts
@@ -73,7 +74,7 @@ async def backend_token_count(body, client, timeout):
 class StreamTiming:
     """Observe the first actual generated content, never HTTP headers or role packets."""
     def __init__(self, sequences=1):
-        self.pending = b''
+        self.pending = bytearray()
         self.first_seen = False
         self.sequences = sequences
         self.finished_indices = set()
@@ -88,18 +89,28 @@ class StreamTiming:
 
     def feed(self, data):
         first = False
-        if self.dropping_line:
-            boundary = data.find(b'\n')
-            if boundary < 0:
-                return False
-            data = data[boundary+1:]
-            self.dropping_line = False
-        self.pending += data
-        while b'\n' in self.pending:
-            line, self.pending = self.pending.split(b'\n', 1)
-            if len(line) > 1024 * 1024:
+        # Scan only new bytes. Neither a fragmented line nor a coalesced
+        # batch should repeatedly copy the remaining stream.
+        start = 0
+        while True:
+            end = data.find(b'\n', start)
+            stop = len(data) if end < 0 else end
+            if self.dropping_line or len(self.pending) + stop - start > 1024 * 1024:
+                self.pending.clear()
                 self.disabled = True
+                self.dropping_line = end < 0
+                if end < 0:
+                    break
+                start = end + 1
                 continue
+            if end < 0:
+                self.pending.extend(data[start:])
+                break
+            line = data[start:end]
+            start = end + 1
+            if self.pending:
+                self.pending.extend(line)
+                line, self.pending = self.pending, bytearray()
             if not line.startswith(b'data:'):
                 continue
             if line[5:].strip() == b'[DONE]':
@@ -122,9 +133,10 @@ class StreamTiming:
                         self.first_seen, first = True, True
             except (ValueError, AttributeError, TypeError):
                 continue
-        if len(self.pending) > 1024 * 1024:
-            self.pending, self.disabled, self.dropping_line = b'', True, True
         return first
+
+
+_DONE_LINE = re.compile(rb'^data:[^\S\n]*\[DONE\][^\S\n]*\n', re.MULTILINE)
 
 
 class SSEGate:
@@ -134,27 +146,28 @@ class SSEGate:
     retained. Framing, text and tool arguments are otherwise byte-preserved.
     """
     def __init__(self):
-        self.pending = b''
+        self.pending = bytearray()
         self.long_line = False
         self.saw_done = False
 
     def feed(self, data):
         if self.saw_done:
             return b''
-        data = self.pending + data
-        self.pending = b''
-        pieces = data.split(b'\n')
-        output = []
-        for piece in pieces[:-1]:
-            if not self.long_line and piece.startswith(b'data:') and piece[5:].strip() == b'[DONE]':
-                self.saw_done = True
-                return b''.join(output)
-            output.append(piece+b'\n')
+        if self.pending:
+            if b'\n' not in data and len(self.pending) + len(data) <= 64 * 1024:
+                self.pending.extend(data)
+                return b''
+            data = bytes(self.pending) + data
+            self.pending.clear()
+        # A chunk starting mid-line cannot begin a sentinel.
+        done = _DONE_LINE.search(data, int(self.long_line)) if b'[DONE]' in data else None
+        if done:
+            self.saw_done = True
             self.long_line = False
-        tail = pieces[-1]
-        if self.long_line or len(tail) > 64 * 1024:
-            output.append(tail)
-            self.long_line = True
-        else:
-            self.pending = tail
-        return b''.join(output)
+            return data[:done.start()]
+        boundary = data.rfind(b'\n') + 1
+        self.long_line = (self.long_line and not boundary) or len(data) - boundary > 64 * 1024
+        if self.long_line or boundary == len(data):
+            return data
+        self.pending.extend(data[boundary:])
+        return data[:boundary]
